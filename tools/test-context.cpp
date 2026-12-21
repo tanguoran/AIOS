@@ -213,7 +213,11 @@ void movedWindow() {
     auto next=e.prepare(layout,"tool",7);
     assert(next["layout"]["browser"]==layout["browser"]);
     e.finish(8);
+    e.select(12);
+    e.command("share once",9);
+    e.discard(true); // A local board lookup consumes the grant, not the pointer.
     assert(e.begin("check",3,9));
+    assert(e.anchor()==12&&!e.shared());
     assert(!e.prepare(layout,"initial",10).contains("layout"));
 }
 
