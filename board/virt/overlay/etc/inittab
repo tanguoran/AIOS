@@ -1,0 +1,11 @@
+# Buildroot's /init has mounted devtmpfs and reopened /dev/console.
+::sysinit:/bin/mount -t proc proc /proc
+::sysinit:/bin/mount -t sysfs sysfs /sys
+::sysinit:/bin/mount -t tmpfs tmpfs /run
+::sysinit:/bin/hostname -F /etc/hostname
+::sysinit:/bin/sh /etc/aios-data start
+::once:/bin/sh /etc/aios-net
+::respawn:/usr/bin/aios-core --guest
+::respawn:/usr/bin/aios-shell --guest
+::once:/bin/sh /etc/aios-display
+::shutdown:/bin/sh /etc/aios-data stop

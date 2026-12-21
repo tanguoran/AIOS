@@ -1,0 +1,426 @@
+// Isolated host checks. In-memory geometry fixtures never enter a guest,
+// a model prompt, a demonstration scene or a production catalogue.
+#include "ai_tools.hpp"
+#include "assist_layout.hpp"
+#include "layout_planner.hpp"
+
+#include <cassert>
+#include <cstdio>
+
+namespace {
+using ai::Json;
+using ai::Presentation;
+using namespace ai::assist::sizing;
+
+void checkIntent() {
+    demo::Workbench s;
+    const auto fact=ai::intent(s,"What is a byte?");
+    assert(!fact.review && !fact.textOnly && !fact.precise);
+    assert(!ai::intent(s,"请帮我逐项核对这三个物品").effect);
+    assert(ai::intent(s,"我想转动它看看会怎样").effect);
+    assert(!ai::intent(s,"只用文字，先别揭晓").effect);
+    assert(!ai::intent(s,"常见 Linux 的 C 指针有多大？").review);
+    for(const char* q:{"Compare pipes and shared memory", "能让我逐项核对吗？", "我想调一下角度"})
+        assert(ai::intent(s,q).review);
+    const auto precise=ai::intent(s,"Keep the original dimensions");
+    assert(precise.precise && precise.review && !precise.textOnly);
+    for(const char* q:{"Text only, compare the options", "只用文字说说区别", "只听，按原尺寸"}) {
+        const auto denied=ai::intent(s,q);
+        assert(denied.textOnly && !denied.precise && !denied.review);
+        assert(ai::adaptivePrompt(denied).find("canvas_apply")==string::npos);
+    }
+    s.quiet=true;
+    assert(ai::intent(s,"compare two files").textOnly);
+    s.quiet=false;
+    s.dismissed=true;
+    assert(ai::intent(s,"show me the time").textOnly);
+    s.dismissed=false;
+    s.runtime.suppress(true);
+    assert(ai::intent(s,"使用整个工作区").textOnly);
+    std::puts("PASS intent cues, explicit sizing and local refusal precedence");
+}
+
+void checkContract() {
+    const auto mode=Presentation::Compose;
+    // UTF-8 byte limits apply before parsing, independently of the DOM size.
+    static_assert(ai::maxToolArguments==32768);
+    std::string bytes=R"({"q":"问"})";
+    bytes.append(ai::maxToolArguments-bytes.size(), ' ');
+    assert(ai::parseArguments(bytes).at("q")=="问");
+    assert(ai::parseArguments(bytes+" ").is_null());
+    assert(ai::parseArguments(bytes,16384).is_null());
+    const auto schema=ai::tools(mode);
+    bool found=false;
+    for(const auto& entry:schema) {
+        const auto& f=entry.at("function");
+        if(f.at("name")!="canvas_apply")continue;
+        found=true;
+        const auto& params=f.at("parameters");
+        const auto& props=params.at("properties");
+        const auto& op=props.at("ops").at("items").at("properties");
+        const auto& node=op.at("node").at("properties");
+        assert(op.at("y").at("maximum")==99 && node.at("y").at("maximum")==99);
+        assert(node.at("h").at("maximum")==94 && node.at("y").at("minimum")==0);
+        for(const char* key:{"preset","title","items"})assert(!props.contains(key));
+        assert(props.contains("series") && props.contains("definitions"));
+        const auto& required=params.at("required");
+        for(const char* key:{"base_rev","viewport_rev","catalog_rev","ops"})
+            assert(std::find(required.begin(),required.end(),key)!=required.end());
+    }
+    assert(found);
+    for(bool precise:{false,true}) {
+        ai::Intent plan;
+        plan.precise=precise;
+        const auto prompt=ai::adaptivePrompt(plan);
+        assert(prompt.find("canvas_inspect")<prompt.find("canvas_apply"));
+        assert(prompt.find("canvas_apply")!=string::npos);
+        assert(prompt.find("explorer")==string::npos && prompt.find("clock card")==string::npos);
+    }
+    demo::Workbench s;
+    ai::Assistance a;
+    const auto catalog=ai::execute(s,"canvas_discover",Json::object(),{},mode,&a);
+    assert(catalog.at("limits").at("args_bytes")==ai::maxToolArguments);
+    assert(catalog.at("limits").at("batch_args_bytes")==65536);
+    assert(catalog.at("limits").at("definitions_bytes")==8192);
+    for(const auto& prompt:{ai::adaptivePrompt({}),ai::systemPrompt(mode)}) {
+        assert(prompt.find("32768 UTF-8 bytes")!=std::string::npos);
+        assert(prompt.find("8192 bytes for the definitions array")!=std::string::npos);
+        assert(prompt.find("y=6..99")!=std::string::npos);
+        assert(prompt.find("(80,95)")!=std::string::npos);
+    }
+    assert(!catalog.contains("presets") && !a.inspected);
+    const auto area=catalog.at("workspace");
+    const auto fit=ai::execute(s,"canvas_inspect",Json::object(),{},mode,&a);
+    assert(a.inspected && fit.at("layout")=="fit");
+    const int w=area.at("w"),h=area.at("h");
+    assert(w==160 && h==94 && area.at("y")==6);
+    assert(fit.at("max_vu")==Json::array({w*45/100,h*60/100}));
+    assert(fit.at("max_area_vu2")==w*h*22/100);
+    a.precise=true;
+    const auto exact=ai::execute(s,"canvas_inspect",Json::object(),{},mode,&a);
+    assert(exact.at("layout")=="precise" && !exact.contains("max_vu"));
+    a.inspected=false;
+    s.quiet=true;
+    const auto quiet=ai::execute(s,"canvas_inspect",Json::object(),{},mode,&a);
+    assert(!a.inspected && quiet.at("drawing")=="text_only");
+    assert(!quiet.contains("ai_nodes") && !quiet.contains("occupied"));
+    assert(!s.view.revision && s.view.root.children.empty());
+    std::puts("PASS composition schema, read-only inspection, VU budgets and quiet mode");
+}
+
+void checkMetrics(double unit) {
+    demo::UI ui(int(160*unit),int(100*unit));
+    assert(ui.openType("build/native-assets/type.bin") && ui.unit==unit);
+    // Sum independent atlas advances before rounding to whole VU. Mixed scripts
+    // and proportional Latin text catch byte counts and fixed-cell estimates.
+    for(bool bold:{false,true}) {
+        const double size=ui.adaptiveTextSize(bold?"heading":"label","速度 18 ms");
+        assert(ui.adaptiveTextSize("result","18 ms")==3.);
+        const std::string longResult="合计 34 ms，最慢的阶段为等待显示 16 ms";
+        const double body=ui.adaptiveTextSize("result",longResult);
+        assert(body==2.2 && ui.textLines(longResult,body,68,true)==1);
+        double advance=0;
+        for(char32_t c:std::u32string(U"速度 18 ms")) {
+            const auto glyph=ui.type.find(unsigned(c)+65536u*bold);
+            assert(glyph!=ui.type.end());
+            advance+=glyph->second.advance;
+        }
+        const int width=int(std::ceil(advance*std::round(size*unit)/(48*64*unit)));
+        assert(ui.textWidthVU("速度 18 ms",size,bold)==width);
+        assert(ui.textLines("速度 18 ms",size,width,bold)==1);
+        assert(ui.textLines("速度 18 ms",size,width/2,bold)>1);
+        assert(ui.textWidthVU("iiii",size,bold)<ui.textWidthVU("WWWW",size,bold));
+        assert(ui.textLines("速度速度速度",size,ui.textWidthVU("速度",size,bold),bold)==3);
+    }
+    assert(numberWidth(ui,-.000888888)>numberWidth(ui,0));
+    assert(Measurer::sameRow({0,0,8,6},{9,1,16,4}));
+    assert(!Measurer::sameRow({0,0,8,6},{9,7,16,4}));
+    const auto left=cp::project({3,0,7,4},unit);
+    const auto right=cp::project({10,0,9,4},unit);
+    assert(left.x+left.w==right.x);
+    // Synthetic VU footprints only. The glyph atlas and final pixel checks
+    // use the same display scale as the running layout engine.
+    cp::Node plot;
+    plot.type="graphic";
+    plot.box={0,0,32,16};
+    cp::Mark label;
+    label.type="text";label.text="12 ms";label.align="center";label.size=2;
+    label.x=12;label.y=6;label.stroke="none";label.fill="ink";
+    plot.marks={label,label};
+    plot.marks[1].x+=1;
+    cp::Mark point;
+    point.type="point";point.x=13;point.y=9;point.r=.5;point.fill="red";point.stroke="none";
+    plot.marks.push_back(point);
+    auto trial=plot;
+    assert(fitGraphic(trial,ui,52,0).empty());
+    assert(trial.marks[1].y<6&&trial.marks[1].y>=3.25&&trial.marks[1].x==13);
+    assert(trial.marks[1].size==2&&trial.marks[0].y==6);
+    assert(trial.marks[2].x==point.x&&trial.marks[2].y==point.y&&trial.marks[2].r==point.r);
+    auto dynamic=plot;
+    dynamic.marks[0].rotation=15;
+    dynamic.marks[1].key="spin";
+    dynamic.bindings["mark/spin/rotation"]="timeA.second";
+    separateLabels(dynamic,ui);
+    assert(dynamic.marks[0].y==6&&dynamic.marks[1].y==6);
+    auto exact=plot;
+    assert(ai::assist::layout(exact,ui,{0,6,160,94},true,0).empty()&&exact.marks[1].y==6);
+    cp::Request req;
+    req.request=1;req.version="0.2";
+    auto& op=req.ops.emplace_back();
+    op.kind="create";op.node=plot;op.node.box.x=20;op.node.box.y=21;
+    op.node.marks[1].x=op.node.marks[0].x;
+    auto crowded=ui.model.runtime;
+    assert(crowded.apply(req).status=="committed");
+    const auto original=crowded.inspect().root.children.front().id;
+    assert(ui.proof(crowded,{original},false,{original})=="text_overlap");
+    op.node=std::move(trial);op.node.box.x=20;op.node.box.y=21;
+    auto candidate=ui.model.runtime;
+    assert(candidate.apply(req).status=="committed");
+    const auto id=candidate.inspect().root.children.front().id;
+    assert(ui.proof(candidate,{id},false,{id}).empty());
+    assert(ui.proof(candidate,{id},false,{id},"Where is Test?")=="schematic");
+    // A large caption and root do not make a cluster of samples readable.
+    label.text="Test";
+    op.node.marks={label};
+    point.fill="blue";
+    point.r=.3;
+    point.y=11;
+    for(int x:{8,9,10}){
+        point.x=x;
+        op.node.marks.push_back(point);
+    }
+    auto probe=[&](){
+        auto isolated=ui.model.runtime;
+        assert(isolated.apply(req).status=="committed");
+        const auto root=isolated.inspect().root.children.front().id;
+        return ui.proof(isolated,{root},false,{root},"Where is Test?");
+    };
+    assert(probe()=="graphic_cluster");
+    op.node.marks.back().x=23;
+    assert(probe().empty());
+    op.node.marks.front().text="Other";
+    assert(probe()=="label");
+    assert(ui.model.view.root.children.empty() && !ui.model.view.revision);
+    std::printf("PASS %g px/VU metrics, overlap rejection, label separation and pixel proof\n",unit);
+}
+
+// Only rectangles and test labels. The measurement seam lets us specify
+// exact minimum footprints without encoding a card or a graphic.
+struct Fixture {
+    demo::Workbench s;
+    ai::LayoutHistory history;
+    ai::Assistance a;
+    cp::Id anchor;
+    Fixture(){
+        // A 32x26 view fits to the left. A 40x30 view needs the anchor
+        // shifted by the full allowed 12 VU to fit below the toolbar.
+        for(cp::Box b:std::array<cp::Box,3>{{{38,27,30,56},{71,36,18,30},{92,33,44,44}}}){
+            cp::Request req;
+            req.request=s.next++;
+            req.base=s.view.revision;
+            req.version="0.2";
+            auto& op=req.ops.emplace_back();
+            op.kind="create";
+            auto& node=op.node;
+            node.type="group";
+            node.box=b;
+            node.state["checked"]={true,0,1};
+            for(int i=0;i<(req.base==2?5:4);++i){
+                auto& child=node.children.emplace_back();
+                child.type="text";
+                child.text="test";
+                child.box={1,1+i*4,10,3};
+            }
+            assert(s.runtime.apply(req).status=="committed");
+            s.view=s.runtime.inspect();
+            s.aiRoots.push_back(s.view.root.children.back().id);
+        }
+        s.adaptedRoots=s.aiRoots;
+        anchor=s.aiRoots.front();
+        a.history=&history;
+        a.active=[](){return true;};
+        a.layout.restrictEdits=true;
+        a.layout.relation="nearby";
+        a.layout.anchor=anchor;
+        a.measure=[](cp::Node& n,int){n.box={0,0,40,30};return std::string{};};
+        a.proof=[](const auto&,const auto&,const auto&){return std::string{};};
+    }
+    Json apply(Json op=Json{{"kind","create"},{"node",{{"type","text"},{"text","test"}}}}){
+        ai::execute(s,"canvas_inspect",Json::object(),{},Presentation::Compose,&a);
+        const Json req={{"base_rev",s.view.revision},{"viewport_rev",s.view.viewport},
+                        {"catalog_rev",s.catalogRev},{"ops",Json::array({op})}};
+        return ai::execute(s,"canvas_apply",req,{},Presentation::Compose,&a);
+    }
+    void movable(){
+        a.layout.direct=true;
+        a.layout.movable={anchor};
+    }
+};
+
+void checkPlacement(){
+    using namespace ai::layout;
+    demo::Workbench empty;
+    ai::Assistance a;
+    const Planner clean(empty,a);
+    assert(clean.free==160*94 && clean.capacity==160*94/3);
+    assert(clean.inside({0,6,160,94}) && !clean.inside({0,5,160,94}));
+    assert(clean.inside({2,96,32,4}) && !clean.inside({2,96,32,5}));
+    assert(onGrid({2,6,32,4}) && onGrid({2,96,32,4}));
+    // A tall surface leaves just enough room for one strip and its gap.
+    // A permanent footer reservation would make this placement impossible.
+    a.layout.exclusions={{0,6,160,88}};
+    const Planner belowSurface(empty,a);
+    const auto strip=belowSurface.find(32,4);
+    assert(strip && strip.box.y==96 && !belowSurface.find(32,5));
+    assert(strip.box.x+strip.box.w<=77 || strip.box.x>=83);
+    // When only the center gap is free the orb cannot block a placement.
+    a.layout.exclusions={{0,6,160,82},{0,88,63,12},{99,88,61,12}};
+    assert(same(Planner(empty,a).find(32,4).box,{65,90,32,4}));
+    Fixture t;
+    const Planner p(t.s,t.a);
+    assert(p.used==4156&&p.remaining()==857&&p.nodes==16&&p.free==160*94-4156);
+    assert(!p.find(40,30));
+    const auto small=p.find(32,26);
+    assert(small.shifts.empty()&&same(small.box,{2,42,32,26}));
+    auto proposed=ai::layoutOptions(t.s,t.a);
+    assert(proposed.at("nodes_left")==8&&proposed.at("options").size()<=3);
+    for(auto& slot:proposed.at("options")) {
+        assert(p.find(slot.at("w"),slot.at("h")));
+        assert(!slot.contains("x")&&!slot.contains("y")&&!slot.contains("id"));
+    }
+    t.a.layout.shareGeometry=false;
+    assert(ai::layoutOptions(t.s,t.a).empty());
+    auto inspect=ai::execute(t.s,"canvas_inspect",Json::object(),{},Presentation::Compose,&t.a);
+    for(const char* key:{"ai_nodes","occupied","options","area_left"})assert(!inspect.contains(key));
+    t.a.layout.shareGeometry=true;
+    t.a.layout.direct=true;
+    assert(!Planner(t.s,t.a).find(40,30)); // An anchor alone grants no movement.
+    t.movable();
+    auto large=Planner(t.s,t.a).find(40,30);
+    assert(same(large.box,{29,6,40,30})&&large.displacement==12);
+    assert(large.shifts.size()==1&&!large.approval&&large.shifts.front().root==t.anchor);
+    assert(same(large.shifts.front().after,{38,39,30,56}));
+    t.a.layout.exclusions={{0,12,160,24},{0,12,160,24}};
+    Planner masked(t.s,t.a);
+    assert(masked.capacity==5600&&!masked.find(40,30));
+    t.a.layout.exclusions.clear();
+    t.a.layout.frozen={t.anchor};
+    assert(!Planner(t.s,t.a).find(40,30));
+    t.a.layout.frozen.clear();
+    assert(t.s.runtime.markManual(t.anchor));
+    assert(!Planner(t.s,t.a).find(40,30));
+    std::puts("PASS union area, feasible private slots, stationary A and conditional B");
+}
+
+void checkTransactions(){
+    using namespace ai::layout;
+    Fixture t;
+    t.movable();
+    t.a.measure=[](cp::Node& n,int pass){
+        n.box=pass==1?cp::Box{0,0,32,26}:cp::Box{0,0,40,30};
+        return std::string{};
+    };
+    assert(t.apply().at("layout_pass")==1);
+    assert(t.s.view.revision==4&&t.a.shiftedRoots.empty());
+    assert(Planner(t.s,t.a).used==4988&&t.s.view.get(t.anchor)->bounds.y==27);
+    assert(ai::undoLayout(t.s,t.history).empty()&&t.s.view.revision==5);
+    assert(t.s.view.root.children.size()==3&&t.history.removed);
+
+    Fixture b;
+    b.movable();
+    const auto old=b.s.view;
+    const auto response=b.apply();
+    assert(response.at("status")=="committed"&&b.s.view.revision==4);
+    assert(b.a.confirmedRoots.size()==1&&b.a.shiftedRoots==std::vector<cp::Id>{b.anchor});
+    assert(!b.a.movedOnly&&Planner(b.s,b.a).used==5356);
+    assert(same(b.s.view.get(b.anchor)->bounds,{38,39,30,56}));
+    for(auto id:std::vector<cp::Id>{b.s.aiRoots[0],b.s.aiRoots[1],b.s.aiRoots[2]}){
+        auto* n=b.s.view.get(id);
+        assert(n&&n->state.at("checked").value==1&&n->generation==old.get(id)->generation);
+        assert(n->contentRevision==old.get(id)->contentRevision);
+        if(id!=b.anchor)assert(same(n->bounds,old.get(id)->bounds));
+    }
+    assert(ai::undoLayout(b.s,b.history).empty()&&b.s.view.revision==5);
+    assert(Planner(b.s,b.a).used==4156&&b.s.view.get(b.anchor)->bounds.y==27);
+    assert(ai::undoLayout(b.s,b.history)=="nothing_to_undo");
+
+    Fixture missing;
+    missing.movable();
+    missing.a.proof=[](const auto&,const auto&,const auto&){return "missing_glyph";};
+    const auto rejected=missing.apply();
+    assert(rejected.at("issue")=="missing_glyph");
+    assert(rejected.at("action").get<std::string>().find("ASCII")!=std::string::npos);
+    assert(missing.s.view.revision==3&&!missing.history.undo);
+    Fixture fail;
+    fail.movable();
+    int proofs=0;
+    fail.a.proof=[&](const auto&,const auto&,const auto&){++proofs;return "text_overlap";};
+    assert(fail.apply().at("issue")=="text_overlap"&&proofs==2);
+    assert(fail.s.view.revision==3&&fail.s.view.get(fail.anchor)->bounds.y==27);
+    assert(!fail.history.undo&&fail.a.confirmedRoots.empty());
+    fail.a.proof=[&](const auto&,const auto&,const auto&){++fail.s.interactionSerial;return "";};
+    assert(fail.apply().at("error")=="interaction_changed"&&fail.s.runtime.revision()==3);
+    std::puts("PASS atomic shift, preserved state, explicit undo, proof failure and stale commit");
+}
+
+void checkConfirmation(){
+    for(int path=0;path<3;++path){
+        Fixture t;
+        t.a.layout.direct=true;
+        t.a.layout.previewable={t.anchor};
+        assert(t.apply().at("issue")=="approval_required");
+        assert(t.s.view.revision==3&&!t.history.undo&&t.history.preview);
+        assert(ai::layoutPreview(t.history).find("(38,27) -> (38,39)")!=std::string::npos);
+        if(path==0){
+            assert(ai::finishLayout(t.s,t.history,false).empty());
+            assert(t.apply().at("issue")!="approval_required"&&!t.history.preview);
+        }else if(path==1){
+            assert(t.s.runtime.pin(t.anchor,true));
+            assert(ai::finishLayout(t.s,t.history,true)=="stale_layout");
+            assert(t.s.runtime.inspect().root.children.size()==3);
+        }else{
+            assert(ai::finishLayout(t.s,t.history,true).empty());
+            assert(t.history.undo&&t.s.view.revision==4&&t.history.confirmedRoots.size()==1);
+            ++t.s.interactionSerial;
+            assert(ai::undoLayout(t.s,t.history)=="stale_layout"&&t.s.view.revision==4);
+        }
+    }
+    Fixture guarded;
+    guarded.movable();
+    auto id=guarded.s.aiRoots[1];
+    Json remove={{"kind","remove"},{"target",id}};
+    assert(guarded.apply(remove).at("issue")=="protected");
+    guarded.a.layout.editable={id};
+    assert(guarded.apply(remove).at("issue")=="protected");
+    Json move={{"kind","move"},{"target",id},{"x",113},{"y",15}};
+    assert(guarded.apply(move).at("issue")=="protected");
+    assert(guarded.s.runtime.revision()==3);
+    std::puts("PASS scoped edits, preview, refusal, stale confirmation and guarded inverse");
+}
+
+void checkRemeasure(){
+    Fixture t;
+    t.movable();
+    ai::execute(t.s,"canvas_inspect",Json::object(),{},Presentation::Compose,&t.a);
+    const Json op={{"kind","create"},{"node",{{"type","text"},{"text","test"}}}};
+    const Json req={{"base_rev",t.s.view.revision},{"viewport_rev",t.s.view.viewport},
+                    {"catalog_rev",t.s.catalogRev},{"ops",Json::array({op})}};
+    assert(t.s.runtime.pin(t.s.aiRoots[1],true));
+    auto send=[&](){return ai::execute(t.s,"canvas_apply",req,{},Presentation::Compose,&t.a);};
+    assert(send().at("error")=="stale_scene");
+    t.a.remeasure=true;
+    assert(send().at("status")=="committed"&&t.a.remeasured);
+    assert(send().at("error")=="stale_scene"&&t.s.view.revision==5);
+    std::puts("PASS trusted one-shot remeasurement, stale duplicate refused");
+}
+} // namespace
+
+int main() {
+    checkIntent();
+    checkContract();
+    checkPlacement();
+    checkTransactions();
+    checkConfirmation();
+    checkRemeasure();
+    for(double unit:{8.,8.5,16.})checkMetrics(unit);
+}

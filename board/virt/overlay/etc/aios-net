@@ -1,0 +1,32 @@
+#!/bin/sh
+# BusyBox init runs this as "once" so DHCP never holds up Core or the UI.
+umask 022
+read -r options </proc/cmdline
+case " $options " in
+    *" aios.net=1 "*) ;;
+    *) echo offline >/run/aios-net; exit 0 ;;
+esac
+
+carrier() {
+    [ -r /sys/class/net/eth0/carrier ] &&
+        read -r link </sys/class/net/eth0/carrier && [ "$link" = 1 ]
+}
+
+/sbin/ip link set lo up
+export interface=eth0
+while :; do
+    /etc/aios-dhcp deconfig
+    rm -f /run/aios-dhcp-retry
+    until /sbin/ip link set eth0 up 2>/dev/null && carrier; do
+        sleep 2
+    done
+    # Do not let udhcpc daemonize. Reacquire on link or hook failures.
+    /sbin/udhcpc -f -i eth0 -s /etc/aios-dhcp -t 3 -T 2 -A 5 >/dev/null 2>&1 &
+    client=$!
+    while kill -0 "$client" 2>/dev/null && carrier && [ ! -f /run/aios-dhcp-retry ]; do
+        sleep 2
+    done
+    kill "$client" 2>/dev/null
+    wait "$client" 2>/dev/null
+    sleep 1
+done

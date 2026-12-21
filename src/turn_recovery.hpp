@@ -1,0 +1,81 @@
+#pragma once
+
+#include "inference.hpp"
+
+#include <algorithm>
+#include <set>
+#include <string_view>
+
+namespace ai {
+
+// Owned exclusively by the event loop. Record tool classes, never arguments,
+// provider call IDs, credentials or object handles. One instance per turn.
+struct TurnRecovery {
+    std::set<std::string> used;
+    bool resumed = false;
+    bool verify = false;
+    unsigned applies = 0, commits = 0;
+    std::string issue = "none";
+    std::string lastApply = "none";
+
+    bool hasFinalReceipt(const Request& req) const {
+        return commits || (applies && req.tools.empty());
+    }
+
+    void receipt(const std::string& tag, const std::string& status) {
+        used.insert(tag);
+        if (tag != "canvas_apply") return;
+        ++applies;
+        lastApply = status;
+        if (status == "committed") ++commits;
+    }
+
+    static bool repairable(const Result& r) {
+        // No retries for revocation, HTTP failures, provider refusals, probes,
+        // transport errors of unknown outcome or arbitrary backend errors.
+        if (r.error != "protocol" || r.status != 200) return false;
+        constexpr std::string_view codes[] = {
+            "missing_done", "missing_finish", "truncated_event", "finish_length",
+            "empty_content", "event_json", "args_limit", "batch_limit",
+            "args_json", "tool_markup", "tool_meta", "tool_id", "tool_count"
+        };
+        for (auto code : codes) if (r.detail == code) return true;
+        return false;
+    }
+
+    void restrictTools(Request& req) const {
+        auto& list = req.tools;
+        for (auto it = list.begin(); it != list.end();) {
+            const auto& name = it->at("function").at("name").get_ref<const std::string&>();
+            if (commits || name == "system_status" || used.count(name)) it = list.erase(it);
+            else ++it;
+        }
+    }
+
+    void resume(Request& req) {
+        resumed = true;
+        restrictTools(req);
+        // Retain successful tool messages in order. Never append a partial
+        // response or repeat the user question as a fresh instruction.
+        auto& system = req.messages.at(0).at("content").get_ref<std::string&>();
+        system += "\n[AIOS recovery] Continue from existing tool receipts. Never repeat a call. "
+                  "Use only remaining tools at most once each. Keep any new arguments compact. "
+                  "If no tools remain, answer briefly in plain text. No tool markup.";
+    }
+
+    bool allows(const Request& req, const Json& calls) const {
+        if (!resumed) return true;
+        // Reject the entire batch before dispatch, even with new IDs, different
+        // arguments or a previously executed tool hidden after a valid call.
+        std::set<std::string> seen;
+        for (const auto& item : calls) {
+            const auto& name = item.at("function").at("name").get_ref<const std::string&>();
+            if (commits || used.count(name) || !seen.insert(name).second ||
+                std::none_of(req.tools.begin(), req.tools.end(), [&](const Json& tool) {
+                    return tool.at("function").at("name") == name;
+                })) return false;
+        }
+        return true;
+    }
+};
+} // namespace ai

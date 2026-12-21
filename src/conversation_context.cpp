@@ -1,0 +1,265 @@
+// The local conversation owns lifetime and permissions. The worker sees only
+// the immutable messages assembled at launch, never this state or the UI tree.
+#include "conversation.hpp"
+#include "workspace.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <string_view>
+
+namespace ai {
+namespace {
+using std::string;
+using cp::Id;
+
+bool includes(const std::vector<Id>& ids,Id id) {
+    return std::find(ids.begin(),ids.end(),id)!=ids.end();
+}
+Id rootNumber(const string& arg) {
+    Id id=0;
+    auto end=arg.data()+arg.size();
+    auto r=std::from_chars(arg.data(),end,id);
+    return r.ptr==end&&r.ec==std::errc{}?id:0;
+}
+struct Summary {
+    bool graphic=false, control=false, clock=false;
+    void scan(const cp::Node& n) {
+        if(n.internal||!n.visible||!n.prefab.empty())return;
+        graphic|=!n.marks.empty();
+        control|=n.type=="button"||n.type=="switch"||n.type=="slider";
+        for(const auto& binding:n.bindings)clock|=binding.second.rfind("timeA.",0)==0;
+        for(const auto& child:n.children)scan(child);
+    }
+    const char* role()const{
+        return clock?"clock":graphic&&control?"interactive_graphic":graphic?"graphic":control?"controls":"content";
+    }
+};
+} // namespace
+
+string Conversation::destination()const {
+    return cfg.endpoint+" / "+cfg.model;
+}
+
+void Conversation::dropPreview(){
+    if(!layouts.preview)return;
+    finishLayout(ui.model,layouts,false);
+    const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    context.resolvePreview(previewTask,now,"declined");
+    previewQuestion.clear();
+    previewTask=0;
+    ui.answer.clear();
+}
+
+void Conversation::point(Id owner){
+    if(!owner||!includes(ui.model.aiRoots,owner)||!ui.model.view.get(owner))return;
+    selection=owner;
+    ++attentionEpoch;
+    dropPreview();
+    if(!ui.working)context.select(owner);
+}
+
+string Conversation::contextCommand(const string& cmd,long long now){
+    if(cmd=="status"||cmd=="explain"){
+        auto message=context.command(cmd,now)+" destination="+destination();
+        if(message.size()>demo::Questions::maxAnswer)return "Context details too long. Check ai status.";
+        return message;
+    }
+    bool withdraw=cmd=="share off"||cmd=="revoke"||cmd=="pause"||cmd=="cancel";
+    if(withdraw){
+        stop();
+        share=granted=false;
+        selection=0;
+        ++attentionEpoch;
+        ui.reading=false;
+        ui.answer.clear();
+        lastDiagnostic.clear();
+        previewTask=approvedRoot=0;
+        previewQuestion.clear();
+        approved={};
+    }else if(ui.working||ui.model.runtime.captured()||ui.drag.owner)return "Context busy.";
+    if(!withdraw&&!ui.enabled)return "Enable the configured backend first.";
+    dropPreview();
+    if(cmd.rfind("select ",0)==0){
+        const auto id=rootNumber(cmd.substr(7));
+        if(!id&&cmd!="select 0")return "Invalid root.";
+        if(id&&(!includes(ui.model.aiRoots,id)||!ui.model.view.get(id)))return "Unknown root.";
+        selection=id;
+        ++attentionEpoch;
+        context.sync(ui.model.aiRoots);
+        context.select(id);
+        return id?"Selected view "+std::to_string(id):"Selection cleared.";
+    }
+    return context.command(cmd,now);
+}
+
+string Conversation::layoutCommand(const string& cmd,long long now){
+    auto& s=ui.model;
+    if(cmd=="preview")return layouts.preview?preview():"No pending layout.";
+    if(cmd=="reject"){
+        dropPreview();
+        return "Layout declined. Current views kept.";
+    }
+    if(cmd=="list"){
+        string out="Local root IDs:";
+        for(const auto& n:s.view.root.children)if(includes(s.aiRoots,n.id)){
+            const auto& b=n.bounds;
+            out+=" "+std::to_string(n.id)+"@"+std::to_string(b.x)+","+std::to_string(b.y)+
+                (n.pinned?"(pinned)":s.runtime.manual(n.id)?"(manual)":"");
+        }
+        return out;
+    }
+    if(cmd.rfind("pin ",0)==0||cmd.rfind("unpin ",0)==0){
+        bool pin=cmd[0]=='p';
+        auto id=rootNumber(cmd.substr(pin?4:6));
+        if(!includes(s.aiRoots,id)||!s.runtime.pin(id,pin))return "No eligible view.";
+        s.view=s.runtime.inspect();
+        dropPreview();
+        return pin?"View pinned.":"View unpinned.";
+    }
+    if(cmd!="accept"&&cmd!="undo")return "Use preview, accept, reject, undo, list, pin ID or unpin ID.";
+    if(ui.typing||ui.reading||!s.frameReady||s.presentedRevision!=s.view.revision||
+       s.presentedInteraction!=s.interactionSerial||(!ui.focus.empty()&&ui.focus.rfind("local/",0)==0))
+        return "Finish the current interaction first.";
+    if(cmd=="undo")dropPreview();
+    auto issue=cmd=="accept"?finishLayout(s,layouts,true):undoLayout(s,layouts);
+    if(!issue.empty()){
+        if(cmd=="accept"){
+            context.resolvePreview(previewTask,now,"invalidated");
+            previewQuestion.clear();
+            previewTask=0;
+        }
+        return "Layout unavailable: "+issue;
+    }
+    context.sync(s.aiRoots);
+    if(cmd=="accept"&&!layouts.confirmedRoots.empty()){
+        approvedRoot=layouts.confirmedRoots.front();
+        approved.begin(s.turn,s.view,verification.goal);
+        approved.base=s.view.revision-1;
+        approved.attempt(s.view,"committed","",layouts.confirmedRoots,false,now);
+    }
+    ui.answer.clear();
+    return "Layout committed. Awaiting frame.";
+}
+
+bool Conversation::settleApproval(long long now){
+    const auto& s=ui.model;
+    approved.check(s.view,ui.frame(),s.interactionSerial,
+        s.frameReady&&!ui.drag.owner&&ui.panel==demo::Panel::None,now,approved.since+2000,previewQuestion);
+    if(approved.outcome=="pending")return false;
+    context.resolvePreview(previewTask,now,approved.outcome,approvedRoot,approved.revision);
+    lastDiagnostic+=" layout_result="+approved.outcome+" layout_rev="+std::to_string(approved.revision);
+    ui.answer=approved.feedback();
+    ui.localReceipt=true;
+    ui.page=0;
+    approvedRoot=previewTask=0;
+    approved={};
+    previewQuestion.clear();
+    return true;
+}
+
+void Conversation::planLayout(){
+    const auto& s=ui.model;
+    auto& policy=assistance.layout;
+    policy=LayoutPolicy{};
+    policy.restrictEdits=true;
+    policy.shareGeometry=context.canvasAllowed();
+    policy.direct=planning.primary;
+    policy.relation=planning.relation;
+    policy.anchor=planning.anchor;
+    for(const auto& root:s.view.root.children){
+        const auto id=root.id;
+        bool focused=false;
+        if(!ui.focus.empty())for(const auto& h:ui.hits)
+            if(h.owner==id&&h.action==ui.focus)focused=true;
+        if(!includes(s.aiRoots,id)||root.pinned||focused||s.runtime.manual(id)||
+           !root.visible||ui.drag.owner==id){
+            policy.frozen.push_back(id);
+            continue;
+        }
+        const bool directlySelected=planning.anchor==id&&planning.explicitEdit&&selection==id;
+        if(context.owns(id)||directlySelected)policy.editable.push_back(id);
+        if(!planning.primary||!includes(s.adaptedRoots,id)||!assistance.shiftedRoots.empty())continue;
+        if(context.owns(id)&&id!=ui.lastControlOwner)policy.movable.push_back(id);
+        policy.previewable.push_back(id);
+    }
+    if(ui.reading)policy.exclusions.push_back({42,34,76,52});
+#ifdef AIOS_ORBIT
+    for(const auto& external:ui.externalAreas())
+        if(external.w>0&&external.h>0)policy.exclusions.push_back(external);
+#endif
+}
+
+Json Conversation::snapshot(bool full){
+    const auto& s=ui.model;
+    Json data={{"scene_rev",s.view.revision},{"viewport_rev",s.view.viewport},
+        {"catalog_rev",s.catalogRev},{"interaction",s.interactionSerial},{"selection_rev",attentionEpoch}};
+    if(!full)return data;
+    data["display_revision"]=s.presentedRevision;
+    data["frame_ready"]=s.frameReady&&s.presentedRevision==s.view.revision&&
+                        s.presentedInteraction==s.interactionSerial;
+    namespace ws=canvas::workspace;
+    data["area_vu"]={0,ws::top,ws::width,ws::height};
+    data["grid_vu"]={ws::gridX,ws::top,ws::gridStep};
+    data["views"]=Json::array();
+    const auto& local=assistance.layout;
+    for(const auto& n:s.view.root.children){
+        if(!n.visible||!context.related(n.id))continue;
+        auto ref=context.alias(n.id);
+        if(ref.empty())continue;
+        Summary summary;
+        summary.scan(n);
+        auto b=n.bounds;
+        data["views"].push_back({{"ref",ref},{"role",summary.role()},
+            {"bounds",{b.x,b.y,b.w,b.h}},{"protected",!includes(local.movable,n.id)}});
+    }
+    data["positions"]=layoutOptions(s,assistance);
+    data["relation"]=local.relation;
+    return data;
+}
+
+bool Conversation::prepareRequest(long long now){
+    auto& s=ui.model;
+    context.sync(s.aiRoots);
+    if(!context.covered()||!context.allowMessages(request.messages,now))return false;
+    if(compat)return true;
+    const bool visual=mode==Presentation::Compose&&!request.jsonMode;
+    if(visual)planLayout();
+    if(context.shared()&&!request.jsonMode)context.observeNetwork(rounds+1,now,ui.connected);
+    const char* phase=!rounds?"initial":recovery.hasFinalReceipt(request)?"final":
+        recovery.resumed?"recovery":reviewed&&!calls?"review":"tool";
+    auto projection=context.prepare(snapshot(visual&&context.shared()),phase,now,visual);
+    // One trusted, typed block per POST. Preserve any recovery instruction that
+    // was appended after the previous block, without re-adding the user prompt.
+    auto& system=request.messages.at(0).at("content").get_ref<string&>();
+    constexpr std::string_view tag="\n[AIOS context] ";
+    const auto at=system.find(tag);
+    if(at!=string::npos){
+        auto end=system.find('\n',at+tag.size());
+        system.erase(at,end==string::npos?string::npos:end-at);
+    }
+    system+=string(tag)+projection.dump();
+    return context.covered();
+}
+
+void Conversation::retireContext(long long now){
+    if(!compat&&ui.enabled&&!cancel&&context.covered()&&!request.jsonMode){
+        auto outcome=presentationOutcome();
+        cp::Id root=outcome=="reused"?planning.reuse:
+                    (outcome=="shown"||outcome=="presented")?assistance.focus:0;
+        if(layouts.preview){
+            outcome="waiting";
+            previewTask=context.task();
+            previewQuestion=current;
+        }
+        else if(!result.error.empty()&&outcome=="text")outcome="failed";
+        context.record(outcome,recovery.applies,recovery.commits,now,root,ui.model.view.revision);
+        if(root)previousInput=ui.model.interactionSerial;
+    }else if(cancel)dropPreview();
+    context.finish(now);
+    aliases=ViewAliases{};
+    if(startAttention==attentionEpoch)selection=0;
+    else if(selection&&ui.model.view.get(selection))context.select(selection);
+}
+} // namespace ai

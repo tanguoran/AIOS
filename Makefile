@@ -1,0 +1,222 @@
+.PHONY: setup build run debug test test-host clean
+.DEFAULT_GOAL := build
+
+# Optional Orbit lab. Keep WPE out of the standard boot and test targets.
+ORBIT_MODE ?= C
+.PHONY: orbit-build test-orbit-controls test-orbit test-orbit-extra utm-orbit connect-orbit
+orbit-build: out/images/.built
+	@bash tools/orbit-build.sh
+	@touch out/orbit/.built
+
+out/orbit/.built: out/images/.built $(wildcard orbit/*) tools/orbit-build.sh
+	@$(MAKE) orbit-build
+
+.PHONY: test-orbit-policy test-orbit-web test-orbit-intent utm-orbit-web
+test-orbit-policy:
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/test-egress.cpp -o out/host/test-orbit-policy
+	@out/host/test-orbit-policy
+
+test-orbit-intent:
+	@bash tools/setup-json.sh
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/intent.cpp orbit/controls.cpp orbit/test-intent.cpp -o out/host/test-orbit-intent
+	@out/host/test-orbit-intent
+	@python3 -B tools/test-orbit-packaging.py
+
+test-orbit-controls: test-orbit-policy test-orbit-intent
+	@bash tools/setup-json.sh
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/browser.cpp orbit/controls.cpp orbit/controls-paint.cpp orbit/test-controls.cpp src/raster.cpp -o out/host/test-orbit-controls
+	@out/host/test-orbit-controls
+
+test-orbit: out/orbit/.built test-orbit-controls
+	@python3 -B tools/test-orbit.py
+
+test-orbit-web: out/orbit/.built test-orbit-policy
+	@python3 -B tools/test-orbit-web.py
+
+.PHONY: test-orbit-media utm-orbit-media utm-orbit-media-a
+test-orbit-media: out/orbit/.built
+	@python3 -B tools/test-orbit-media.py --audio
+
+utm-orbit-media: out/orbit/.built
+	@python3 -B tools/utm-orbit.py W --media package
+
+utm utm-orbit-media-a: out/orbit/.built
+	@python3 -B tools/utm-orbit.py WA --scene --media package
+
+utm-orbit-web: out/orbit/.built
+	@python3 -B tools/utm-orbit.py W package
+
+.PHONY: utm-canvas-preview
+utm-canvas-preview: out/orbit/.built
+	@python3 -B tools/utm-orbit.py W --preview package
+
+.PHONY: utm-canvas-a connect-canvas-a test-canvas-a
+utm-canvas-a: out/orbit/.built
+	@python3 -B tools/utm-orbit.py WA --scene package
+
+connect-canvas-a:
+	@python3 -B tools/utm-orbit.py WA --scene connect
+
+test-canvas-a:
+	@bash tools/setup-json.sh
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/controls.cpp orbit/test-scene.cpp -o out/host/test-scene
+	@out/host/test-scene
+	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/browser.cpp orbit/controls.cpp orbit/controls-paint.cpp tools/test-external.cpp src/protocol.cpp src/raster.cpp -o out/host/test-external
+	@out/host/test-external
+
+test-orbit-extra: out/orbit/.built
+	@python3 -B tools/test-orbit-extra.py
+	@python3 -B tools/test-orbit-fault.py
+
+utm-orbit: out/orbit/.built
+	@python3 -B tools/utm-orbit.py "$(ORBIT_MODE)" package
+
+connect-orbit:
+	@python3 -B tools/utm-orbit.py "$(ORBIT_MODE)" connect
+
+INPUTS := Config.in external.desc external.mk tools/builder.sh tools/build-linux.sh \
+	tools/versions.sh $(wildcard src/*.cpp src/*.hpp src/*.h prototype/media/*.jpg prototype/media/*.mp4) tools/type-atlas.mm tools/prepare-media.py src/Makefile \
+	$(shell find board configs package -type f)
+
+setup:
+	@bash tools/setup-json.sh
+	@tools/builder.sh setup
+
+build:
+	@tools/builder.sh build
+
+out/images/.built: $(INPUTS)
+	@$(MAKE) build
+
+run: out/images/.built
+	@tools/run.sh run
+
+debug: out/images/.built
+	@tools/run.sh debug
+
+test-host: test-protocol-cli test-ai test-planning
+	@python3 -B tools/test-utm-text.py
+	@$(MAKE) -C src test OUT="$(CURDIR)/out/host"
+
+.PHONY: test-ai test-cloud test-online test-live run-cloud connect test-canvas02 utm02 test-composition dial02 connect02
+AI_CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Wpedantic -fno-exceptions -fno-rtti -I.cache/json/include -Isrc
+test-ai: test-composition
+	@python3 -B tools/test-ai-start.py
+	@bash tools/setup-json.sh
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) tools/test-inference.cpp -lcurl -o out/host/test-inference
+	$(CXX) $(AI_CXXFLAGS) src/ai_tools.cpp src/protocol.cpp src/protocol_scenes.cpp tools/test-ai-tools.cpp -o out/host/test-ai-tools
+	@out/host/test-inference
+	@out/host/test-ai-tools
+
+test-composition:
+	@bash tools/setup-json.sh
+	@mkdir -p out/host
+	@python3 tools/compose-dial.py >out/host/dial.json
+	$(CXX) $(AI_CXXFLAGS) tools/test-prefab.cpp -o out/host/test-prefab
+	@out/host/test-prefab
+	$(CXX) $(AI_CXXFLAGS) src/ai_tools.cpp src/protocol.cpp src/protocol_scenes.cpp src/protocol_ui.cpp src/raster.cpp tools/test-composition.cpp -o out/host/test-composition
+	@out/host/test-composition
+
+.PHONY: test-assist
+test-assist:
+	@test -r build/native-assets/type.bin || { echo 'Missing font atlas. Run make build first.' >&2; exit 1; }
+	@test -r .cache/json/include/nlohmann/json.hpp || bash tools/setup-json.sh
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) src/ai_tools.cpp src/protocol.cpp src/protocol_scenes.cpp src/protocol_ui.cpp src/raster.cpp tools/test-assist.cpp -o out/host/test-assist
+	@out/host/test-assist
+
+.PHONY: test-planning test-context-guest
+test-planning:
+	@test -r .cache/json/include/nlohmann/json.hpp || bash tools/setup-json.sh
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) tools/test-context.cpp -o out/host/test-context
+	$(CXX) $(AI_CXXFLAGS) tools/test-planning.cpp -o out/host/test-planning
+	$(CXX) $(AI_CXXFLAGS) src/protocol.cpp src/protocol_scenes.cpp src/protocol_ui.cpp src/raster.cpp tools/test-result.cpp -o out/host/test-result
+	@out/host/test-context
+	@out/host/test-planning
+	@out/host/test-result
+
+test-context-guest: out/images/.built
+	@python3 -B tools/test-context-guest.py
+
+test-canvas02: out/images/.built
+	@python3 tools/test-canvas02.py
+	@python3 tools/test-prefab-boot.py
+
+utm02: out/images/.built
+	@python3 tools/utm-canvas02.py package
+
+dial02:
+	@mkdir -p out/host
+	@python3 tools/compose-dial.py >out/host/dial.json
+	@python3 tools/utm-canvas02.py send out/host/dial.json
+
+connect02:
+	@python3 tools/utm-connect.py --canvas02
+
+run-cloud: out/images/.built
+	@tools/run-cloud.sh
+
+test-cloud: out/images/.built
+	@python3 tools/test-cloud.py
+	@python3 -B tools/test-tool-chain.py
+	@python3 -B tools/test-recovery.py
+	@python3 -B tools/test-context-guest.py
+
+.PHONY: test-recovery
+test-recovery: out/images/.built
+	@python3 -B tools/test-recovery.py
+
+test-online: out/images/.built
+	@python3 tools/test-cloud.py --online
+
+test-live: out/images/.built
+	@python3 tools/test-cloud.py --live
+
+connect:
+	@python3 tools/utm-connect.py
+
+.PHONY: test-protocol-cli test-protocol test-render
+test-render: out/images/.built
+	@mkdir -p out/host
+	$(CXX) -O2 -std=c++17 -Wall -Wextra -Wpedantic -fno-exceptions -fno-rtti -Isrc tools/test-protocol-render.cpp src/protocol.cpp src/protocol_scenes.cpp src/protocol_ui.cpp src/raster.cpp -o out/host/test-render
+	@out/host/test-render
+
+out/host/protocol-cli: src/protocol_cli.mm src/protocol.cpp src/protocol.hpp src/text.hpp
+	@mkdir -p out/host
+	clang++ -std=c++17 -Os -Wall -Wextra -Wpedantic -fobjc-arc -fno-exceptions -fno-rtti src/protocol_cli.mm src/protocol.cpp -framework Foundation -o $@
+
+test-protocol-cli: out/host/protocol-cli
+	@python3 tools/test-protocol-cli.py out/host/protocol-cli
+
+test-protocol: out/images/.built
+	@python3 tools/test-protocol.py
+
+test: test-host out/images/.built
+	@cd out/images && shasum -a 256 -c SHA256SUMS
+	@python3 tools/check-image.py
+	@python3 tools/test-package.py
+	@python3 tools/test-boot.py
+
+clean:
+	@rm -rf out/images out/host
+
+.PHONY: utm canvas test-canvas test-media
+canvas: out/images/.built
+	@python3 tools/package-utm.py
+
+test-canvas: out/images/.built
+	@python3 tools/test-canvas.py
+
+test-media:
+	@python3 tools/prepare-media.py
+	@mkdir -p out/host
+	$(CXX) -std=c++17 -O3 -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic \
+		-DAIOS_MEDIA_PATH='"build/native-assets/media.bin"' \
+		src/media.cpp src/test_media.cpp -o out/host/test-media
+	@out/host/test-media

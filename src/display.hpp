@@ -1,0 +1,47 @@
+#pragma once
+
+#include <cstdint>
+
+namespace canvas {
+
+struct Input {
+#ifdef AIOS_ORBIT
+    // The browser needs the physical key state, not a synthesized character.
+    enum Type { Move, Down, Up, Wheel, Key, KeyUp, KeyRepeat, Cancel };
+#else
+    enum Type { Move, Down, Up, Wheel, Key };
+#endif
+    Type type;
+    int x;
+    int y;
+    int value;
+};
+
+class Display {
+public:
+    Display() = default;
+    ~Display();
+    Display(const Display&) = delete;
+    Display& operator=(const Display&) = delete;
+
+    bool open();
+    int width() const;
+    int height() const;
+
+    // True only after every row was written. This does not confirm scanout.
+    // Full frame, row-major 0x00RRGGBB. The caller retains the buffer.
+    bool present(const uint32_t* pixels);
+
+    // Zero polls once, negative waits indefinitely. Keys include autorepeat.
+    bool next(Input& ev, int timeoutMs);
+#ifdef AIOS_ORBIT
+    // A surface packet wakes the compositor even if evdev is idle.
+    bool next(Input& ev, int timeoutMs, int wakeFd);
+#endif
+
+private:
+    struct State;
+    State* state_ = nullptr;
+};
+
+} // namespace canvas

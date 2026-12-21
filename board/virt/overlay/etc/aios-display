@@ -1,0 +1,7 @@
+#!/bin/sh
+# Keep the serial-only diagnostic target available without a graphics device.
+read -r options </proc/cmdline
+case " $options " in
+    *" aios.canvas=protocol "*) exec /usr/bin/aios-protocol ;;
+    *" aios.canvas=1 "*) exec /usr/bin/aios-canvas ;;
+esac

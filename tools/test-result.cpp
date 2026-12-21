@@ -1,0 +1,192 @@
+// Local evidence tests. No model, cloud credentials or tool dispatch.
+#include "protocol_ui.hpp"
+#include <cassert>
+#include <cstdio>
+
+namespace {
+using ai::ResultGoal;
+using ai::ResultVerification;
+using cp::Node;
+
+Node node(cp::Id id,std::string kind,cp::Box bounds){
+    Node n;
+    n.id=id;
+    n.generation=n.contentRevision=4;
+    n.type=std::move(kind);
+    n.bounds=bounds;
+    return n;
+}
+
+void present(demo::UI& ui,bool success){
+    auto& s=ui.model;
+    s.frameReady=false;
+    ui.draw();
+    if(success){
+        s.presentedRevision=s.view.revision;
+        s.presentedInteraction=s.interactionSerial;
+        s.frameReady=true;
+    }
+    ui.recordFrame(success);
+}
+
+void rejected(){
+    cp::Snapshot scene;
+    scene.revision=3;
+    for(int i=1;i<=3;++i)scene.root.children.push_back(node(i,"window",{i*40,20,30,30}));
+    ai::FrameEvidence old;
+    old.ready=true;
+    old.revision=3;
+    old.serial=old.hits=20;
+    old.viewport=1;
+    ResultVerification result;
+    ResultGoal goal;
+    goal.graphic=goal.schematic=goal.marker=true;
+    result.begin(12,scene,goal);
+    result.attempt(scene,"rejected","continuous_space",{},false,100);
+    result.attempt(scene,"suppressed","area_limit",{},false,200);
+    result.check(scene,old,0,true,220,5000);
+    assert(result.action()&&result.attempts==2&&!result.commits&&!result.matched);
+    assert(result.outcome=="not_submitted"&&result.reason=="area_limit");
+    assert(result.feedback().find("未提交")!=std::string::npos);
+    result.begin(13,scene,goal);
+    scene.revision=4;
+    result.attempt(scene,"committed","",{1},true,10);
+    result.check(scene,old,0,true,11,5000);
+    assert(result.outcome=="partial"&&result.reason=="only_moved");
+    result.begin(14,scene,{});
+    assert(!result.action()&&result.outcome=="text");
+}
+
+void rendered(){
+    demo::UI ui(1280,800);
+    ui.cloud=true;
+    auto& s=ui.model;
+    s.view.revision=3;
+    ResultVerification result;
+    ResultGoal goal;
+    goal.required=goal.graphic=goal.control=true;
+    result.begin(16,s.view,goal);
+    result.attempt(s.view,"rejected","size_limit",{},false,50);
+    auto root=node(7,"window",{60,40,36,35});
+    auto g=node(8,"graphic",{62,42,31,18});
+    cp::Mark mark;
+    mark.type="line";
+    mark.x=2;mark.x2=24;mark.y=mark.y2=8;
+    mark.stroke="blue";
+    g.marks.push_back(mark);
+    auto b=node(9,"button",{62,62,15,5});
+    b.text="Press";
+    b.eventTarget="example.reset";
+    b.eventMap="reset";
+    root.state.emplace("example.reset",cp::Local{});
+    root.children={g,b};
+    s.view.root.children={root};
+    s.view.revision=4;
+    s.aiRoots={7};
+    result.attempt(s.view,"committed","",{7},false,100);
+    auto check=[&](long long now){
+        result.check(s.view,ui.frame(),s.interactionSerial,s.frameReady,now,10000);
+    };
+    check(105);
+    assert(result.outcome=="pending");
+    present(ui,false);
+    check(610);
+    assert(result.outcome=="pending"&&ui.frame().serial==0&&!ui.frame().ready);
+    auto late=result;
+    late.check(s.view,ui.frame(),0,false,2100,10000);
+    assert(late.outcome=="unconfirmed");
+    late.check(s.view,ui.frame(),0,false,300,300);
+    assert(late.outcome=="unconfirmed");
+    present(ui,true);
+    check(700);
+    assert(result.outcome=="shown"&&result.matched==1&&result.commits==1&&result.attempts==2);
+    assert(result.lastRefusal=="size_limit"&&result.frameRevision==4);
+    auto stale=ui.frame();
+    stale.hits=0;
+    result.check(s.view,stale,0,true,730,10000);
+    assert(result.outcome=="partial"&&result.reason=="control");
+    ++s.interactionSerial;
+    check(750);
+    assert(result.outcome=="pending");
+    ++s.view.revision;
+    present(ui,true);
+    check(800);
+    assert(result.outcome=="shown"&&result.frameRevision==5&&result.revision==4);
+    ui.reading=true;
+    ui.answer="A longer answer";
+    present(ui,true);
+    check(850);
+    assert(result.outcome=="unconfirmed"&&result.reason=="obscured");
+    ui.reading=false;
+    auto& live=s.view.root.children.front();
+    ++live.generation;
+    present(ui,true);
+    check(900);
+    assert(result.outcome=="invalidated");
+    --live.generation;
+    ++live.contentRevision;
+    present(ui,true);
+    check(920);
+    assert(result.outcome=="invalidated");
+    --live.contentRevision;
+    goal.reuse=live.id;
+    result.begin(17,s.view,goal);
+    present(ui,true);
+    check(950);
+    assert(result.outcome=="reused"&&!result.commits);
+    s.view.root.children.clear();
+    check(1000);
+    assert(result.outcome=="invalidated");
+}
+
+void graphics(){
+    demo::UI ui(1280,800);
+    ui.cloud=true;
+    auto& s=ui.model;
+    ResultVerification result;
+    ResultGoal goal;
+    goal.graphic=goal.schematic=goal.marker=goal.red=true;
+    result.begin(18,s.view,goal);
+    auto root=node(7,"window",{15,18,36,35});
+    auto g=node(8,"graphic",{17,20,31,18});
+    cp::Mark mark;
+    mark.type="point";mark.x=4;mark.y=3;mark.fill="red";mark.r=1;
+    g.marks.push_back(mark);
+    auto label=node(9,"text",{17,40,30,6});
+    label.text="Example";
+    root.children={g,label};
+    s.view.root.children={root};
+    s.aiRoots={7};
+    s.view.revision=4;
+    result.attempt(s.view,"committed","",{7},false,100);
+    auto check=[&](std::string q){
+        present(ui,true);
+        result.check(s.view,ui.frame(),0,true,150,1000,q);
+    };
+    check("Where is Example?");
+    assert(result.outcome=="partial");
+    auto& marks=s.view.root.children[0].children[0].marks;
+    for(int y:{6,8,10}){
+        cp::Mark line;
+        line.type="line";line.stroke="blue";
+        line.y=line.y2=y;line.x=1;line.x2=22;
+        marks.push_back(line);
+    }
+    check("Where is Other?");
+    assert(result.outcome=="partial"&&result.reason=="label");
+    check("Where is Example?");
+    assert(result.outcome=="shown"&&result.feedback().find("示意")!=std::string::npos);
+    auto mask=mark;
+    mask.fill="blue";
+    marks.push_back(mask);
+    check("Where is Example?");
+    assert(result.outcome=="partial"&&result.reason=="marker");
+}
+} // namespace
+
+int main(){
+    rejected();
+    rendered();
+    graphics();
+    std::puts("PASS result evidence, rejection, frame failure, identity, visibility, controls and reuse");
+}

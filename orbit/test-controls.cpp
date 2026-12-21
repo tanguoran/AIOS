@@ -1,0 +1,460 @@
+#include "browser.hpp"
+#include <cassert>
+#include <cstdio>
+
+using namespace orbit;
+using namespace canvas;
+
+namespace {
+// Parser fixtures only, never shipped as a model response or installed in a guest.
+std::string freePlan(std::string edge) {
+    return R"({"tab":"tabA","layout":")" + edge + R"(","controls":[
+      {"type":"button","action":"Web.Back"},
+      {"type":"text_input","id":"address","submit":"Web.Navigate"},
+      {"type":"button","action":"Web.Navigate","source":"address"},
+      {"type":"surface","source":"Web.PageView"},
+      {"type":"button","action":"Web.Reload"},
+      {"type":"button","action":"Web.Stop"},
+      {"type":"button","action":"Web.Forward"}]})";
+}
+const std::string prefab = R"({"tab":"tabA","ref":"app/orbit/NavigationBar@1.0.0","variant":"compact"})";
+
+void contracts() {
+    Controls plan;
+    std::string error;
+    assert(!schema('A').empty() && !schema('B').empty() && schema('C').empty());
+    assert(compileControls('A',freePlan("left"),plan,error));
+    assert(plan.order[1] == Part::Address);
+    assert(!compileControls('B',freePlan("top"),plan,error));
+    assert(!compileControls('A',prefab,plan,error));
+    assert(!compileControls('C',prefab,plan,error));
+    assert(!compileControls('B',prefab.substr(0,prefab.size()-1)+R"(,"events":{}})",plan,error));
+    assert(!compileControls('B',R"({"tab":"tabB","ref":"app/orbit/NavigationBar@1.0.0","variant":"compact"})",
+                            plan,error));
+    assert(!compileControls('B',prefab.substr(0,prefab.size()-1)+R"(,"tab":"tabA"})",plan,error));
+    auto invalid = freePlan("top");
+    invalid.replace(invalid.find("Web.Forward"),11,"Web.Back");
+    assert(!compileControls('A',invalid,plan,error) && error == "duplicate_route");
+    invalid = freePlan("top");
+    invalid.replace(invalid.find("source\":\"address"),16,"source\":\"private");
+    assert(!compileControls('A',invalid,plan,error));
+    assert(plan.edge == Edge::Left);
+    for (const auto* edge : {"top","bottom","left","right"}) {
+        assert(compileControls('A',freePlan(edge),plan,error));
+        for (bool busy : {false,true}) {
+            auto layout = placeControls(plan,700,480,busy);
+            for (auto part : plan.order) {
+                auto r = layout[part];
+                if (part == (busy ? Part::Reload : Part::Stop)) { assert(!r.w); continue; }
+                assert(r.x >= 0 && r.y >= 0 && r.w >= 32 && r.h >= 32);
+                assert(r.x+r.w <= 700 && r.y+r.h <= 480);
+                assert(layout.hit(r.cx(),r.cy()) == part);
+            }
+        }
+    }
+}
+
+void partialPlan() {
+    auto decl = freePlan("bottom");
+    decl.erase(decl.find(",\n      {\"type\":\"button\",\"action\":\"Web.Reload"));
+    decl += "]}";
+    Browser browser;
+    std::string error;
+    int calls = 0;
+    browser.command = [&](const auto&,const auto&){++calls;};
+    assert(browser.configure('A',decl,error));
+    browser.resize(700,480);
+    assert(browser.pageRect().y == 0 && browser.pageRect().h == 424);
+    browser.state({"http://127.0.0.1:8777/",{},false,true,true});
+    browser.input({Input::KeyDown,0,0,106,4}); // No Forward
+    browser.input({Input::KeyDown,0,0,63}); // No Reload
+    assert(calls==0);
+    auto extra = decl.substr(0,decl.size()-2) + R"(,{"type":"button","action":"Web.Stop"}]})";
+    assert(!browser.configure('A',extra,error) && error=="incomplete_pair");
+    extra = decl.substr(0,decl.size()-2) + R"(,{"type":"button","action":"Web.Forward"}]})";
+    assert(browser.configure('A',extra,error));
+    browser.input({Input::KeyDown,0,0,106,4});
+    assert(calls==1);
+}
+
+void save(const Raster& r, const char* path) {
+    auto* file = std::fopen(path,"wb");
+    assert(file);
+    std::fprintf(file,"P6\n%d %d\n255\n",r.W,r.H);
+    for (auto pixel : r.pixels)
+        for (auto shift : {16,8,0}) std::fputc(int(pixel >> shift) & 255,file);
+    assert(std::fclose(file)==0);
+}
+
+// Compare every painted glyph against a separate, unclipped reference. A
+// colored outline alone does not prove that the actual reason was readable.
+void expectNotice(const Raster& r, Rect box, const std::string& text, bool external) {
+    Raster ref(240,24);
+    for (unsigned char c : text) {
+        const unsigned key = 65536u + c;
+        ref.type.emplace(key,r.type.at(key));
+    }
+    ref.box({0,0,ref.W,ref.H},0xffffff);
+    ref.text(text,ref.W-4,ref.H/2,12,0xb45121,2,true);
+    int count = 0;
+    const int right = box.x+box.w-(external ? 16 : 12);
+    for (int row=0;row<ref.H;++row) for (int col=0;col<ref.W;++col) {
+        auto expected = ref.pixels[row*ref.W+col];
+        if (expected==0xffffff) continue;
+        int x = right+col-(ref.W-4), y = box.cy()+row-ref.H/2;
+        assert(box.contains(x,y) && r.pixels[y*r.W+x]==expected);
+        ++count;
+    }
+    assert(count>20);
+}
+
+void failedNavigation(Raster& r) {
+    Browser browser;
+    int actions = 0;
+    browser.command = [&](const auto&,const auto&){++actions;};
+    Controls plan;
+    plan.free = true;
+    Layout layout;
+    const Rect page{32,72,720,408};
+    layout[Part::Page] = {0,0,page.w,page.h};
+    auto bind = [&](bool address) {
+        plan.order.clear();
+        if (address) plan.order.push_back(Part::Address);
+        layout[Part::Address] = address ? Rect{0,-56,180,32} : Rect{};
+        browser.bindExternal(plan,layout);
+    };
+    bind(true);
+    const std::string url = "https://www.bilibili.com/";
+    browser.state({url,{}});
+    std::vector<uint32_t> pixels(page.w*page.h,0x2468ab);
+    browser.frame(pixels.data(),page.w,page.h);
+    const std::pair<const char*,const char*> cases[] = {
+        {"popup","No pop-up"}, {"method","GET only"}, {"scheme","Use HTTPS"},
+        {"host","Bad domain"}, {"port","Port 443"}, {"forbidden","HTTP 403"},
+        {"invalid_url","Bad URL"}, {"denied","Denied"}, {"policy","Policy"},
+        {"network","Network"}, {"http","HTTP"}, {"tls","TLS error"},
+        {"unsupported","Format"}, {"process","Service"}, {"renderer","Renderer"},
+        {"unrecognized","Load error"}
+    };
+    for (auto [code,notice] : cases) {
+        bind(true);
+        browser.state({url,code});
+        browser.draw(r,page);
+        browser.drawExternal(r,page);
+        assert(browser.headerNotice().empty());
+        expectNotice(r,{page.x,page.y-56,180,32},notice,true);
+        bind(false); // A scene may have only a Web.PageView.
+        assert(browser.headerNotice()==notice);
+        browser.draw(r,page);
+        browser.drawExternal(r,page);
+        assert(std::count(r.pixels.begin(),r.pixels.end(),0x2468ab)==page.w*page.h);
+        browser.state({url,{}});
+        assert(browser.headerNotice().empty());
+    }
+    assert(actions==0 && browser.hasFrame());
+}
+
+void exercise(char mode, const std::string& decl, Raster& r, const char* preview) {
+    Browser browser;
+    int resizes = 0;
+    std::vector<std::string> actions, addresses;
+    std::vector<Input> input;
+    browser.command = [&](const auto& a, const auto& b){actions.push_back(a);addresses.push_back(b);};
+    browser.pageInput = [&](const Input& event){input.push_back(event);};
+    browser.pageSize = [&](int w,int h){assert(w >= 1 && h >= 1);++resizes;};
+    constexpr int width=768,height=512;
+    browser.resize(width,height);
+    std::string error;
+    assert(resizes == 0 && !browser.ready());
+    assert(browser.configure(mode,decl,error));
+    assert(resizes == 1 && actions.empty());
+    assert(!browser.configure(mode,decl,error,true));
+    browser.navigatePublic("https://www.kernel.org/");
+    assert(actions.empty());
+    assert(!browser.configure(mode,"invalid",error));
+    assert(resizes == 1 && browser.ready());
+    assert(!browser.configure(mode=='A' ? 'B' : 'A',mode=='A' ? prefab : freePlan("top"),error));
+    Controls plan;
+    assert(compileControls(mode,decl,plan,error));
+    const auto layout = placeControls(plan,width,height,false);
+    Rect bounds{16,8,width,height};
+    auto draw = [&]{browser.draw(r,bounds);};
+    auto click = [&](Rect button) {
+        browser.input({Input::Down,button.cx(),button.cy()});
+        browser.input({Input::Up,button.cx(),button.cy()});
+    };
+    auto press = [&](int key,int mods=0) {
+        browser.input({Input::KeyDown,0,0,key,mods});
+        browser.input({Input::KeyUp,0,0,key,mods});
+    };
+    draw();
+    if (preview) save(r,preview);
+    click(layout[Part::Back]);
+    assert(actions.empty());
+    if (mode == 'C') {
+        click(layout[Part::Home]);
+        assert(actions.size()==1 && addresses.back()=="http://127.0.0.1:8777/");
+    }
+    press(38,2); // Ctrl+L
+    for (int key : {2,3,8,52,11,52,11,52,2}) press(key); // 127.0.0.1
+    press(39,1);
+    for (int key : {9,8,8,8,53,30}) press(key); // 8777/a
+    draw();
+    size_t before = actions.size();
+    press(28);
+    click(layout[Part::Go]);
+    assert(actions.size()==before+1 && actions.back()=="navigate");
+    assert(addresses.back()=="http://127.0.0.1:8777/a");
+    State state;
+    state.url=addresses.back();
+    state.busy=true;
+    browser.state(state);
+    click(layout[Part::Go]);
+    assert(actions.size()==before+1);
+    click(placeControls(plan,width,height,true)[Part::Stop]);
+    assert(actions.back()=="stop");
+    state.busy=false;
+    state.canBack=true;
+    browser.state(state);
+    click(layout[Part::Back]);
+    assert(actions.back()=="back");
+    auto page=browser.pageRect();
+    std::vector<uint32_t> pixels(page.w*page.h,0x96ab31);
+    browser.frame(pixels.data(),page.w-1,page.h);
+    assert(!browser.hasFrame());
+    browser.frame(pixels.data(),page.w,page.h);
+    assert(browser.hasFrame());
+    r.clip = {bounds.x+page.x+2,bounds.y+page.y,4,4};
+    r.pixels.assign(r.pixels.size(),0x111111);
+    draw();
+    assert(std::count(r.pixels.begin(),r.pixels.end(),0x96ab31)==16);
+    assert(std::count(r.pixels.begin(),r.pixels.end(),0x111111)==r.W*r.H-16);
+    r.clip = {0,0,r.W,r.H};
+    draw();
+    assert(std::count(r.pixels.begin(),r.pixels.end(),0x96ab31)==page.w*page.h);
+    click(page);
+    assert(input.back().type==Input::Up && input.back().x==page.w/2 && input.back().y==page.h/2);
+    press(37); // Page receives K, not the canvas command.
+    assert(input.back().type==Input::KeyUp && input.back().value==37);
+    browser.input({Input::Wheel,page.x,page.y,-1});
+    assert(input.back().type==Input::Wheel && input.back().x==0 && input.back().y==0);
+    auto back = layout[Part::Back];
+    before = actions.size();
+    browser.input({Input::Down,back.cx(),back.cy()});
+    browser.input({Input::Move,page.cx(),page.cy()});
+    browser.input({Input::Up,back.cx(),back.cy()});
+    assert(actions.size()==before);
+    browser.input({Input::Down,page.cx(),page.cy()});
+    browser.input({Input::Move,back.cx(),back.cy()});
+    browser.input({Input::Up,page.cx(),page.cy()});
+    assert(input.back().type==Input::Cancel && actions.size()==before);
+    browser.input({Input::Down,page.cx(),page.cy()});
+    browser.frame(nullptr,0,0); // Invalidate a same-URL document before its first frame.
+    browser.input({Input::Up,page.cx(),page.cy()});
+    assert(!browser.hasFrame() && input.back().type==Input::Focus && !input.back().value);
+    browser.frame(pixels.data(),page.w,page.h);
+    browser.input({Input::Down,page.cx(),page.cy()});
+    browser.resize(width-16,height);
+    browser.input({Input::Up,page.cx(),page.cy()});
+    assert(!browser.hasFrame() && input.back().type==Input::Focus && !input.back().value);
+    assert(resizes==2);
+    before=actions.size();
+    press(38,2);
+    press(107); // End
+    press(48); // b
+    state.url="http://127.0.0.1:8777/c";
+    browser.state(state);
+    browser.input({Input::Cancel});
+    press(28,8); // Autorepeat after cancellation is never a new submit.
+    assert(actions.size()==before);
+    press(38,2);
+    press(28);
+    assert(addresses.back()=="http://127.0.0.1:8777/ab");
+    assert(actions.size()==before+1);
+}
+
+void webControls(char mode, const std::string& decl, Raster& r, const char* preview) {
+    Browser browser;
+    std::string error;
+    std::vector<std::string> actions, destinations;
+    browser.command = [&](const auto& action,const auto& url) {
+        actions.push_back(action);
+        if (action=="navigate") destinations.push_back(url);
+    };
+    const bool bound = mode == 'A' || mode == 'B';
+    browser.navigatePublic("https://www.kernel.org/");
+    assert(!browser.configure('W',prefab,error));
+    assert(browser.configure(mode,decl,error,bound));
+    if (bound) {
+        assert(!browser.configure(mode,decl,error,false) && error=="separate_session_required");
+        assert(!browser.configure(mode,decl.substr(0,decl.size()-1)+R"(,"url":"https://example.org/"})",error,true));
+    }
+    assert(!browser.configure('C',{},error));
+    browser.resize(r.W,r.H);
+    auto draw = [&]{browser.draw(r,{0,0,r.W,r.H});};
+    auto click = [&](int x,int y) {
+        browser.input({Input::Down,x,y});
+        browser.input({Input::Up,x,y});
+    };
+    auto press = [&](int key,int mods=0) {
+        browser.input({Input::KeyDown,0,0,key,mods});
+        browser.input({Input::KeyUp,0,0,key,mods});
+    };
+    auto type = [&](const std::string& text) {
+        const std::string rows[] = {
+            "1234567890-=  qwertyuiop[]  asdfghjkl;'\x60 \\zxcvbnm,./",
+            "!@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>?"
+        };
+        for (char c : text) {
+            if (c == ' ') { press(57); continue; }
+            int shift = rows[0].find(c) == std::string::npos;
+            auto pos = rows[shift].find(c);
+            assert(pos != std::string::npos);
+            press(2+int(pos),shift);
+        }
+    };
+    auto enter = [&](const std::string& text) {
+        press(38,2);
+        type(text);
+        draw();
+        press(28);
+    };
+    auto append = [&](const std::string& text) {
+        press(38,2);
+        press(107);
+        type(text);
+        press(28);
+    };
+
+    draw();
+    if (preview) save(r,preview);
+    assert(actions.empty());
+    auto page = browser.pageRect();
+    click(page.cx(),page.cy()+64);
+    if (bound) {
+        // A/B have no implicit home button and cannot submit an unbound target.
+        press(102,4);
+        for (auto invalid : {"http://www.kernel.org/", "127.0.0.1:8777", "https://localhost/",
+                             "https://192.168.1.1/", "search terms", "example.org"}) {
+            browser.navigatePublic(invalid);
+            assert(actions.empty());
+        }
+        browser.navigatePublic("https://www.kernel.org/");
+        press(38,2);
+        press(28); // The same submitted revision must not run again.
+        press(1);
+    } else browser.navigatePublic("https://example.org/"); // Private W has no planner.
+    assert(actions.size()==1 && destinations.back()=="https://www.kernel.org/");
+    browser.state({{},{},true});
+    press(1);
+    press(1);
+    draw();
+    assert(actions.size()==2 && actions.back()=="stop");
+    browser.state({});
+    if (bound) enter("www.kernel.org");
+    else click(172,28); // Home after a cancelled first navigation.
+    assert(destinations.size()==2 && destinations.back()=="https://www.kernel.org/");
+    browser.state({{},"network"});
+    draw();
+    press(38,2);
+    press(28); // Retry a failed first navigation without retyping.
+    assert(destinations.size()==3 && destinations.back()=="https://www.kernel.org/");
+    const std::string committed = "https://www.kernel.org/releases/";
+    browser.state({committed,{}});
+    enter("  Kernel.ORG/News?A=1&b=2#Top  ");
+    assert(destinations.back()=="https://kernel.org/News?A=1&b=2#Top");
+    browser.state({committed,{},true});
+    browser.state({committed,"tls"});
+    append("notes");
+    assert(destinations.back()==committed+"notes");
+    browser.state({committed,{},true});
+    press(1);
+    browser.state({committed,{}});
+    append("index");
+    assert(destinations.back()==committed+"index");
+    browser.state({committed,{},true});
+    enter("HTTPS://WWW.KERNEL.ORG:443");
+    assert(destinations.back()=="https://www.kernel.org:443/");
+    browser.state({committed,{}});
+    enter("C++ & Linux v6.18 / ?");
+    assert(destinations.back()=="https://html.duckduckgo.com/html/?q=C%2B%2B%20%26%20Linux%20v6.18%20%2F%20%3F");
+    browser.state({committed,{},true});
+    press(38,2);
+    type("evdev");
+    browser.state({"https://kernel.org/",{}});
+    press(28);
+    assert(destinations.back()=="https://html.duckduckgo.com/html/?q=evdev");
+    browser.state({"https://kernel.org/",{}});
+    auto before = actions.size();
+    if (!bound) {
+        Controls plan;
+        assert(compileControls('C',{},plan,error));
+        const auto box = placeControls(plan,r.W,r.H,false)[Part::Address];
+        auto rejected = [&](const char* text, const char* expected) {
+            enter(text);
+            draw();
+            expectNotice(r,box,expected,false);
+            assert(actions.size()==before);
+        };
+        rejected("http://example.org/","HTTPS required");
+        rejected("example.org:8080","Only port 443 allowed");
+        rejected("https://localhost/","Public domain required");
+        rejected("https://example.org/a b","Invalid address");
+    }
+    for (const auto& invalid : {"http://kernel.org/", "localhost", "127.0.0.1:8777", "https://",
+        "kernel.org:8080", "user@example.org", "https://user:secret@example.org", "file:///tmp",
+        "javascript:alert(1)", "https://example.org/a b", "example.local", "/tmp/file", "   "}) {
+        enter(invalid);
+        draw();
+        assert(actions.size()==before);
+    }
+    enter(std::string(700,'+')); // Encoded address exceeds the transport limit.
+    enter("https://kernel.org/"+std::string(2048,'a')); // Never send a truncated address.
+    assert(actions.size()==before);
+    press(1);
+    enter("example.org");
+    assert(actions.size()==before+1 && destinations.back()=="https://example.org/");
+    browser.state({committed,{}});
+    std::vector<uint32_t> pixels(page.w*page.h,0xfefefe);
+    browser.frame(pixels.data(),page.w,page.h);
+    press(38,2);
+    type("draft.example.org");
+    click(page.cx(),page.cy());
+    append("current");
+    assert(destinations.back()==committed+"current");
+    if (bound) {
+        before = actions.size();
+        browser.navigatePublic("https://example.org/go");
+        assert(actions.size()==before+1 && destinations.back()=="https://example.org/go");
+        browser.state({committed,{},true});
+        press(38,2);
+        type("draft.example.org");
+        auto changed = mode == 'A' ? freePlan("bottom") : prefab;
+        if (mode == 'B') changed.replace(changed.find("compact"),7,"normal");
+        assert(browser.configure(mode,changed,error,true));
+        assert(browser.pageRect().h!=page.h);
+        draw();
+        browser.state({"https://example.org/after-redirect",{}});
+        assert(actions.size()==before+1);
+        press(28);
+        assert(actions.size()==before+2 && destinations.back()=="https://draft.example.org/");
+        assert(browser.configure(mode,decl,error,true));
+        assert(actions.size()==before+2);
+    }
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    contracts();
+    partialPlan();
+    Raster r(800,528);
+    assert(r.openType("build/native-assets/type.bin"));
+    exercise('C',{},r,argc > 1 ? argv[1] : nullptr);
+    exercise('B',prefab,r,argc > 2 ? argv[2] : nullptr);
+    exercise('A',freePlan("left"),r,argc > 3 ? argv[3] : nullptr);
+    webControls('W',{},r,argc > 4 ? argv[4] : nullptr);
+    webControls('A',freePlan("left"),r,argc > 5 ? argv[5] : nullptr);
+    webControls('B',prefab,r,argc > 6 ? argv[6] : nullptr);
+    failedNavigation(r);
+    std::puts("Orbit control contracts, private address editing, rendering and input passed.");
+}

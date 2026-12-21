@@ -1,0 +1,78 @@
+{
+  "method": "Three fresh CLI guests, warm host caches possible. Launch includes disposable disk provisioning, startup, readiness polling and USB setup. Open and JS times start at QMP USB button release. End is completion of the first matching QMP screendump. Includes polling and capture overhead. Median and nearest-rank p95.",
+  "images": [
+    "219e7cfe8cb9e4cbdae627c04d4034aaccb82ceac3a13cb112acc8d559933066  Image",
+    "d542e4519138c55be98758899bbe25255ea6e680cbe5eddcc8300e3644f4f111  rootfs.cpio.gz",
+    "5eccd78ccf90e5e4f25a0bad8f1d8cd8ebe95a68736e0e0506bd7868d20a620e  web.img",
+    "8c9beccf0bbb397890e58421fe3e847ab628e7d12fad955bc256d3b0d8fc9932  linux.config",
+    "243cf4b753a1790a2a75f81a5a25f6e5a776ac9e7b5a75680c047d3560101a0c  packages.lock",
+    "f41b58b11448f17e1bf3c954c6ca862922a2c371dd3945e0ca2cae2725ee698a  rootfs.list"
+  ],
+  "launch_to_page_ms": {
+    "n": 3,
+    "median": 3114.766,
+    "p95": 3265.129,
+    "samples": [
+      3265.129,
+      3114.766,
+      3039.039
+    ]
+  },
+  "open_to_page_ms": {
+    "n": 3,
+    "median": 1558.953,
+    "p95": 1726.764,
+    "samples": [
+      1726.764,
+      1558.953,
+      1528.898
+    ]
+  },
+  "click_ms": {
+    "n": 30,
+    "median": 134.768,
+    "p95": 206.107,
+    "samples": [
+      206.107,
+      134.525,
+      200.542,
+      134.218,
+      132.791,
+      204.936,
+      132.861,
+      135.011,
+      132.755,
+      194.937,
+      210.755,
+      132.155,
+      130.04,
+      133.374,
+      133.822,
+      199.796,
+      198.48,
+      132.864,
+      134.306,
+      129.735,
+      195.413,
+      198.925,
+      133.859,
+      133.852,
+      200.559,
+      200.549,
+      130.138,
+      198.986,
+      204.987,
+      200.392
+    ]
+  },
+  "peak_rss_kib": {
+    "n": 3,
+    "median": 504700,
+    "p95": 523496,
+    "samples": [
+      502804,
+      504700,
+      523496
+    ]
+  }
+}

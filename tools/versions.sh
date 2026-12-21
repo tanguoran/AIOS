@@ -1,0 +1,10 @@
+# Sources for the macOS bootstrap. Buildroot checks all target package hashes.
+LIMA_VERSION=1.2.1
+LIMA_SHA=4c6e20510b456a4e380500096ecce72c18d0ce98548064dc8089797de2290fdc
+DEBIAN_BUILD=20261217-2695
+DEBIAN_SHA=7de7b34fa3760b324026ba4d5b45db6f8d7a6c46ed78ad1be29b7cd54b5d52d0
+BR_VERSION=2026.02.3
+BR_SHA=5a59e7501b0b4ec52c41f4bfa79412320e0b37eae5f719605a258e8d0c6fc7fb
+# Build-time media converter for the Apple Silicon host.
+FFMPEG_SHA=b1ae3173414b5fc5f538a726c4e48ea97edc0d2cdc11f103afee655c463fa742
+FFMPEG_URL=https://files.pythonhosted.org/packages/40/5c/f3d8a657d362cc93b81aab8feda487317da5b5d31c0e1fdfd5e986e55d17/imageio_ffmpeg-0.6.0-py3-none-macosx_11_0_arm64.whl

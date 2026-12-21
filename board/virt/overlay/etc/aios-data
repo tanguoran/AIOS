@@ -1,0 +1,25 @@
+#!/bin/sh
+# Only the dedicated unpartitioned virtual disk is eligible. Never format here.
+case "$1" in
+    start)
+        mkdir -p /data || exit 1
+        for attempt in 1 2 3; do
+            if [ -b /dev/vda ]; then
+                if mount -t ext4 -o nodev,nosuid,noexec /dev/vda /data; then
+                    : >/run/aios-mounted
+                    exit 0
+                fi
+                break
+            fi
+            sleep 1
+        done
+        echo "AIOS: object storage unavailable (no writable ext4 data volume)." >&2
+        exit 1
+        ;;
+    stop)
+        if [ -f /run/aios-mounted ]; then
+            sync
+            mount -t ext4 -o remount,ro,nodev,nosuid,noexec /dev/vda /data
+        fi
+        ;;
+esac

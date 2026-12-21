@@ -1,0 +1,379 @@
+# AIOS 研发记录
+
+## 2026-12-21 · 一台日常 AIOS
+
+UTM 只保留一台 **AIOS**。原 Media A 的包、UUID 和对象盘继续使用。已移除 15 个历史快捷方式并核实所有旧包和对象盘仍在。日常更新固定 `make utm`。Finder 双击 [ai.command](../ai.command) 实测从来宾关机到云端开启，重复执行保留会话。未发送模型请求。见[学习记录 32](learning/32-daily-aios.md)。
+
+## 2026-12-21 · 固定 AI 开启入口（早期多机选择版）
+
+根目录 [ai.command](../ai.command) 支持 Finder 双击和终端调用。脚本根据运行中的 UTM 实例识别项目来宾，再复用原有的凭据通道。旧 Make 目标保留。宿主 `make test-ai` 与 Orbit 包测试通过。独立 Media A 使用一次性随机值实测握手、开启、状态回读和关闭后正常关机，没有发起模型请求。见[串口记录](learning/17-ai-shell.md)。
+
+## 2026-12-21 · Orbit 单标签链接和媒体
+
+复现了无差别拦截新窗口导致的 `Address blocked`。改为在真实手势下检查目标并复用当前标签，细分错误码。WPE 接通 GStreamer，独立 Media 包增加只输出的 HDA。ARM64 QEMU 验证自动弹窗拦截、两种用户跳转与后退、H.264 动画与暂停、AAC 音轨的 440 Hz 输出。独立 UTM 用真实 DeepSeek 组合外置控件，关闭云端后从 B 站首页点击视频，以及手输公开 BV 链接并点前往，均进入视频页，出现连续画面。未获得当时输入的具体链接，未登录或验证整片。详见[记录 31](learning/31-orbit-media.md)。
+
+## 2026-12-21 · 窗口外地址框与独立导航控件
+
+在独立的 **AIOS Orbit Canvas A** 编译部署 0.3 试验节点。真实 DeepSeek 先组合、再重排，外置地址框、前往、后退、前进、刷新全部在 UTM 手动操作。重排前后 actions=5、document=5、shown_document=5，网页内容区像素差异为 0。随后关闭云端并清除密钥，页面内部链接和外置后退仍然工作。宿主、QEMU 回归通过。见[学习记录 30](learning/30-external-controls.md)。普通 A/WA 和 B/C 保持原样，实验仍有单标签、控件种类和专用入口限制。
+
+## 2026-12-21 · A 模式重构设计与画布工作区
+
+- A 的架构边界已确认。[0.3 重构方案](canvas-a-refactor.md)明确让 AI 在通用场景中组合图元、控件和 App Surface，事件经 Binding Engine 与 Core 接入真实业务。A1 至 A5 尚未开发。现有 Orbit A/WA 仍限四方向导航栏，B/WB 与 C/W 保留。
+- 原生 Cloud、Canvas 0.2 和 Orbit 已合并顶部操作，收起的输入球半透明悬浮。工作区由 160 × 74 增至 160 × 94 VU。模型提示、发现、上下文、规划、吸附、试排缩略图、命中、结果核验和窗口边界同步更新。保留旧工作台。
+- ARM64 基线与 Orbit 已构建。首次组合测试将新版合法位置判作越界，改为贴底与越界 1 VU 成对验证。最终通过 `make test`、`test-render`、`test-protocol`、`test-cloud`、`test-canvas02`、`test-assist`、`test-orbit`、`test-orbit-extra`、`test-orbit-web` 和 `test-orbit-intent`。云端回归使用模拟 HTTPS。
+- [学习记录与截图](learning/29-canvas-overlay.md)来自独立的 **AIOS Orbit Canvas Preview**。UTM 实测 W 手动浏览、顶栏恢复、帮助、最大化、输入和取消。真实访问 kernel.org，未调用 DeepSeek，未更新旧 UTM 包或其对象盘。
+
+## 2026-12-21 · Orbit 公网 A/B 绑定
+
+- 已新增独立 UTM 来宾 AIOS Orbit Web A（WA）和 AIOS Orbit Web B（WB）。W 仍是 C 的整窗公网配置。旧 A/B/C 保留回环测试。原有 UTM 实例和对象盘未替换。
+- 用两次构建验证真实 DeepSeek。最终镜像中，WA 先生成底部导航并访问 www.kernel.org，再移到左侧，随后只打开中文内核文档。WB 由官网名称定位 www.debian.org，先选紧凑型再改为常规。两次重排前后动作和文档号都为 1。
+- 两台都拒绝 HTTP 回环地址，关闭推理后确认密钥清除。WA 的后退及前进、WB 的地址输入和前往按钮均能直接控制公网网页。原系统、策略、打包、三组 Orbit 回归通过。
+- [操作说明](../README.md#用自然语言打开公网网页) · [调用链、Linux 源码位置、状态与 UTM 截图](learning/28-orbit-public-bindings.md)。模型选择的官网需用户自行核对。暂不提供任意网页控制权和多标签。
+
+## 2026-12-21 · Orbit Web 公网浏览
+
+- 新增独立的 **AIOS Orbit Web**（W），保留原有虚拟机和对象盘。W 沿用 C 的自主界面、临时单标签与原生输入，只有一个控制台，没有模型凭据端口。[使用方法](../README.md#直接浏览公网)与[实测截图和调试记录](learning/27-orbit-web.md)。
+- 已编译 ARM64 镜像。在 UTM 的 WPE 中打开 Linux 内核官网及 Releases、Debian 中文站和内核中文文档，验证裸域名、返回、地址栏搜索、结果跳转、网页输入、窗口收起恢复、调整尺寸、关窗及重新开启。没有请求 DeepSeek。
+- 排查并修复代理与浏览服务共用挂载树导致的 DNS 失效。QEMU 实测两个公网文档提交和像素，回环拒绝无导航，关窗后 UID 1001 至 1003 进程与描述符归零，重开无重放。临时测试开启内核信息日志后通过只读重挂及关机检查。
+- 宿主策略和控件、原有 Orbit 两组回归、串口启动、渲染、协议、模拟云端、Canvas 0.2 和上下文辅助测试均通过。当前适合读取公开资料。仅域名 HTTPS 443、IPv4、英文键盘，无持久登录、媒体、下载或多标签。完整公网安全审计和跨文档快速切换时的逐帧验证待做。
+
+## 2026-12-21 · Orbit O1 至 O4 独立实验
+
+- 用户已批准四步，WPE 仅用于自带 App 浏览服务。构建与复现见 [README](../README.md#在-utm-使用-orbit)，[学习记录 26](learning/26-orbit.md)列出命令、证据、指标与限制。
+- O1/O2 在 ARM64 来宾运行真实 WPE。UTM C 完成网页输入、脚本更新、链接、后退、关窗与 F1 新会话。三轮独立 QEMU 的首次会话和一次重开均验证退出后 UID 1001 至 1003 的进程、RSS、FD 为零。测试修复 initramfs 切根失败、测试站退出与后代回收。另在一次性来宾终止沙箱内容进程，旧页面被清除，Canvas 继续工作，关闭重开没有重放导航。
+- O3/O4 在 UTM B 和 A 的独立会话分别接入真实 DeepSeek。B 选择紧凑导航栏，A 现场组合底部导航栏。关闭推理后手动导航，两个模式都观测到第 3 份文档和 2 次原生动作。再让模型把 A 改到左侧，文档、动作数和脚本计数保持。相邻的帧时长对照由原生 Canvas 提交并写帧。
+- 已运行原系统回归、宿主控件测试和两套 Orbit 图形测试。保留原有 UTM 实例。A/B/C 仍只浏览本地站点，不支持持久登录或任意第三方安装。完整 0.3、Bubble 可靠投递和长期稳定性仍需独立验证。
+
+## 2026-12-21 · Orbit 与 WPE WebKit 架构评审
+
+- 已确认[选型 0023](decisions.md)。[Orbit](orbit.md) 是首个系统自带 App。设计用同一引擎和受控页面验证 C 完整自主界面、B 预绑定导航栏、A 自由绑定控件。Bubble 继续验证可靠收发。
+- [App Surface](app-surface.md)增加跨进程缓冲、焦点、尺寸、输入和写帧契约。[Web Runtime](web-runtime.md)规定平台适配、数据所有权、可信来源、导航与权限。核对现有 Buildroot 2026.02.3 配方为 WPE 2.50.5、原系统纯静态、当前 UTM 2 核 768 MiB。2.54.5 与独立动态库来宾为评审候选。
+- 此项记录只覆盖设计与现状核对。尚未取得开工确认，未改运行时代码、下载引擎、编译、启动虚拟机或实测网页。实施结果另行记录。
+
+## 2026-12-21 · 控件绑定与完整 App 界面设计评审
+
+- 用户确认 AI 自由绑定与 App Prefab 预绑定并存，补充内部无需向 AI 注册的完整轻应用和普通窗口。方向见[决策 0021 与 0022](decisions.md)。
+- [Canvas Protocol 0.3](canvas-protocol-0.3.md)提出能力发现、L6 绑定编译、L4 授权与业务结果核实。[Bubble 收发推演](canvas-protocol-0.3-bubble.md)对照两种接法、收件合并、重复提交与断线恢复。[完整界面设计](app-surface.md)规定容器与应用内部的可见范围。
+- 本次仅修改文档，字段、预算、确认策略、运行环境与实施分期尚待评审。未编写运行时代码、编译、启动 UTM、调用模型或发送消息。当前仍以 [v0.0.6 的 0.2 运行契约](canvas-0.2-runtime.md)为准。
+
+## 2026-12-21 · v0.0.6 每轮上下文、动态重排、呈现计划和结果核验
+
+- 用户批准 C1 至 C4。首版实现与[决策 0020](decisions.md)、[操作与实测](learning/25-context-planning.md)、[运行契约](canvas-0.2-runtime.md)同步。K 管理摘要共享，G 处理重排。默认保留原有过滤工具，扩展摘要必须获准。模型接入仍通过兼容 OpenAI 的后端，没有引入 MCP 运行时。
+- Lima 构建通过，Linux 6.18.7 ARM64，697 项 initramfs。最终根文件系统 SHA-256 为 `39321cb70a80c665acf9e80047505532c289ad437cd5106f55019b46543be318`，内核为 `0a646539cb5ac66508e4563cbe0c5587c0bce16fbdf84a387029f9758e02199e`。每次更新前正常关机，启动前分别核对同一次打包前后的配置与对象盘不变。最后核对 UTM 内核与根文件系统均匹配导出产物。见 `build/logs/plan-reuse-build.log` 与 `plan-utm-reuse-before.sha256`。
+- UTM 真实 DeepSeek 实验只发自然问题。候选版核对时钟、外拍清单、相机耗时及跨任务让位，发现预览确认后任务仍等待，补充独立写帧结算。针对东京方位题的文字压盖、缺字、对比不足和图形过度集中补充试绘与回执。随后发现原题再问仍可能耗尽 120 秒，改为本地复用与逐批工具名单检查。
+- 最终版东京题 3 次请求，1 次提交，16 个图元，显示与场景修订均为 1。原样再问时核验原目标，0 次请求、0 个工具、0 次提交。`make test-planning` 与 `make test-assist` 通过。当前验收范围和待验证项按[学习记录 25](learning/25-context-planning.md)区分。
+- 继续询问相机耗时，首次文字重叠被拒，修正后提交一次，旧图未动。两图相隔 2 VU。关闭推理后 UTM 仍能操作「揭晓最慢段」，显示等显示 16 ms。相机图形内部仍有局部拥挤，数值和结论可读。最终两图没有触发让位确认，任务结算修复仅在宿主复测。
+- 最终 `make -k test test-render test-protocol test-cloud test-canvas02` 返回 0。覆盖临时盘启动、模拟 HTTPS 的 9 次上下文检查与 23 次恢复请求、多倍率渲染、输入、持久化及冷重启。详见 `build/logs/plan-reuse-host.log` 与 `build/logs/plan-reuse-regression.log`。UTM 留在两图画面，云端已关，来宾凭据和会话历史已清。
+
+## 2026-12-21 · 上下文与动态重排设计阶段记录
+
+- 此前 UTM 中，模型说东京地图已显示，实际仍是时钟、清单和耗时图。本题两次申请、零提交，末次为 `suppressed`，场景修订和显示修订均为 3。没有留存具体抑制分支或地图尺寸，不能断定唯一原因。
+- [四项联合评审稿](canvas-planning.md)提出每次推理前获取[最小授权上下文](context-engine.md)、按任务规划呈现、局部重排及[逐目标核验](result-verification.md)。[东京案例推演](canvas-planning.md#东京案例推演)分别核算面积和实际落位。两个候选尺寸仅用于几何分析，尚未经过字形测量、试绘或来宾验证。
+- 本轮仅更新文档，未编写实现、变更提示词、编译镜像、运行 UTM 或调用模型。[验收顺序](roadmap.md#上下文与动态重排验收)待批准，v0.0.6 运行能力不变。
+
+## 2026-12-21 · v0.0.6 推理流异常恢复
+
+- [决策 0019](decisions.md)与[学习记录 24](learning/24-stream-recovery.md)记录细分错误码、单工具 32 KiB 与每批 64 KiB 的参数预算、已提交操作的本地回执，以及最多一次的受限续问。按工具名整批检查，防止更换调用 ID 后重放。只覆盖当题恢复。
+- `make build` 在独立 Lima 中通过，Linux 6.18.7 ARM64，697 项 initramfs。最终根文件系统 SHA-256 为 `845ad2b36a82dff262020165b96cc270a8717938691301d32b5afa55a53e788b`。来宾正常关机后更新两次，每次都核对该次打包前后的配置、对象盘哈希一致，内核和根文件系统与编译产物一致。日志在 `build/logs/build-recovery.log`、`utm-recovery-before.sha256`。
+- 宿主流解码、参数边界、三倍率测量、10 项串口客户端测试通过。沙箱限制 Unix 套接字，使用独立临时目录在沙箱外复测，打包 2 项、Shell 9 项、IPC 6 项通过。日志见 `build/logs/host-recovery.log` 和 `host-recovery-ipc.log`。
+- 最终镜像 `make test-recovery` 的 10 个场景、23 次本地 HTTPS 请求通过。另跑 `tools/test-tool-chain.py` 和 `tools/test-boot.py`，长链、取消、重复拦截、重启、持久化通过，见 `build/logs/qemu-recovery.log`。本轮保留自然生成要求，未运行含脚本绘制或整卡样例的 `make test`、`test-render`、`test-protocol`、`test-cloud`、`test-canvas02` 全套回归。
+- UTM 真实 DeepSeek 共 4 问。中间版一次自发 `tool_markup`，没有发生提交。最终版外拍清单首个请求参数被拒，修正后仅一次成功提交，实际省略收尾标记，直接转本地回执。下一问相机耗时正常提交，清单保持。已关闭推理并清除会话密钥。离线按键后，两个视图均保留，场景与显示修订为 2，输入代次为 3。
+
+## 2026-12-20 · v0.0.6 主动呈现、内容布局与试绘
+
+[四项选择](living-canvas-layout-proposal.md)已批准。新增 L5 主动选择、VU 内容测量、可读性和控件布局规则、L6 同渲染器试绘及写帧诊断。协议边界见[运行契约](canvas-0.2-runtime.md)与[决策 0018](decisions.md)。模型不能通过参数选择历史兼容模式。
+
+- Lima 的 `make build` 通过，ARM64 内核与 697 项 initramfs 校验通过。修正版根文件系统 SHA-256 为 `0acbea2700629696e9719aae5baebe84f3ee85ef84e8e5a40a1db84afbd764c9`。停机执行 `make utm02`，启动前确认配置与独立对象盘散列未变，包内根文件系统与构建输出逐字节相同。
+- `make test-assist`、串口文本的 7 项检查、重新编译的宿主推理测试、独立 QEMU 的 `test-boot.py` 和只读 `test-tool-chain.py` 通过。见 `build/logs/` 中的 `test-assist.log`、`build-adaptive.log`、`boot-adaptive.log` 与 `tool-chain-adaptive.log`。本次禁止以脚本构造绘制请求或调用预写卡片，未运行含此类输入的整套 `make test`、`test-render`、`test-protocol`、`test-cloud`、`test-canvas02`。旧模拟用例只检查了脚本语法，兼容分支未实跑。
+- UTM 用真实 DeepSeek 的原问题、失败回执、修正版结果和同尺度对照见[学习记录 23](learning/23-adaptive-canvas.md)。 本轮共 14 次提问，涵盖 4 类交互和 1 道事实题。最终构建实测 20 × 22 VU 的清单与 44 × 35 VU 的耗时图同屏，间隔 4 VU。断开云端后，选择和揭晓互不干扰。灯塔在中间版曾成功，最终同屏尝试却因参数拒绝超时。罗盘转动和复位在中间版验证。保留当前 UTM 画面，核对 `cloud=off key=missing`。
+
+## 2026-12-20 · v0.0.6 解除会话累计次数限制
+
+用户单独批准放开工具调用并更新 UTM。[布局与绘制自检](living-canvas-layout-proposal.md)当时仍是待评审设计，没有修改绘制与布局行为。该次代码变更限于会话执行、错误提示和回归测试。见[决策 0017](decisions.md)与[学习记录 22](learning/22-tool-chain.md)。
+
+- 新增独立只读工具对照实验。旧版在前 9 次调用后中断，新版在同一个问题中完成 8 次模拟 HTTPS 请求、14 次工具调用。重复检测和后续恢复通过。全程未调用收费 API。
+- Lima 执行 `make build` 通过，ARM64 根文件系统含 697 项，SHA-256 为 `52a989ca80b40d113f8286e571caa04f29cfc254c47fe39d4bf296a8768fb152`。日志为 `build/logs/build-tool-chain.log`。单跑 `python3 -B tools/test-tool-chain.py`、`python3 -B tools/test-boot.py` 后执行 `make test test-render test-protocol test-cloud test-canvas02`，退出码 0，见 `build/logs/regression-tool-chain.log`。历史绘制夹具只用于独立离线回归。
+- 部署前核实 UTM 的 **AIOS Canvas 0.2** 已停止。执行 `make utm02`，重启前校验配置、对象盘散列未变，根文件系统与构建产物逐字节一致。启动后第一串口读到 `net=ready cloud=off key=missing tool_policy=deadline turn_ms=120000`，场景为空，修订 0、1、1。UTM 确认新版本生效，长工具链验证由临时 QEMU 承担。
+
+## 2026-12-20 · v0.0.6 真实 DeepSeek 在 UTM 中组合界面
+
+在 **AIOS Canvas 0.2** 中启用 `https://api.deepseek.com` 和 `deepseek-flash`。第一串口只转发中文问题，来宾通过 HTTPS 调用模型。组合模式不提供整卡预设且拒绝回退到旧接口。本轮未传入绘制文件、运行图形生成脚本或重放模型输出。7 次自然语言提问涉及 4 个任务，会产生 API 用量。原始问题、串口结果、三张 UTM 截图和输入验证见[学习记录 21](learning/21-deepseek-live.md)。
+
+| 任务 | UTM 实测 |
+| --- | --- |
+| 拍照清单 | 更新前实测。模型前三次提交被拒，第四次通过。电池和镜头可以独立选中，存储卡保持关闭。窗口过宽且“已带”文字固定 |
+| 海边灯塔 | 更新前两次传输超限，重编译后重问简化问题，第一次提交通过。8 个标记，开关控制双向光束和灯芯 |
+| 方位角罗盘 | 初问只留下标题，整轮未完成。清除临时视图后简化问题，首次提交出现 9 个标记、滑块与按钮。90° 指东，复位回北，点到 178° 接近正南。一次拖动未生效 |
+| 相机预览教学图 | 首次提交通过。11 个标记，三段示例按 10∶8∶16 展示。关闭云端后开关仍能隐藏和恢复总耗时 34 ms、括号及等待显示 16 ms 提示。结束时保持来宾运行，确认 `cloud=off key=missing turns=0` |
+
+更新串口纯文本入口、组合提示、拒绝原因和截断摘要。只给正常推理流增加累计传输预算，见[决策 0016](decisions.md#0016　分别限制推理流量与绘制参数)。Lima 内执行 `make build`，复用 Linux 6.18.7-aios，Buildroot 2026.02.3 重建 ARM64 根文件系统。日志 `build/logs/build-live-deepseek.log`。停机执行 `make utm02`，重启前核对配置和对象盘未变。来宾包与 `out/images/rootfs.cpio.gz` 逐字节一致，36,288,214 字节，SHA-256 为 `cb111fa50e8e7cde0f8a7975a3d2cf03deb8b491932bc11649a40d05185fba9d`。
+
+`python3 -B tools/test-utm-text.py` 7 项通过。独立编译执行 `out/host/test-inference` 通过，含分片超限和错误响应边界。临时盘 `python3 tools/test-boot.py` 通过，见 `build/logs/live-boot.log`。本次排除脚本生成的绘图与预设，未重跑下节完整回归。首轮结果仅对应首轮镜像。
+
+## 2026-12-20 · v0.0.6 Canvas Protocol 0.2 首轮验收
+
+用户批准 D1 至 D4。已实现分组图元、通用控件、局部状态与事件、声明式预制件目录和受限用户模板存取。协议实际字段见[运行契约](canvas-0.2-runtime.md)，数据流和调试入口见[学习记录 19](learning/19-canvas-composition.md)与[学习记录 20](learning/20-prefab.md)。
+
+### 构建与自动回归
+
+在 Apple Silicon 的 Lima Linux 构建机执行 `make build`，Buildroot 2026.02.3 重新编译 ARM64 用户态并生成 697 项 initramfs。保留 Linux 6.18.7-aios。构建日志为 `build/logs/build02-final.log`，归档 `rootfs.cpio.gz` 为 36,286,339 字节，SHA-256 为 `96a57c5098bce4b0ad87b5c956048bc6fae86679c88978aca60eb29df3eb76d6`。旧版本号正则导致首次串口回归失败，核对实际响应 `AIOS v0.0.6` 后修正。最终连续执行以下命令，退出码 0，见 `build/logs/regression02-final.log`。
+
+```sh
+make test test-render test-protocol test-cloud test-canvas02
+```
+
+| 路径 | 实测现象 |
+| --- | --- |
+| 宿主与串口 | 图元校验、实例隔离、插槽与依赖、原子回滚、权限、对象重启恢复通过。8 和 16 px/VU 验证显隐像素、裁剪、控件、失效命中，另测 8.5 px/VU 吸附 |
+| 旧工作台与 Cloud | 协议工作台启动、输入和重启，模拟服务的受控工具、超时、中断、清密钥通过 |
+| QEMU + 模拟 HTTPS | 请求 `Show Tokyo time on an analog clock. Let me hide the second hand.`。固定响应发出发现、检查、提交和复查。提交内声明临时 `local/Dial` 并实例化，来宾无此内建定义。关闭推理后从实际帧提取秒针角度 119.99°、126.01°、131.99°、138.01°。隐藏时分针从 50.38° 变到 50.70°。复位、拖到 (17, 21)、移动后的点击与键盘操作通过。图像文件为 `build/logs/canvas-02-*.png` |
+| QEMU + 临时对象盘 | 未预览即确认被拒，明确确认成功，重复保存被拒。另起 QEMU 进程挂同一临时盘，恢复 `user/u1000/Saved@1.0.0`，不传新参数被拒。重新绑定后看到新文字，点击改变开关。见 `build/logs/prefab-restore-serial.log` |
+
+### UTM 窗口实操
+
+1. `make utm02` 生成独立的 `out/AIOS-Canvas02.utm`，在 UTM 启动 **AIOS Canvas 0.2**。保留此前五台虚拟机及其数据盘。首个公开快照为空，场景、视口、目录修订依次为 0、1、1。第二串口 `python3 tools/utm-connect.py --canvas02 --check` 握手通过，未读取凭据。
+2. `make dial02` 从第一串口传送 7,358 字节的结构化请求。回执为 `committed`，新增定义仅有 `local/Toggle`。五个节点依次为 `workspace`、`face`、`time`、`seconds`、`reset`。回读确认窗口 (56, 15)、48 × 64 VU，画区 40 × 40 VU，70 个标记。开关与复位后修订为 1、1、2。公开快照保存在 `build/logs/utm-canvas02-inspect.json`。最终脚本独立计算刻度，输出与此次提交的 JSON 文件逐字节相同。
+3. UTM 实际窗口 11:42:37 出现三针和数字时刻。11:42:42 点击「显示秒针」，开关变灰，红针消失，11:42:45 文字仍在走。11:42:49 点击「复位」，红针恢复到第 49 秒，11:42:54 继续前进。来宾显示「本地规则」，保留运行。以上 PNG 来自 QEMU 自动回归，UTM 结果按窗口观察单列。
+
+本轮没有运行 `make test-live` 或 `make test-online`。模拟响应与直接提交可以验证协议和本地渲染，真实模型能否自主生成合格图元仍需单独验收。跨来源复用目前用受信模拟定义验证，未安装真实 App。剩余范围见[路线](roadmap.md#canvas-protocol-02-验收)。
+
+## 2026-12-19 · Prefab 架构确认与 Canvas Protocol 0.2 评审准备
+
+**本次只更新文档。** 已按[决策 0014](decisions.md)将 Prefab 纳入 [Object、Capability、Prefab、View](architecture.md) 架构，补充[第三方软件开发框架](application-framework.md)与 System、App、AI、User 四类预制件的生命周期。同步项目约定、愿景、路线和上下文边界。
+
+当时仅完成 [Canvas Protocol 0.2](canvas-protocol-0.2.md) 和[三组交互推演](canvas-protocol-0.2-examples.md)，运行版本为 v0.0.5。后续实施见上文。
+
+## 2026-12-19 · v0.0.5 主动绘制与空白首页
+
+**当时 UTM 入口为 AIOS Cloud。** 当前原子操作、预设与边界见[协议清单](canvas-protocol.md#当前已实现的-ui-原子操作)，排查方法见[学习记录 18](learning/18-proactive-canvas.md)。
+
+- 更新前用临时 QEMU/HVF 来宾复现 `show me the time`。DeepSeek 返回 `system_time ok` 和时间，画面没有时钟。离线也仅返回文字。现在展示时间与读取时间分开处理。模型可用通用选项卡辅助比较或分步讲解。移除 Cloud 左下角四个按钮、对应热点、相机工具、离线样例与演示快捷键。保留旧版实验包和对象盘。
+- 在 Apple Silicon 的 Lima Linux 构建机执行 `make build`，重新编译 ARM64 图形进程并生成根镜像。Linux 6.18.7 的 `Image` 保持 9,836,552 字节，SHA-256 为 `0a646539cb5ac66508e4563cbe0c5587c0bce16fbdf84a387029f9758e02199e`。最终 `rootfs.cpio.gz` 为 36,211,865 字节，SHA-256 为 `a234dfeeaace7ef7d2c380a772141f664eb074563b52b91cf57fda5a54bd52e6`。构建日志见 `build/logs/cloud-interactive.log`。
+- `make -j4 test test-render test-protocol test-cloud` 通过，日志见 `build/logs/interactive-tests.log`。包括 Unix 套接字与串口回归、两个显示倍率下的空白首页和标签命中、历史工作台、模拟 HTTPS 的只读时间后复核、仅文字拒绝、503 时保留初稿、取消及历史隔离。QMP 点击原左下角坐标未改变视图，`R` 不再填入演示。切换标签时没有新的 HTTPS 请求，切回后正文像素一致。最初的受限宿主环境禁止 Core 打开本地套接字，完整回归已在允许套接字的环境重跑通过。
+- 真实 `make test-live` 使用隔离 QEMU 来宾、临时数据盘和运行时凭据。`show me the time` 和 `compare Linux pipes and shared memory for local IPC` 均观察到检查、提交和最终答复。帧缓冲证据位于 `build/logs/canvas-cloud-live-clock.png`、`canvas-cloud-live-comparison.png`、`canvas-cloud-live-comparison-second.png`。点击第二个标签正文发生改变，时钟仍在。没有保存真实串口正文。测试来宾随后关闭云端并正常关机。
+- UTM 实测单独完成。确认 **AIOS Cloud** 已停止后执行 `make canvas`，启动前核对配置与对象盘 SHA-256 一致，包内内核和根镜像与导出文件逐字节相同。启动并 `make connect` 后，图形小球输入 `show me the time`，看到东京时钟从 01:40 更新至 01:41。第一串口提交“在 Linux 里管道、共享内存和 Unix 套接字分别适合哪些场景？”后依次出现 `canvas_inspect ok`、`canvas_apply rejected`、`canvas_apply committed`、`AI done. tools=3`。第一次拒绝的具体字段未记录。最终窗口显示三个选项。点击“共享内存”，选中颜色与正文同步变化，时钟保留。最后清空测试视图，重新允许绘图，保留已启用云端的空白画布。
+
+**当前限制**　比较卡一次显示一组 2 至 4 项。默认区域被占用时放弃覆盖，用户可以先移开原视图。展示复核有额外的网络开销。模型决定是否提出绘制，无法保证所有自然语言表述的结果一致。中文输入仍走第一串口。
+
+## 2026-12-19 · v0.0.5 AIOS Cloud 首轮交付记录
+
+阶段 3.1 至 3.3 已在 ARM64 来宾验证。自编译 Linux 6.18.7、Buildroot 2026.02.3、BusyBox 1.37.0、libcurl 8.20.0、OpenSSL 3.6.2、CA 20260223 和 nlohmann/json 3.12.0。完整依赖与 SHA-256 位于 `out/images/packages.json` 和 `out/images/SHA256SUMS`。主机头文件由 `tools/setup-json.sh` 固定版本并校验。
+
+| 产物 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `Image` | 9836552 | `0a646539cb5ac66508e4563cbe0c5587c0bce16fbdf84a387029f9758e02199e` |
+| `rootfs.cpio.gz` | 36205386 | `6580e2169eaee00e41008349fabde7f4c874bacf6be9bcb267b04dffdf766e70` |
+
+### 实际 UTM 交互
+
+1. UTM 5.0.9 新建 **AIOS Cloud**，使用 2 vCPU、768 MiB、共享网络、独立 32 MiB 对象盘。首轮启动发现 BusyBox hush 不支持 `set -f`，且 UTM 先枚举平板和鼠标，降权后才出现的键盘无法打开。修复 DNS 字符校验并按设备能力等待，详情见[学习记录](learning/17-ai-shell.md)。通过第一串口 `ai off` 和 `poweroff` 正常关机，核对停止状态后更新。更新前后配置和对象盘哈希一致，内核与根镜像逐字节匹配。旧四台虚拟机没有更新。
+2. 最终版串口观察到 `Welcome to AIOS v0.0.5`，`event0/1/2` 为 Tablet、Mouse、Keyboard，图形进程 UID 1000、Core 可用，1280 × 800，DHCP 取得 `192.168.64.2`。第二串口无凭据握手和 `make connect` 成功，第一串口 `ai status` 显示 `net=ready`、`cloud=on`、`key=loaded`、`model=deepseek-flash`。
+3. 中文串口请求模型使用内置示例分析相机预览变慢。实际收到 `canvas_discover ok`、`canvas_inspect ok`、`canvas_apply committed`、`AI done. tools=3`。回答明确使用示例，采集 10 ms 不变，处理增加 1 ms，等待显示增加 12 ms。画布出现对比图和假设推演控件。没有连接实体相机。
+4. 图形入口按 `/` 展开小球，输入东京时钟请求后回车。UTM 窗口看到右侧东京时钟、原图和推演同时存在，底部已回到小球与一行英文摘要。极快的自动按键曾出现漏字，按每键约 130 ms 的速度重试成功。当前没有图形中文输入法，中文问答走串口。验收后保留该 UTM 实例运行，构建机独立停止。
+
+### 分层回归
+
+- `make build` 验证 697 个 initramfs 条目与 ARM64 静态 ELF。构建日志为 `build/logs/cloud-input.log`。
+- `make -j5 test test-render test-protocol test-cloud test-online test-canvas` 与 `make test ACCEL=tcg` 通过。日志为 `build/logs/cloud-final-tests.log`、`cloud-tcg.log`。覆盖 IPC、对象恢复、旧版画布、三种倍率的网格、闹钟和协议工作台。无凭据访问真实服务 `GET /models` 返回 HTTPS 401，单独验证 TLS 通路。
+- 模拟 HTTPS 使用临时 CA 和随机凭据，校验固件分支、隐藏输入、小球展开和取消、流式工具、多轮自定义卡片、历史回传和清除、单次授权、越权关机拒绝、结构化输出、未授权响应、断流、超时、取消和流式中途关闭。串口证据为 `build/logs/cloud-serial.log`，来宾帧见 `canvas-cloud-{home,entry,draft,collapsed,card}.png`。
+- `make test-live` 在修复 UTM 输入枚举前的联网候选镜像上，使用独立 QEMU 临时盘与第二串口运行真实 DeepSeek 东京时钟示例，核对 `canvas_inspect`、`canvas_apply`、最终回复及 `ai off`。真实测试不写串口正文，保留 `build/logs/canvas-cloud-live-clock.png`。最终镜像的真实服务验证为上方 UTM 交互。云端测试可能产生 API 费用。
+- 已将宿主提供的文本剪辑权限收紧到 0600，检查 Git 忽略范围。核对 Git 可见文件、日志、导出镜像、解压后的根归档与新 UTM 包，未检出该凭据明文。仅验证本次构建和日志，不能代替对内存、快照或外部服务的安全保证。
+
+后续提案为[统一上下文服务](context-broker.md)。本阶段仅实现短文本历史、场景的受限读取和一次性状态授权。尚未实现通用状态快照、持久偏好、跨会话检索或本地推理。
+
+
+## 2026-12-19 · v0.0.4 工作台网格吸附
+
+更新原生工作台拖动交互，沿用协议版本 0.1。时钟、相机分析和推演窗口以左上角吸附背景点。横纵间距均为 3 VU，默认布局已对齐。蓝点、辅助线和顶栏坐标预告落点。松手时仅在位置变化时提交一次 `move`，按 `Esc` 取消。[原理与实验](learning/13-protocol-workbench.md)记录了虚拟输入、边界和坐标换算。
+
+- **构建与部署。** 使用 Lima、Buildroot 2026.02.3 重新编译 ARM64 用户空间，沿用原内核。`rootfs.cpio.gz` 为 25,693,785 字节，SHA-256 为 `05410ce8a82a628b220d4e0b6de0cbd475e47a238c0b2c2f0c67384c833733a8`。确认目标机已停止后用 `make canvas` 更新。启动前逐字节核对内核与根镜像，配置和原数据盘的 SHA-256 均与更新前一致。见 `build/logs/grid-compile.log` 和 `grid-utm-preserved.sha256`。
+- **UTM。** 实际启动 **AIOS Canvas Protocol**。在 UTM 窗口观察到相机分析窗拖动时顶栏显示 (53, 12)、(2, 12) VU，蓝色锚点与辅助线对齐背景点。实际拖动对象为分析窗，时钟的精确位移与松手结果由隔离测试机验证。
+- **宿主及 QEMU/HVF。** `make -j3 test-protocol test-render test` 通过。8、8.5、16 px/VU 覆盖居中偏移、半格舍入、边界、预览与提交、固定保护。USB tablet 把时钟拖动 (−70, +20) 像素，静态标题实际移动 (−72, +24) 像素。预览未提交，松手只记录一次 `CP move clock 107,18`。分析窗取消与固定时均无提交，解除固定后靠左上边界记录 `CP move analysis 2,12`。图表、滑块、闹钟、重启及串口回归通过。证据在 `build/logs/grid-tests.log`、`protocol-serial.log` 与 `canvas-protocol-snap-preview.png`。
+- **网络现状。** 本次未更改联网配置。UTM 包无虚拟网卡，内核未启用 `CONFIG_INET`、`CONFIG_NETDEVICES`，根镜像未包含 libcurl 或 CA 证书。阶段 3 计划优先用 DeepSeek 验证可配置的兼容后端。
+
+## 2026-12-19 · v0.0.4 Canvas Protocol 0.1
+
+[四项决策](canvas-protocol.md#已确认的取舍)已确认。首轮实现本地 C++ 运行时、原生窗口、整数 VU 布局和有限的文字问答。通过时钟观察真实状态读写，通过示例延迟图验证按需解释与无副作用的推演。详细入口见 [README](../README.md)、[运行时](learning/11-canvas-protocol.md)、[闹钟](learning/12-clock-core.md)、[问答与图表](learning/13-protocol-workbench.md)。
+
+### 构建和交付
+
+在 Apple Silicon 上使用 Lima Debian 12 与 Buildroot 2026.02.3。沿用项目自编译的 ARM64 Linux 6.18.7-aios 内核。本轮重新编译静态 C++ 用户空间并生成 initramfs。第一次抓帧发现“旧版”的“旧”缺字，补齐字形收集来源后重新构建，最终画面两行标签均可读。编译日志为 `build/logs/protocol-compile.log`。`make canvas` 生成独立的 `out/AIOS-Protocol.utm`。用 `cmp` 逐字节核对包内两份启动文件与测试镜像一致。旧版包和各自的持久盘独立保留。
+
+| 启动文件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| Image | 8,550,408 | `f08b9bf15c1845d16f1104daec02174d694521c0bb61d4362c65828932154e85` |
+| rootfs.cpio.gz | 25,690,423 | `d7059c89b989881ace1c602ca141e5696746ee28df3ac84a4b50fff80cd3a2f6` |
+
+### UTM 图形窗口
+
+在 UTM 注册并启动 **AIOS Canvas Protocol**，2 个 vCPU、768 MiB 内存、VirtIO GPU、USB 输入、独立 32 MiB ext4 盘。实际窗口中看到 1280 × 800 画布、东京时钟跨分钟更新、旧版 22 ms、新版 35 ms。等待显示从 6 ms 调至 9 ms 时，假设行和右侧总延迟从 25 ms 同步变到 28 ms，原始两行不变。UTM 保存的画面含移动后的卡片和「分析与推演已固定」提示，已复制到 `build/logs/utm-protocol.png`。
+
+窗口自动操作曾遇到 macOS 捕获失败，随后检测到用户交互。这里只记录观察到的状态变化，未接管复位。逐项输入断言、闹钟写入和重启在下方临时机完成。收尾时 `utmctl status` 报告 `stopped`。专用 Lima 构建机亦已停止。
+
+### 隔离回归
+
+| 入口 | 本轮实测 | 证据，位于 `build/logs/` |
+| --- | --- | --- |
+| `make test-host`，由 `make test` 调用 | 协议、布局、重试与保护、两个场景、存储、4 组 JSON、9 组 Shell、6 组 IPC 测试通过 | `v004-full.log` |
+| `make test-render` 和 `make test-media` | 8 与 16 px/VU 的边界、独立更新及命中移除通过。旧版三张照片和 200 帧视频通过 | `v004-full.log` |
+| `make test-protocol` | QEMU/HVF 图形来宾以 UID 1000 运行，发现版本 0.1、10 种节点、7 类操作。串口问答、仅文字、恢复、指代、三阶段选择、滑块、展开、闹钟、时钟移动、清空、恢复、重启、关机通过 | `protocol-qmp.log`、`protocol-serial.log`、`canvas-protocol-*.png` |
+| `make test` 与 `make test ACCEL=tcg` | 11 份校验值、250 项 initramfs 内容、打包测试通过。两种加速模式均验证串口、权限、订阅回收、重启、冷启动和缺盘降级 | `v004-full.log`、`v004-tcg.log`、`protocol-serial-hvf.log`、`protocol-serial-tcg.log` |
+| `make test-canvas` | 旧参数 `aios.canvas=1` 的图形来宾完成媒体、勾选、重启和关机回归 | `v004-legacy.log`、`canvas-serial.log` |
+
+临时图形机使用 512 MiB 内存，单独设置 RTC 基准为 UTC 2026-12-20 22:00，等价于东京周一 07:00。未修改宿主或 UTM 时钟。串口推演 6 ms 得到 25 ms。QMP 点击绿色段后移开指针，再问“展开这里”返回 `Detail process`，对应画面为 `canvas-protocol-point-and-ask.png`。连续拖动滑块后读到 `wait=11 total=30 source=35`。原始两行的条形、标签和总数区域在拖动前后像素逐字节相同。取消闹钟无提交，确认后读到 `alarm=1 minute=420 rev=1`，提示触发，重启再次读到同一修订。关机前 ext4 重挂只读。
+
+### 仍待验证
+
+问答使用有限规则。宿主 JSON 实验与来宾工作台运行各自的场景。尚未接入模型、语音、MCP、外部程序窗口、通用文本排版或真实相机数据。示例采用串行单帧假设，不能做设备性能结论。工作日提醒依赖运行中的图形进程，无声音或唤醒。未验收整个阶段 3 和阶段 4。
+
+## 2026-12-19 · Canvas Protocol 0.1 设计评审（历史）
+
+按用户更正，体素（VU）专指原生界面的最小逻辑布局单位。v0.0.3 中的颗粒、浮雕和聚散效果留作历史实验。新增产品要求是让 AI 在系统与软件使用过程中，根据文字、语音和指向适时生成辅助图解、可视化与交互，帮助用户理解、验证和决策。用户可以只听讲、随时打断或收起说明。
+
+已同步 [AGENTS.md](../AGENTS.md)、[愿景](vision.md)、[架构](architecture.md)、[路线与验收](roadmap.md)和[决策](decisions.md)。新增 [Canvas Protocol 评审稿](canvas-protocol.md)与[交互推演](canvas-protocol-examples.md)。以上四项取舍在随后的实现阶段获用户确认。
+
+评审时仅更新文档，推演中的消息、数值和反例是设计预期。当时可运行基线为 v0.0.3。
+
+## 2026-12-18 · v0.0.3 Living Canvas 原生图形原型
+
+在阶段 2 的 Core 与存储之上先验证原生画布。沿用 Apple M2 Max、Lima Debian 12、Buildroot 2026.02.3 和 Linux 6.18.7，重新编译显示、USB 输入、RTC 相关内核配置和静态 ARM64 C++ 画布。编译日志见 `build/logs/canvas-compile.log`。编译结束后已单独停止 Lima 构建机。
+
+### UTM 窗口验收
+
+`make canvas` 生成 `out/AIOS-Canvas.utm`。UTM 5.0.9 中实际启动 **AIOS Living Canvas**，2 个 vCPU、768 MiB 内存、VirtIO GPU、USB 输入、独立 32 MiB ext4 数据盘。观察到 1280 × 800 画布、时间更新、鼠标指针、雪山照片、中文拍摄清单和视频控件。UTM 保存的后续画面中照片为马特洪峰，进度显示 00:01，已复制到 `build/logs/utm-canvas-2335.png`。窗口点击验证中断，键鼠自动化验收在下述独立来宾中完成。收尾时 `utmctl status` 返回 `stopped`。旧的两个串口包仍保留。
+
+已用 `cmp` 验证 UTM 包内的启动文件和命令行测试镜像逐字节相同。
+
+| 启动文件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| Image | 8,550,408 | `f08b9bf15c1845d16f1104daec02174d694521c0bb61d4362c65828932154e85` |
+| rootfs.cpio.gz | 25,327,496 | `764b7a97c7535de769101347b5e43ce01c77ca512a45bc3f8c6a8f37a33a572a` |
+
+### 隔离测试
+
+- `make test-canvas` 通过。QEMU HVF、2 个 vCPU、512 MiB、临时盘和 USB 键鼠。串口出现 `Canvas ready 1280x800 uid=1000 checks=1 core=1`。QMP 点击第二项后，串口读到 `canvas_checks 1 3`。拖动、切换布局、播放、暂停、调节颗粒、照片聚焦、清空与恢复均执行。对比抓帧，边缘改变，照片内部 400 × 198 区域完全一致。视频两次抓帧不同。重新启动后读取 `checks=3 core=1`，关机前 ext4 重新挂载为只读。
+- 图形自动化记录在 `build/logs/canvas-test.log` 与 `build/logs/canvas-serial.log`。同目录 `canvas-home.png`、`canvas-settings.png`、`canvas-coarse.png`、`canvas-focused.png`、`canvas-sunrise.png` 和 `canvas-reboot.png` 是 QEMU 显示输出的不同状态。
+- `make test-media` 通过。Mac 上解码三张照片和 200 个不同视频帧，验证颜色、越界索引与循环。此次宿主解码加抽样检查为每帧 2.55 ms。未测量 UTM 实际显示帧率。
+- `make test` 与 `make test ACCEL=tcg` 均通过。包括 Store 测试、8 项 Shell、3 项 IPC、11 个产物校验、249 条 initramfs 条目检查、临时 UTM 包更新测试、授权与订阅、重启、冷启动和缺盘降级。记录在 `build/logs/native-hvf.log` 与 `build/logs/native-tcg.log`。
+
+### 调试结论与范围
+
+最初有 fb0 却未出图。在没有图形文本控制台的环境中，重新提交显示模式后，VirtIO GPU 获得活动输出。显示端检查跨度与通道布局。光栅器限制阴影范围，文字、图片和视频单独采样。内核路径与实验见[显示与输入](learning/10-living-canvas.md)，素材与解码代价见[原生媒体](learning/native-media.md)。
+
+当前交付为本地 2.5D 场景，使用两种预设布局、固定字形和内置媒体，支持三项清单的勾选持久化。没有通用三维引擎、用户文件导入、动态字库、模型调用或场景指令解释器。后续先将场景和命中区域从固定组件提取到可校验的视图描述，再验证对象引用和跨分辨率布局。
+
+## 2026-12-18 · v0.0.2 Phase 2 验收
+
+在下方列出的 M2 Max、Lima Debian 12、Buildroot 2026.02.3 和 UTM 5.0.9 上完成。Linux 6.18.7 重新编译，加入 AF_UNIX、PCI、VirtIO 块设备与 ext4，保留离线串口。Buildroot 将独立的静态 ARM64 Core、Shell 和数据盘挂载脚本打包进 initramfs。构建机 e2fsprogs 版本为 1.47.0-2+b2。Debian 编译机已在测试后停止，可独立运行目标机。
+
+### 在 UTM 窗口中实际验证
+
+使用 `make utm` 输出的 `out/AIOS-Phase2.utm`。首次启动前比较了包内内核与 initramfs，和下表两项逐字节一致。原有的 `out/AIOS.utm` 仍对应下方 v0.0.1 的校验值。以下为 UTM 内置串口窗口人工观察记录，自动化 QEMU 日志单独列在后面。
+
+1. 在 UTM 列表选中 **AIOS Phase 2** 并运行，看到 vda 容量 32 MiB、ext4 读写挂载及 v0.0.2 欢迎语。首次启动时最后几行内核日志与提示符有交错，命令正常响应。Shell PID 为 46，Core PID 为 45。执行 `caps` 看到十个注册项。
+2. 输入 `watch`、`put note Hello AIOS`、`get note`、`admin`、`status`，观察到下列回复节选。写入通知与写入应答都携带请求号 4，普通用户的管理操作返回拒绝。
+
+```text
+EVENT 4 object.changed note 1
+OK 4 note 1
+OK 5 note 1 Hello AIOS
+ERR 6 denied
+OK 7 pid=45 uid=1000 subscribers=1 storage=ready
+```
+
+3. 空行按 Ctrl+D 后再次看到欢迎语，Shell PID 改为 49，Core PID 仍为 45，订阅数变为 0。输入 `reboot` 后再次进入 Linux，`get note` 返回 `OK 1 note 1 Hello AIOS`。
+4. 重新 `watch`，执行 `put note AIOS 白板`，收到 `EVENT 3 object.changed note 2` 与 `OK 3 note 2`。退订、读回并列出键后执行 `poweroff`，确认 UTM 窗口回到可启动状态。再从该窗口点击播放冷启动，输入两条命令得到以下结果。保留此演示对象供复查。
+
+```text
+Welcome to AIOS v0.0.2
+AIOS > status
+Core: running
+Kernel: Linux 6.18.7-aios
+Architecture: aarch64
+Shell PID: 48
+OK 1 pid=47 uid=1000 subscribers=0 storage=ready
+AIOS > get note
+OK 2 note 2 AIOS 白板
+AIOS >
+```
+
+### 可重复验证
+
+| 入口 | 本次结果 |
+| --- | --- |
+| `make build`、`make utm` | 从源码编译目标内核和用户空间。11 项哈希通过，归档有 244 个条目。更新包前后空盘哈希不变。临时包升级测试保留配置与修改过的盘，拒绝缺失或长度错误的盘 |
+| `make test-host` | C++ 存储测试、8 项 Shell 测试和 3 项协议测试通过。包括双客户端、无效帧、权限、断连清理、超时、损坏记录、容量、不同 UID 的键隔离和强制结束 Core 后重启读回 |
+| `make test`、`make test ACCEL=tcg` | HVF、TCG 均通过。每轮用新临时盘验证事件、退订、拒绝、清屏、Shell 重拉起、重启和只读重挂载。完全退出 QEMU 再开新进程，读到第 2 版中文对象。去掉数据盘后仍能查询、关机，读写返回 storage 且无写入事件 |
+| [LLDB 断点实验](learning/09-virtio-ext4.md) | TCG 调试来宾使用临时盘。一次 put 命中 unix_stream_connect、ext4_sync_file、virtblk_add_req、vfs_rename、ext4_sync_file。跟踪到 kjournald2 的批量块请求。读回 `OK 2 trace 1 from-lldb` 后正常关机 |
+
+| 产物 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Image | 7,415,816 | `437b62675026ccfa9b0c6298836003b2215dbf33c7370d209a1a4da6f156f821` |
+| rootfs.cpio.gz | 581,530 | `8215504a76874aeb025939a3ea75491a081a8f52660d14ce0ddb5eab835f1da7` |
+| data-empty.img.gz | 33,208 | `41fe78efece8779443bab32a99684431ded2f3913652a0f57273966204cb3bbf` |
+
+本机 `build/logs/` 下的 `phase2-kernel.log`、`phase2-utm-final.log` 记录构建，`phase2-hvf.log`、`phase2-tcg.log` 记录自动化测试。完整串口为 `phase2-hvf-serial.log` 和 `phase2-tcg-serial.log`，调试记录为 `phase2-debug-lldb.log` 和 `phase2-debug-serial.log`。实际数据盘会变化，不纳入可再生镜像的 SHA256SUMS。
+
+### 已知边界
+
+对象仅保留最新文本和修订号，每 UID 最多 64 个键，每值至多 256 字节。当前只有同 UID 实时通知，同一 UID 下的应用共享访问范围。正常冷启动和进程异常恢复已验证，尚未进行宿主断电、介质故障或长期压力试验。下一步是 [阶段 3](roadmap.md) 的推理接口、云端调用与受控工具调用。
+
+## 2026-12-18 · v0.0.1 First Boot（历史记录）
+
+### 环境与版本
+
+| 组件 | 本次实测 |
+| --- | --- |
+| 开发主机 | Mac14,5，Apple M2 Max，12 核，32 GiB，arm64，macOS 27.2.1，开始时约 805 GiB 可用，kern.hv_support 为 1 |
+| 开发工具 | Xcode，Git 2.54.0，GNU Make 3.81，Python 3.9.6。开始时已有 UTM，PATH 中没有 Homebrew、Docker、Lima 或 QEMU |
+| 构建环境 | 项目内的 Lima 1.2.1，Apple VZ，Debian 12 ARM64 genericcloud 20261217-2695，10 个虚拟 CPU，12 GiB 内存，45 GiB 稀疏虚拟磁盘 |
+| 目标环境 | UTM 5.0.9 中的 QEMU 10.0.12，ARM64 virt，HVF，双核，512 MiB，PL011，GICv3 |
+| 工具链 | Buildroot 2026.02.3，Binutils 2.44，GCC 14.3.0，musl 1.2.6 |
+| 目标软件 | Linux 6.18.7，BusyBox 1.37.0，C++17 AIOS Core 与串口 Shell |
+
+### 工程和构建
+
+- 阶段 0 已完成。工程从空目录初始化 Git main 分支，定义分层、验收、接口和开发约定。环境版本、下载地址和校验值见 [版本文件](../tools/versions.sh) 与 [配置](../configs/aios_defconfig)。
+- `make setup` 已复测。项目内的 QEMU 入口可用 HVF 创建暂停的虚拟机并通过 QMP 退出。已导出并反编译设备树，核对 UART 地址、时钟、内存和中断控制器。
+- `make test-host` 的四组测试通过。用 Clang 的 AddressSanitizer 与 UndefinedBehaviorSanitizer 重编译测试也通过。包括 128 字节边界、超长行、嵌入 NUL、非法命令、EOF 和电源操作拒绝。
+- 首轮动态链接构建生成约 5.9 MiB 内核与 1.8 MiB 压缩 RootFS。发现 macOS tar 可能加入 AppleDouble 文件，让目录比较误判为配置变化。修正后同时设置 COPYFILE_DISABLE 和过滤规则，且在最终归档清单中检查。第二轮选用静态 musl 和 Buildroot 内置的 busybox-minimal.config，进一步精简系统。
+
+### 阶段 1 验收通过
+
+| 入口 | 观察到的结果 |
+| --- | --- |
+| `make build` | 从源码编译并导出 Image、外置 initramfs、带符号的 vmlinux 和版本清单。Core 为 AArch64 ELF64 静态程序 |
+| `make run` | 关闭 Debian 构建机后再次用 HVF 启动。PL011 注册为 ttyAMA0，Linux IRQ 为 13，执行 /init 后进入 AIOS。输入 status 后得到下方输出，poweroff 使 QEMU 正常退出 |
+| `make debug` | TCG 起始 PC 为 0x40000000。LLDB 硬件断点命中 0xffff8000803c08c0，对应 start_kernel，init/main.c 第 911 行。上层为 __primary_switched，head.S 第 246 行。断开后继续启动并正常关机 |
+| `make test` 与 `make test ACCEL=tcg` | 全部通过。核对 ARM64 Image、242 个归档条目、控制台节点、BusyBox 链接、Core 与 inittab。验证 help、version、status、uptime、clear、非法命令、超长行、空行 Ctrl+D 后重新拉起、整机 reboot、poweroff 与退出码 |
+| `make clean` 后 `make build` | 主机 out/images 和 out/host 已清理，保留 Linux 缓存并重建 Core 和 RootFS、重新导出内核。与完整构建比对，10 项校验值全部一致。此结果限于同一构建机和缓存 |
+
+实际串口节选来自 `build/logs/make-run.log`。
+
+```text
+[    0.024437] Run /init as init process
+Welcome to AIOS v0.0.1
+AIOS > status
+Core: running
+Kernel: Linux 6.18.7-aios
+Architecture: aarch64
+AIOS > poweroff
+Powering off...
+```
+
+上面的时间是内核日志时间戳，不含启动 QEMU、初始化虚拟硬件和 Shell 就绪的耗时。内核版本横幅中的编译时间由 Buildroot 的可重复构建选项确定，并非本次操作的墙上时钟时间。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Image | 5,140,488 | `25d676de962bab0f27be262ea7bb5f151dbd74ede6f53c46c95b47f74c81d11c` |
+| rootfs.cpio.gz | 455,594 | `f0605df119ae5b3c7b253e626303de672f2b5d5ba88c1dd61714ba691bc3c865` |
+
+本次日志在 `build/logs/`。完整编译见 release-build.log。那次导出结束时，正在运行的 Bash 脚本因中途增加构建机依赖而在文件末尾报错。随后检查了脚本语法，在保持脚本不变的条件下，两次独立执行 `make build` 均正常退出，见 incremental.log 和 rebuild.log。验收依据为最终成功的重建和测试。启动、测试与调试记录分别为 make-run.log、serial.log、serial-tcg.log、test.log、test-tcg.log、debug.log 和 source-map.log。
+
+### 边界
+
+当前阶段不包含持久化分区、IPC、对象服务、模型、画布、图形输出或硬件适配。宿主签名只用于新编译的 QEMU 入口，未改写 UTM 应用、主机启动配置或物理磁盘分区。镜像、缓存、虚拟机和原始日志不进 Git。后续工作按 [路线](roadmap.md) 的阶段 2 验收条件推进。
+
+### UTM 图形入口
+
+2026-12-18 用 `make utm` 生成 `out/AIOS.utm`，包内内核和压缩 initramfs 的 SHA-256 均与上表一致。在 UTM 5.0.9 中打开该包，点击「运行」，确认内置串口显示 `Welcome to AIOS v0.0.1` 和 `AIOS >`。界面为串口终端。配置使用 QEMU ARM64 virt、两个虚拟 CPU 和 512 MiB 内存，不启用 UEFI、网络或共享目录。

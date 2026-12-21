@@ -1,0 +1,24 @@
+# Use a fresh debug VM. At the first prompt, submit a single put command.
+# Avoid unreliable parameter displays in optimized kernel DWARF.
+settings set frame-format "frame #${frame.index}: ${frame.pc} {${function.name-without-args}}{ at ${line.file.basename}:${line.number}}\n"
+platform select remote-linux
+target create out/images/vmlinux
+gdb-remote 127.0.0.1:1234
+breakpoint set --hardware --one-shot true --name unix_stream_connect
+continue
+bt 6
+breakpoint set --hardware --one-shot true --name ext4_sync_file
+continue
+register read x0 x1 x2 x3
+bt 6
+breakpoint set --hardware --one-shot true --name virtblk_add_req
+continue
+bt 22
+breakpoint set --hardware --one-shot true --name vfs_rename
+continue
+bt 6
+breakpoint set --hardware --one-shot true --name ext4_sync_file
+continue
+register read x0 x1 x2 x3
+bt 6
+process detach

@@ -1,0 +1,41 @@
+#!/bin/sh
+# udhcpc passes decoded lease fields in the environment. No shell evaluation.
+umask 022
+[ "$interface" = eth0 ] || exit 1
+
+state() {
+    echo "$1" >/run/aios-net.tmp && mv /run/aios-net.tmp /run/aios-net
+}
+
+reset_lease() {
+    state connecting
+    rm -f /run/aios-ip /run/resolv.conf
+    /sbin/ip -4 addr flush dev eth0 2>/dev/null || :
+}
+
+configure() {
+    gateway=${router%% *}
+    [ -n "$ip" ] && [ -n "$subnet" ] && [ -n "$gateway" ] && [ -n "$dns" ] || return 1
+    # Minimal hush lacks "set -f". Only split a list of numeric IPv4 addresses.
+    case "$dns" in *[!0-9.\ ]*) return 1 ;; esac
+    /sbin/ifconfig eth0 "$ip" netmask "$subnet" up || return 1
+    /sbin/ip route replace default via "$gateway" dev eth0 || return 1
+    for server in $dns; do
+        printf 'nameserver %s\n' "$server"
+    done >/run/resolv.conf.tmp && mv /run/resolv.conf.tmp /run/resolv.conf || return 1
+    echo "$ip" >/run/aios-ip.tmp && mv /run/aios-ip.tmp /run/aios-ip || return 1
+    state ready
+}
+
+case "$1" in
+    deconfig|leasefail|nak) reset_lease ;;
+    bound|renew)
+        if ! configure; then
+            reset_lease
+            # udhcpc can retain a lease even when its hook could not apply it.
+            : >/run/aios-dhcp-retry
+            exit 1
+        fi
+        [ "$1" != bound ] || echo "AIOS: eth0 ready ip=$ip" >/dev/console
+        ;;
+esac

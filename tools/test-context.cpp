@@ -1,0 +1,364 @@
+#include "context_engine.hpp"
+
+#include <cassert>
+#include <chrono>
+#include <iostream>
+
+using ai::ContextEngine;
+using ai::Json;
+using Validity=ContextEngine::Validity;
+using std::string;
+
+namespace {
+Json sample() {
+    return {{"scene_rev",4},{"viewport_rev",2},{"catalog_rev",1},{"selection_rev",3},
+            {"interaction",8},{"target_rev",7},{"frame_ready",true},{"display_revision",4},
+            {"area_vu",{0,6,160,94}},{"grid_vu",{2,6,3}},
+            {"positions",Json::array({{{"direction","left"},{"vu",{32,26}}}})}};
+}
+Json request(ContextEngine& engine,const string& question,long long now) {
+    auto list=Json::array({{{"role","system"},{"content","fixed rule"}}});
+    for (const auto& msg : engine.history(now)) list.push_back(msg);
+    list.push_back({{"role","user"},{"content",question}});
+    return list;
+}
+
+void permissions() {
+    ContextEngine remote, other, local(ContextEngine::Destination::Local);
+    const string secret="unexpected content must stay out of the system block";
+    assert(remote.begin(secret,1,10));
+    assert(local.begin(secret,1,10));
+    auto plain=remote.prepare(sample(),"first",11);
+    assert(plain["coverage"]=="unavailable" && !plain.contains("layout"));
+    assert(local.prepare(sample(),"first",11)==plain);
+    remote.finish(15);
+    local.finish(15);
+    local.command("share once",16);
+    remote.command("share once",16);
+    remote.discard(); // Local or rejected question.
+    assert(remote.begin(secret,2,20) && !remote.shared());
+    assert(local.begin(secret,2,20) && local.shared());
+    auto projected=local.prepare(sample(),"first",21);
+    assert(projected["layout"]==sample() && projected.dump().find(secret)==string::npos);
+    assert(local.command("explain",22).find("destination=local")!=string::npos);
+    assert(remote.command("status",22).find("destination=remote")!=string::npos);
+    assert(local.prepare(sample(),"tools",23,false).count("layout")==0);
+    assert(!other.shared() && other.history(23).empty() && other.task()==0);
+    local.remember(secret,"inferred from private context",24);
+    local.finish(24);
+    assert(local.begin("new",3,25) && !local.shared() && local.history(25).empty());
+    remote.finish(24);
+    remote.command("share next",25);
+    assert(!remote.begin(string(ContextEngine::maxQuestion+1,'z'),3,26));
+    assert(remote.begin("safe",4,27) && !remote.shared());
+    assert(remote.prepare(sample(),"first",120027).is_null());
+}
+
+void historyAndRecovery() {
+    ContextEngine e;
+    for (unsigned i=1; i<=4; ++i) {
+        string q="question "+std::to_string(i);
+        e.begin(q,i,i);
+        auto msgs=request(e,q,i);
+        assert(e.allowMessages(msgs,i));
+        e.remember(q,"approved",i);
+        e.finish(i);
+    }
+    assert(e.historySize()==3);
+    e.command("share once",6);
+    e.begin("turn",5,7);
+    auto msgs=request(e,"turn",7);
+    assert(msgs.size()==8 && msgs[1]["content"]=="question 2");
+    auto changed=msgs;
+    changed[1]["content"]="replaced";
+    assert(!e.allowMessages(changed,7));
+    changed[0]["role"]=true;
+    assert(!e.allowMessages(changed,7));
+    auto first=e.prepare(sample(),"first",7);
+    assert(e.allowMessages(msgs,7));
+    msgs.push_back({{"role","assistant"},{"content","draft"}});
+    msgs.push_back({{"role","user"},{"content","[AIOS visual review] Local presentation check"}});
+    assert(e.allowMessages(msgs,8));
+    auto review=e.prepare(sample(),"review",8);
+    assert(first["snapshot"]!=review["snapshot"]);
+    Json call={{"id","c1"},{"function",{{"name","canvas_inspect"},{"arguments","{}"}}}};
+    msgs.push_back({{"role","assistant"},{"tool_calls",Json::array({call})}});
+    assert(!e.allowMessages(msgs,9));
+    msgs.push_back({{"role","tool"},{"tool_call_id","wrong"},{"content","{}"}});
+    assert(!e.allowMessages(msgs,9));
+    msgs.back()["tool_call_id"]="c1";
+    assert(e.allowMessages(msgs,9));
+    const auto before=msgs;
+    auto layout=sample();
+    layout["scene_rev"]=5;
+    auto tools=e.prepare(layout,"tools",9);
+    assert(tools["layout"]["scene_rev"]==5 && first["layout"]["scene_rev"]==4);
+    e.record("suppressed",2,0,10);
+    auto resume=e.prepare(layout,"recovery",11);
+    assert(resume["receipt"]["commits"]==0 && resume["receipt"]["status"]=="suppressed");
+    assert(msgs==before && e.allowMessages(msgs,12));
+    assert(e.prepare(layout,"closing",12)["snapshot"]!=resume["snapshot"]);
+    e.command("revoke",13);
+    assert(!e.allowMessages(msgs,14) && e.prepare(layout,"tools",14).is_null());
+    assert(!e.canvasAllowed() && !e.covered() && !e.shared() && !e.historySize());
+    e.remember("turn","late",14);
+    e.finish(15);
+    e.begin("text only",6,16);
+    assert(!e.canvasAllowed() && e.history(17).empty());
+    e.finish(18);
+    e.command("default",19);
+    assert(e.canvasAllowed());
+    e.begin("turn",7,20);
+    auto stale=request(e,"turn",20);
+    stale.push_back({{"role","assistant"},{"tool_calls",Json::array({call})}});
+    stale.push_back({{"role","tool"},{"tool_call_id","c1"},{"content","retired"}});
+    assert(!e.allowMessages(stale,20));
+    e.finish(20);
+    e.begin("fresh",8,20);
+    e.remember("fresh","answer",21);
+    e.finish(22);
+    e.begin("later",9,23);
+    assert(e.history(24).size()==2);
+    assert(e.history(1800025).empty());
+}
+
+void referencesAndVersions() {
+    ContextEngine e;
+    e.command("share session",1);
+    e.begin("Tokyo time",1,2);
+    const auto firstTask=e.task();
+    e.record("committed",1,1,3,71,4);
+    assert(e.owns(71) && e.related(71) && !e.repeatRoot());
+    e.record("shown",1,1,4,71,4);
+    assert(e.repeatRoot()==71 && e.repeatRevision()==4);
+    string ref=e.alias(71);
+    assert(!ref.empty() && e.alias(71)==ref && e.alias(88).empty());
+    auto layout=sample();
+    layout["views"]=Json::array({{{"ref",ref},{"role","time"},{"bounds",{38,27,30,41}},{"protected",true}}});
+    e.prepare(layout,"first",5);
+    assert(e.validate(layout)==Validity::Current);
+    auto changed=layout;
+    changed["scene_rev"]=5;
+    assert(e.validate(changed)==Validity::Remeasure);
+    changed["selection_rev"]=4;
+    assert(e.validate(changed)==Validity::Stale);
+    changed=layout;
+    changed.erase("target_rev");
+    assert(e.validate(changed)==Validity::Stale);
+    assert(e.read(ref,"role")=="time");
+    assert(e.read(ref,"private").is_null());
+    e.prepare(layout,"recovery",6);
+    assert(e.read(ref,"role").is_null());
+    e.remember("Tokyo time","answer based on layout",7);
+    e.finish(8);
+    assert(e.read(ref,"role").is_null());
+    e.begin("Tokyo time",2,9);
+    assert(e.shared() && e.task()==firstTask && e.repeatRoot()==71);
+    assert(e.history(10).size()==2 && e.alias(71)!=ref);
+    e.finish(11);
+    e.begin("Where is Tokyo in Japan?",3,12);
+    assert(e.task()!=firstTask && e.related(71) && !e.owns(71) && e.anchor()==71);
+    assert(!e.shared() && e.history(13).empty());
+    e.record("reused",0,0,14,71,4);
+    assert(!e.owns(71));
+    e.finish(15);
+    e.begin("Camera preview delay",4,16);
+    e.record("committed",1,1,17,72,5);
+    e.finish(18);
+    e.begin("What about this one?",5,19);
+    assert(e.ambiguous() && e.anchor()==0);
+    e.finish(20);
+    e.select(71);
+    e.command("share session",20);
+    assert(e.access()=="session");
+    e.begin("Explain this",6,21);
+    assert(e.anchor()==71 && e.owns(71) && e.task()==firstTask && e.shared());
+    e.sync(std::vector<unsigned>{72});
+    assert(!e.covered() && !e.owns(71) && e.validate(layout)==Validity::Stale);
+    e.finish(22);
+    e.select(88);
+    e.begin("Explain this",7,23);
+    assert(e.anchor()==88 && !e.owns(88) && !e.shared());
+    e.finish(24);
+    e.forget(); // Destination/configuration change.
+    assert(!e.historySize() && !e.task() && !e.covered());
+    e.begin("Tokyo time",8,25);
+    assert(!e.shared() && !e.repeatRoot());
+    e.finish(26);
+    e.begin("东京时间",9,27);
+    e.record("shown",1,1,28,91,7);
+    e.finish(29);
+    e.begin("东京在日本哪里",10,30);
+    assert(e.anchor()==91 && !e.owns(91));
+}
+
+void lifetimes() {
+    ContextEngine e;
+    e.command("pref user density compact",1);
+    e.command("pref project density normal",2);
+    assert(e.preference("density")=="normal");
+    e.command("share session",3);
+    e.begin("session",1,4);
+    e.record("committed",1,1,5,12,2);
+    auto original=e.task();
+    e.finish(6);
+    e.command("pref task density compact",7);
+    e.command("pref next density normal",8);
+    e.command("pref user motion untrusted",8);
+    assert(e.preference("motion").empty());
+    e.select(12);
+    e.begin("continue",2,9);
+    assert(e.preference("density")=="normal");
+    assert(e.prepare(sample(),"first",9)["preferences"]["density"]=="normal");
+    e.finish(10);
+    assert(e.preference("density")=="compact");
+    e.command("pause",11);
+    e.command("resume",12);
+    e.begin("next",3,13);
+    assert(e.task()==original && e.shared());
+    e.observe(10,14,true,true,true);
+    assert(e.prepare(sample(),"first",15)["service"]["pressure"]=="high");
+    e.observe(12,16,false,true);
+    assert(e.validate(sample())==Validity::Stale);
+    assert(!e.prepare(sample(),"tools",17).contains("service"));
+    e.observe(13,18,true,true);
+    assert(!e.prepare(sample(),"tools",19).contains("service"));
+    e.observe(15,20,true,true,true);
+    assert(e.prepare(sample(),"tools",2019).contains("service"));
+    assert(!e.prepare(sample(),"tools",2020).contains("service"));
+    e.disconnect();
+    assert(e.validate(sample())==Validity::Stale);
+    e.finish(2021);
+    e.command("cancel",2022);
+    e.select(12);
+    e.begin("continue",4,2023);
+    assert(e.task()!=original && !e.owns(12) && !e.shared() && e.preference("density")=="normal");
+    e.finish(2024);
+    e.command("pref project density forget",2025);
+    assert(e.preference("density")=="compact");
+}
+
+void interruptAndRegrant() {
+    ContextEngine e;
+    e.command("share session",0);
+    assert(e.access()=="session");
+    e.begin("first",1,1);
+    e.record("committed",1,1,2,55,3);
+    e.observeNetwork(2,3,true);
+    auto grant=e.prepare(sample(),"tool",3);
+    assert(grant["service"]["state"]=="ready" && !grant["service"].contains("pressure"));
+    auto messages=request(e,"first",4);
+    e.command("pause",4);
+    assert(!e.covered() && !e.allowMessages(messages,5));
+    e.finish(6);
+    assert(e.command("status",7).find("task=paused")!=string::npos);
+    e.command("resume",8);
+    e.command("share once",8);
+    assert(e.access()=="next");
+    e.begin("followup",2,9);
+    assert(e.access()=="turn" && e.owns(55));
+    e.finish(10);
+    e.select(55);
+    e.begin("other",3,11);
+    assert(!e.shared() && e.access()=="default");
+    e.command("cancel",12);
+    assert(!e.covered());
+    e.finish(13);
+    assert(e.command("status",13).find("task=cancelled")!=string::npos);
+    e.command("share next",14);
+    e.begin("again",4,15);
+    e.record("presented",1,1,16,56,4);
+    e.prepare(sample(),"initial",17);
+    assert(e.repeatRoot()==56);
+    e.command("share off",18);
+    assert(e.access()=="off" && !e.covered() && !e.repeatRoot());
+    e.finish(19);
+    e.command("share once",20);
+    e.begin("again",5,21);
+    assert(e.shared() && e.canvasAllowed());
+    auto fresh=e.prepare(sample(),"initial",22);
+    assert(!e.anchor() && !fresh.contains("receipt") && !fresh.contains("service"));
+    e.finish(23);
+    assert(e.access()=="off" && !e.canvasAllowed());
+    e.command("share once",23);
+    e.discard();
+    assert(e.access()=="off" && !e.canvasAllowed());
+    e.select(55);
+    e.sync(std::vector<unsigned>{56});
+    e.begin("What about it now?",6,24);
+    assert(e.ambiguous() && !e.anchor());
+}
+
+void limits() {
+    ContextEngine e;
+    e.command("share session",0);
+    e.begin("sizing",1,1);
+    for (unsigned i=0;i<128;++i) e.record("rejected",i+1,0,i+1);
+    assert(e.command("explain",129).find("event_peak=32")!=string::npos);
+    auto layout=sample();
+    for (int i=0;i<80;++i)
+        layout["views"].push_back({{"ref",i},{"bounds",{1,2,3,4}},{"protected",true}});
+    auto out=e.prepare(layout,"first",130);
+    assert(out["coverage"]=="partial" && out.dump().size()<=ContextEngine::budget);
+    assert(out["layout"]["views"].size()<80);
+    for (const auto& view : out["layout"]["views"]) assert(view.size()==3);
+    assert(out["receipt"]["applies"]==128);
+    e.finish(140);
+    e.command("resume",1800200);
+    e.begin("restart",2,1800201);
+    assert(!e.prepare(layout,"first",1800202).contains("receipt"));
+    auto start=std::chrono::steady_clock::now();
+    constexpr int rounds=500;
+    for (int i=0;i<rounds;++i)
+        assert(e.prepare(layout,"tools",1800203+i).dump().size()<=ContextEngine::budget);
+    auto elapsed=std::chrono::steady_clock::now()-start;
+    auto micros=std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+    std::cout<<"PASS context projection "<<micros/rounds<<" us mean over "<<rounds<<" host iterations, "
+             <<e.command("explain",1800800)<<'\n';
+}
+} // namespace
+
+int main() {
+    {
+        ContextEngine e;
+        const string question="Where is the station?";
+        const std::vector<unsigned> live{71};
+        e.command("share once",1);
+        assert(e.begin(question,1,2));
+        e.prepare(sample(),"initial",3);
+        e.record("rejected",1,0,4);
+        e.record("committed",2,1,5,71,4);
+        e.sync(live);
+        e.prepare(sample(),"final",6);
+        e.record("shown",2,1,7,71,4);
+        e.finish(8);
+        e.command("share once",9);
+        e.sync(live);
+        assert(e.begin(question,2,10));
+        assert(e.repeatRoot()==71&&e.repeatRevision()==4);
+        e.record("reused",0,0,11,71,4);
+        e.finish(12);
+        assert(e.access()=="default");
+        assert(e.command("status",13).find("requests=2 ")!=string::npos);
+    }
+    {
+        ContextEngine e;
+        e.command("share once",1);
+        assert(e.begin("compare",1,2));
+        auto task=e.task();
+        e.record("waiting",1,0,3);
+        e.finish(4);
+        assert(!e.resolvePreview(task+1,5,"shown",44,1));
+        assert(e.resolvePreview(task,6,"shown",44,1));
+        assert(!e.resolvePreview(task,7,"shown",44,1));
+        assert(!e.covered()&&!e.shared());
+        assert(e.select(44)&&e.begin("continue this one",2,8));
+        assert(e.task()==task&&e.owns(44)&&!e.shared());
+    }
+    permissions();
+    historyAndRecovery();
+    referencesAndVersions();
+    lifetimes();
+    interruptAndRegrant();
+    limits();
+}
