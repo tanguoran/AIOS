@@ -17,7 +17,7 @@
 
 对同一源码运行 `.\AIOS.cmd release all`，分别检查内核架构、用户态静态 ELF、原生画布首帧、输入、权限拒绝、对象跨冷启动恢复、DHCP 及正常关机。再运行 `.\AIOS.cmd check-debug all` 确认两套 Core 均可命中源代码断点。虚拟机覆盖不替代阶段 7 的实体板卡验收。见[记录 33](learning/33-windows-cross.md)。
 
-显示配置验收覆盖保存、单次覆盖和恢复默认。分别用 `.\AIOS.cmd test x86_64 --resolution 1920x1080` 和 `.\AIOS.cmd test aarch64 --resolution 1024x768` 验证串口报告、实际截图尺寸与请求一致，鼠标能点开输入球，Esc 能收起输入框。
+显示配置验收覆盖保存、单次覆盖和恢复默认。分别用 `.\AIOS.cmd test x86_64 --resolution 1920x1080` 和 `.\AIOS.cmd test aarch64 --resolution 1024x768` 验证串口报告、实际截图尺寸与请求一致。宿主绘制指针时，来宾画面无第二个箭头，悬停输入球有提示，快速移动后点击能打开输入框，Esc 能收起。
 
 ## 日常入口验收
 

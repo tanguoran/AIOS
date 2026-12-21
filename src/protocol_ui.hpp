@@ -51,6 +51,7 @@ struct UI : canvas::Raster {
     string now, date;
     int secondsOfDay=0; // one local sample for all bindings in a frame
     bool liveSeconds=false;
+    bool hostCursor=false;
     int mx=-50, my=-50;
     struct Drag {
         Id owner=0;

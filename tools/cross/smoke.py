@@ -33,6 +33,40 @@ def prompt_geometry(resolution):
     return orb, entry
 
 
+def check_pointer(monitor, tag, home, resolution):
+    width, height = resolution
+    orb, entry = prompt_geometry(resolution)
+    # The host cursor must not leave a second arrow in the guest framebuffer.
+    x, y = width // 3, height // 3
+    monitor.move(x, y)
+    blank = monitor.snapshot(tag + "-move")
+    for row in range(y, y + 16):
+        start = (row * width + x) * 3
+        if blank[start:start+48] != home[start:start+48]:
+            raise RuntimeError("Unexpected software cursor in host cursor mode")
+    monitor.move(*orb)
+    hover = monitor.snapshot(tag + "-hover")
+    unit = min(width / 160, height / 100)
+    hint = orb[0] - round(5*unit), orb[1] - round(8*unit), round(10*unit), round(3*unit)
+    canvas.compare(home, hover, *hint, "pointer enters prompt", frame_width=width)
+    # Drive a burst without the usual 50 ms pause between tablet reports.
+    # The last position and both button edges must survive motion coalescing.
+    for i in range(41):
+        monitor.execute("input-send-event", events=[
+            {"type": "abs", "data": {"axis": axis, "value": round(
+                32767 * (start + (end - start) * i / 40) / (span - 1))}}
+            for axis, start, end, span in (("x", x, orb[0], width), ("y", y, orb[1], height))
+        ])
+        time.sleep(0.006)
+    monitor.button(True)
+    monitor.button(False)
+    edit = monitor.snapshot(tag + "-input", delay=0.8)
+    canvas.compare(home, edit, *entry, "pointer opens prompt", frame_width=width)
+    monitor.key("esc")
+    closed = monitor.snapshot(tag + "-escape", delay=0.8)
+    canvas.compare(edit, closed, *entry, "keyboard closes prompt", frame_width=width)
+
+
 def exercise(arch, disk, mode, resolution=vm.DEFAULT_RESOLUTION):
     width, height = resolution
     tag = f"{arch}-{mode}"
@@ -46,6 +80,9 @@ def exercise(arch, disk, mode, resolution=vm.DEFAULT_RESOLUTION):
         net = mode == "dhcp"
         args = vm.command(arch, disk, mode="canvas02" if net else mode, network=net,
                           resolution=resolution, test_port=listener.getsockname()[1])
+        if mode == "canvas02":
+            # Emulate the native pointer without requiring a desktop for CI.
+            args[args.index("-append") + 1] += " aios.host_cursor=1"
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
                               bufsize=0) as guest:
             try:
@@ -92,13 +129,7 @@ def exercise(arch, disk, mode, resolution=vm.DEFAULT_RESOLUTION):
                         if home.count(home[:3]) == width * height:
                             raise RuntimeError("Blank framebuffer")
                         monitor.execute("screendump", filename=str(LOGS / f"{tag}.png"), format="png")
-                        orb, entry = prompt_geometry(resolution)
-                        monitor.click(*orb)
-                        edit = monitor.snapshot(tag + "-input", delay=0.8)
-                        canvas.compare(home, edit, *entry, "pointer opens prompt", frame_width=width)
-                        monitor.key("esc")
-                        closed = monitor.snapshot(tag + "-escape", delay=0.8)
-                        canvas.compare(edit, closed, *entry, "keyboard closes prompt", frame_width=width)
+                        check_pointer(monitor, tag, home, resolution)
                         monitor.key("h")
                         time.sleep(0.8)
                         monitor.execute("screendump", filename=str(LOGS / f"{tag}-help.png"), format="png")

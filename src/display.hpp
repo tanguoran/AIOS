@@ -34,6 +34,8 @@ public:
 
     // Zero polls once, negative waits indefinitely. Keys include autorepeat.
     bool next(Input& ev, int timeoutMs);
+    // Advance only through adjacent motion reports already in the same read.
+    void coalesceMoves(Input& move);
 #ifdef AIOS_ORBIT
     // A surface packet wakes the compositor even if evdev is idle.
     bool next(Input& ev, int timeoutMs, int wakeFd);

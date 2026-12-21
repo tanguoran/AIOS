@@ -164,7 +164,7 @@ def provision(arch, disk):
 
 
 def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, terminal=False,
-            network=False, resolution=DEFAULT_RESOLUTION):
+            network=False, resolution=DEFAULT_RESOLUTION, guest_cursor=False):
     root = folder(arch)
     exe = f"qemu-system-{arch}"
     local = PROJECT / ".cache/win/qemu"
@@ -199,7 +199,13 @@ def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, termina
         args += ["-display", "none", "-serial", "mon:stdio"]
     else:
         if os.name == "nt":
-            args += ["-display", "gtk,zoom-to-fit=on"]
+            display = "gtk,zoom-to-fit=on"
+            # Pair the GTK cursor and the guest flag. The legacy canvas draws
+            # its own pointer and the headless tests need a visible guest one.
+            if mode in ("canvas02", "protocol") and not guest_cursor:
+                display += ",show-cursor=on"
+                cmdline += " aios.host_cursor=1"
+            args += ["-display", display]
         args += ["-serial", "stdio" if terminal else "vc"]
     if debug:
         cmdline += " nokaslr"
@@ -219,6 +225,8 @@ def run(argv=None):
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--terminal", action="store_true")
     parser.add_argument("--network", action="store_true", help="Opt in to QEMU user-mode NAT")
+    parser.add_argument("--guest-cursor", action="store_true",
+                        help="Draw the pointer inside AIOS instead of using the Windows cursor")
     add_resolution_option(parser)
     args = parser.parse_args(argv)
     arch = args.arch
@@ -233,7 +241,8 @@ def run(argv=None):
     if args.debug:
         print("Paused before boot. GDB target remote 127.0.0.1:1234", flush=True)
     return subprocess.call(command(arch, disk, mode=args.mode, debug=args.debug,
-                                   terminal=args.terminal, network=args.network, resolution=resolution))
+                                   terminal=args.terminal, network=args.network, resolution=resolution,
+                                   guest_cursor=args.guest_cursor))
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@
 namespace ai {
 
 struct Boot {
-    bool network=false,compat=false,canvas02=false;
+    bool network=false,compat=false,canvas02=false,hostCursor=false;
     std::string key;
     void load();
 };
