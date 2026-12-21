@@ -19,7 +19,8 @@ def release(arch):
     with zipfile.ZipFile(stage, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as z:
         for name in ("Image", "rootfs.cpio.gz", "rootfs.list", "data-empty.img.gz", "SHA256SUMS"):
             z.write(vm.folder(arch) / name, name)
-        z.write("tools/cross/vm.py", "vm.py")
+        for launcher in ("vm.py", "deepseek.py", "win_key.py"):
+            z.write("tools/cross/" + launcher, launcher)
         z.write("tools/cross/packages.json", "packages.json")
         z.write(CACHE / "OFL.txt", "OFL.txt")
         z.write("docs/learning/33-windows-cross.md", "README.md")
@@ -34,9 +35,12 @@ def release(arch):
 
 
 def main():
-    if sys.argv[1:2] == ["resolution"]:
+    if sys.argv[1:2] in (["resolution"], ["deepseek"]):
         return vm.run(sys.argv[1:])
-    if len(sys.argv) == 1 or sys.argv[1] == "run":
+    if len(sys.argv) == 1:
+        import deepseek
+        return vm.run(["--deepseek"] if deepseek.enrolled(vm.PROJECT) else [])
+    if sys.argv[1] == "run":
         return vm.run(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="AIOS.cmd", description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -50,6 +54,7 @@ def main():
             sub.add_argument("program", choices=PROGRAMS, nargs="?", default="aios-core")
     commands.add_parser("run", help="Launch the guest, see AIOS.cmd run -h")
     commands.add_parser("resolution", help="Show or set the default, e.g. AIOS.cmd resolution 1920x1080")
+    commands.add_parser("deepseek", help="Manage Windows DeepSeek enrollment (status, set, forget)")
     commands.add_parser("setup", help="Install tools in the project cache")
     args = parser.parse_args()
     if args.action in ("build", "release"):

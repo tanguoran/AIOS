@@ -14,7 +14,7 @@
 namespace ai {
 
 struct Boot {
-    bool network=false,compat=false,canvas02=false,hostCursor=false;
+    bool network=false,compat=false,canvas02=false,hostCursor=false,deepseek=false;
     std::string key;
     void load();
 };
@@ -29,6 +29,7 @@ public:
     Conversation& operator=(const Conversation&)=delete;
     // Event loop only. The trusted injector retains and wipes its own input.
     bool loadDefaultKey(std::string& key);
+    bool readyForDeepSeek() const;
     static bool isQuestion(const std::string& line);
     // Use when the UI rejects a question before handing it to command().
     void discardPermission(){share=false;context.discard();}

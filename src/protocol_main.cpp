@@ -484,7 +484,7 @@ int main(){
     ai::Boot boot;
     boot.load();
     ai::KeyPort port;
-    if(boot.network)port.open();
+    if(boot.network)port.open(boot.deepseek);
     canvas::Display display;
     demo::Questions questions;
     if(!questions.open())std::fputs("Questions unavailable\n",stderr);
