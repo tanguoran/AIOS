@@ -299,8 +299,10 @@ void UI::graphic(const cp::Node& n,Rect r,bool adaptive){
                 if(clip.contains(cx,cy))fill.color=readable(fill.color,pixels[cy*W+cx],m.size>=3?3.:4.5);
             }
             runText(m.text,int(std::round(x)),int(std::round(y)),px(m.size),fill.color,align,false,fill.opacity,angle);
-            if(observing&&fill.opacity&&clip.contains(u,v)&&!m.text.empty())
+            if(observing&&fill.opacity&&clip.contains(u,v)&&!m.text.empty()){
                 observing->labels.emplace_back(n.id,size_t(&m-n.marks.data())+1);
+                observing->caption(n,size_t(&m-n.marks.data())+1);
+            }
         }
         if(sample&&before!=pixels[v*W+u]){
             const bool point=m.type=="point"||m.type=="circle";
@@ -524,6 +526,8 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
         clip=previous;
         return;
     }
+    if(observing&&(n.type=="text"||n.type=="button"||n.type=="switch"||n.type=="slider"))
+        observing->caption(n);
     if(n.type=="graphic"){
         graphic(n,r,assistant);
     }else if(!n.eventTarget.empty()){
@@ -1070,6 +1074,7 @@ void UI::recordFrame(bool success){
             return h.owner==id&&h.action=="drag";
         });
         if(start==hits.end()){view.clear=false;continue;}
+        view.placed=true;
         for(auto it=start+1;it!=hits.end();++it){
             if(it->owner!=id){
                 // A later root, answer sheet or trusted overlay wins the hit.

@@ -40,6 +40,49 @@ struct Summary {
         return clock?"clock":graphic&&control?"interactive_graphic":graphic?"graphic":control?"controls":"content";
     }
 };
+
+struct BoardItem {
+    const cp::Node& root;
+    Summary summary;
+    string caption;
+    bool clear;
+};
+
+// Both local queries and the opt-in projection use the same frame. Never
+// infer that a window disappeared because it is absent from editable nodes.
+std::vector<BoardItem> boardItems(const demo::UI& ui){
+    const auto& s=ui.model;
+    const auto& frame=ui.frame();
+    std::vector<BoardItem> items;
+    if(!s.frameReady||!frame.ready||ui.drag.owner||frame.revision!=s.view.revision||
+       frame.viewport!=s.view.viewport||frame.interaction!=s.interactionSerial)return items;
+    for(const auto& root:s.view.root.children){
+        if(!root.visible||root.internal)continue;
+        BoardItem item{root,{}, {},true};
+        if(includes(s.aiRoots,root.id)){
+            auto found=frame.views.find(root.id);
+            if(found==frame.views.end()||!found->second.placed||!found->second.id.matches(root))continue;
+            item.caption=found->second.captionText(s.view);
+            item.clear=found->second.clear;
+            item.summary.scan(root);
+        }else{
+            if(!std::any_of(ui.hits.begin(),ui.hits.end(),[&](const demo::Hit& h){
+                return h.owner==root.id&&h.action=="drag";
+            }))continue;
+            item.summary.clock=root.name=="clock";
+        }
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+
+void mention(BoardMentions& names,const BoardItem& item){
+    names.add(item.root.id,item.caption);
+    if(item.summary.clock){
+        names.add(item.root.id,"Clock");
+        names.add(item.root.id,"时钟");
+    }
+}
 } // namespace
 
 string Conversation::destination()const {
@@ -87,11 +130,17 @@ Json Conversation::browserWindow()const{
 #endif
 
 string Conversation::boardAnswer(const string& text)const{
-    const auto query=boardQuery(text);
-    if(query==BoardQuery::None)return {};
+    auto query=boardQuery(text);
+    auto items=boardItems(ui);
+    BoardMentions names(text);
+    if(query==BoardQuery::None){
+        for(const auto& item:items)mention(names,item);
+        query=boardQuery(names.resolve());
+        if(query!=BoardQuery::Named)return {};
+    }
     const auto& s=ui.model;
     const bool zh=std::any_of(text.begin(),text.end(),[](unsigned char c){return c>=0x80;});
-    if(!s.frameReady||s.presentedRevision!=s.view.revision||s.presentedInteraction!=s.interactionSerial)
+    if(!s.frameReady||!ui.frame().ready||s.presentedRevision!=s.view.revision||s.presentedInteraction!=s.interactionSerial)
         return zh?"白板正在更新，请稍后再查。":"The whiteboard is updating. Check again shortly.";
     string out;
     auto append=[&](const string& label,cp::Box b){
@@ -101,7 +150,7 @@ string Conversation::boardAnswer(const string& text)const{
             std::to_string(b.w)+" x "+std::to_string(b.h)+" VU.";
     };
 #ifdef AIOS_ORBIT
-    if(ui.appHost){
+    if(ui.appHost&&query!=BoardQuery::Named){
         const auto window=ui.appHost->window();
         if(window.state=="visible")append(zh?"Orbit 浏览器":"Orbit browser",window.bounds);
         else if(window.state=="pending")out=zh?"Orbit 窗口位置尚未确认。":"Orbit window position is pending.";
@@ -112,14 +161,14 @@ string Conversation::boardAnswer(const string& text)const{
     }
 #endif
     if(query==BoardQuery::Browser)return out;
-    for(const auto& n:s.view.root.children){
-        if(!n.visible||n.internal)continue;
+    for(const auto& item:items){
+        const auto& n=item.root;
+        if(query==BoardQuery::Named&&!names.order.count(n.id))continue;
         if(out.size()>demo::Questions::maxAnswer-150){out+=" ...";break;}
-        Summary summary;
-        summary.scan(n);
-        const bool clock=n.name=="clock"||summary.clock;
-        append(clock?(zh?"时钟":"Clock"):summary.graphic?(zh?"图表":"Graphic"):
+        const auto& summary=item.summary;
+        append(!item.caption.empty()?item.caption:summary.clock?(zh?"时钟":"Clock"):summary.graphic?(zh?"图表":"Graphic"):
                summary.control?(zh?"控件":"Controls"):(zh?"窗口":"Window"),n.bounds);
+        if(!item.clear)out+=zh?" 可能有遮挡。":" Possibly obscured.";
     }
     return out.empty()?(zh?"白板上没有显示的窗口。":"No windows are visible on the whiteboard."):out;
 }
@@ -274,18 +323,26 @@ Json Conversation::snapshot(bool full){
 #endif
     data["views"]=Json::array();
     const auto& local=assistance.layout;
-    for(const auto& n:s.view.root.children){
-        if(!n.visible||!context.related(n.id))continue;
+    auto items=boardItems(ui);
+    BoardMentions names(current);
+    for(const auto& item:items)if(context.related(item.root.id))mention(names,item);
+    names.resolve();
+    for(const auto& item:items){
+        const auto& n=item.root;
+        if(!context.related(n.id))continue;
         auto ref=context.alias(n.id);
         if(ref.empty())continue;
-        Summary summary;
-        summary.scan(n);
         auto b=n.bounds;
-        Json view={{"ref",ref},{"role",summary.role()},
+        Json view={{"ref",ref},{"role",item.summary.role()},
             {"bounds",{b.x,b.y,b.w,b.h}},{"protected",!includes(local.movable,n.id)}};
+        // Only an ordinal relative to this user's question crosses the
+        // boundary. No caption, private text, persistent ID or edit token.
+        auto match=names.order.find(n.id);
+        if(match!=names.order.end())view["mention"]=match->second;
+        if(!item.clear)view["obscured"]=true;
         auto& views=data["views"];
-        if(n.id==selection&&n.id==context.anchor()){
-            view["selected"]=true;
+        if(n.id==selection&&n.id==context.anchor())view["selected"]=true;
+        if(view.contains("selected")||view.contains("mention")){
             views.insert(views.begin(),view);
         }else views.push_back(std::move(view));
     }

@@ -139,6 +139,49 @@ void rendered(){
     assert(result.outcome=="invalidated");
 }
 
+void captions(){
+    demo::UI ui(1280,800);
+    ui.cloud=true;
+    auto& s=ui.model;
+    auto root=node(7,"window",{15,18,36,35});
+    auto title=node(8,"text",{17,20,31,6});
+    title.style="heading";
+    title.text="Project Notes";
+    auto body=node(9,"text",{17,30,30,6});
+    body.text="Private body";
+    root.children={title,body};
+    s.view.root.children={root};
+    s.aiRoots={7};
+    s.view.revision=4;
+    auto caption=[&](){
+        present(ui,true);
+        return ui.frame().views.at(7).captionText(s.view);
+    };
+    assert(caption()=="Project Notes");
+    auto& children=s.view.root.children[0].children;
+    children.resize(1);
+    children[0].style.clear();
+    children[0].text="Memos";
+    assert(caption()=="Memos");
+    children[0].internal=true;
+    assert(caption().empty());
+    children[0].internal=false;
+    children[0].bindings["text"]="timeA.hms";
+    assert(caption().empty());
+    children[0].bindings.clear();
+    children[0].visible=false;
+    assert(caption().empty());
+    children[0]=node(8,"graphic",{17,20,31,12});
+    cp::Mark label;
+    label.type="text";label.x=5;label.y=4;label.fill="ink";label.text="Diagram";
+    children[0].marks.push_back(label);
+    assert(caption()=="Diagram");
+    children[0].marks[0].opacity=0;
+    assert(caption().empty());
+    present(ui,false);
+    assert(!ui.frame().ready);
+}
+
 void graphics(){
     demo::UI ui(1280,800);
     ui.cloud=true;
@@ -187,6 +230,7 @@ void graphics(){
 int main(){
     rejected();
     rendered();
+    captions();
     graphics();
     std::puts("PASS result evidence, rejection, frame failure, identity, visibility, controls and reuse");
 }

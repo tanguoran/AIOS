@@ -24,6 +24,35 @@ struct VisibleView {
     // A zero index is a text node. Otherwise it is a one-based mark index.
     std::vector<std::pair<cp::Id,size_t>> labels;
     unsigned shapes=0;
+
+    // A local reference to the rendered caption. Never treat a node's
+    // implementation name or an arbitrary paragraph as a window title.
+    bool placed=false;
+    cp::Id captionNode=0;
+    size_t captionMark=0;
+    unsigned captionRank=0;
+    void caption(const cp::Node& n,size_t mark=0){
+        if(n.internal||!n.prefab.empty()||!n.data.empty()||n.bindings.count("text"))return;
+        const auto& text=mark?n.marks[mark-1].text:n.text;
+        if(text.empty()||text.size()>64)return;
+        const unsigned rank=n.style=="heading"||n.style=="headline"||n.style=="title"?3:
+                            n.style=="label"||n.style=="strong"?2:1;
+        if(rank==1&&(std::count(text.begin(),text.end(),' ')>3||n.style=="value"||n.style=="result"))return;
+        if(rank>captionRank){
+            captionNode=n.id;
+            captionMark=mark;
+            captionRank=rank;
+        }else if(rank==1&&captionRank==1){
+            // A lone short label can name a tile. Multiple body labels cannot.
+            captionNode=0;
+        }
+    }
+    std::string captionText(const cp::Snapshot& scene)const{
+        if(!placed||!captionNode)return {};
+        const auto* n=scene.get(captionNode);
+        if(!n||captionMark>n->marks.size())return {};
+        return captionMark?n->marks[captionMark-1].text:n->text;
+    }
 };
 
 struct FrameEvidence {

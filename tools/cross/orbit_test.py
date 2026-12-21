@@ -126,6 +126,43 @@ def check_drag(monitor, serial):
         raise RuntimeError("Moving the window replayed a navigation")
 
 
+def check_named_widgets(monitor, serial):
+    # Offline Canvas fixture beside the open browser. One heading with a
+    # separate body, one plain text tile. Neither has an implementation name.
+    serial.command("ai status", "net=offline ip=- cloud=off key=missing")
+    cards = [
+        dict(type="window", x=122, y=9, w=27, h=24, children=[
+            dict(type="title", x=2, y=2, w=23, h=5, text="Clock"),
+            dict(type="text", x=2, y=10, w=23, h=5, text="Sample body")]),
+        dict(type="text", x=125, y=48, w=18, h=9, text="Memos"),
+    ]
+    data = json.dumps(dict(base_rev=0, viewport_rev=1, catalog_rev=1,
+                          ops=[dict(kind="create", node=node) for node in cards]),
+                      separators=(",", ":")).encode()
+    serial.command(f"ai canvas begin {len(data)}", "CP ready")
+    for offset in range(0, len(data), 96):
+        serial.command("ai canvas chunk " + data[offset:offset+96].hex(), "CP chunk")
+    serial.command("ai canvas apply", '"status":"committed"')
+    serial.command("ask Where is Memos?", "Memos on the whiteboard at (125, 48)")
+    start = serial.offset()
+    for node in reversed(cards):
+        x, y = (node["x"]+4)*8, (node["y"]+3)*8
+        offset = serial.offset()
+        monitor.move(x, y)
+        monitor.button(True)
+        monitor.move(x+48, y+96)
+        monitor.button(False)
+        serial.wait("CP move view-", offset, timeout=10)
+        serial.command("ask Do you see a memos widget on the whiteboard?", "Memos on the whiteboard at (131, 60)")
+    reply = serial.command("ask 白板上有什么？", "AIOS > ")
+    if not all(x in reply for x in (b"Memos", b"(131, 60)", b"Clock", b"(128, 21)", b"Orbit")) or b"Sample body" in reply:
+        raise RuntimeError("Incomplete or overbroad local board inventory")
+    serial.command("ai context status", "requests=0")
+    if b"Orbit submit" in serial.path.read_bytes()[start:]:
+        raise RuntimeError("A widget lookup triggered navigation")
+    print("PASS local widget names after both manual moves with Orbit visible", flush=True)
+
+
 def test(arch):
     with tempfile.TemporaryDirectory(dir="build") as tmp:
         with guest(arch, "C", initrd=with_probe(arch, Path(tmp))) as (process, monitor, serial):
@@ -150,6 +187,7 @@ def test(arch):
                 raise RuntimeError("Reopening Orbit replayed a navigation")
             monitor.click(484, 492)
             trial.wait(orbit.page_visible, "new-session", timeout=90)
+            check_named_widgets(monitor, serial)
             trial.close(cancel=True)
             serial.command("ai status", "cloud=off key=missing")
     print("PASS", arch, "offline Orbit C, sandbox and fresh session", flush=True)

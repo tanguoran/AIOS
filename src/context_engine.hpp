@@ -216,11 +216,14 @@ public:
         bytes=peak=projections=eventPeak=0;
         categories=lastPurpose="none";
     }
-    void discard() {
+    void discard(bool keepSelection=false) {
         pending=Grant::None;
         nextPrefs.clear();
-        selection=resumeId=0;
-        lostSelection=false;
+        resumeId=0;
+        if(!keepSelection){
+            selection=0;
+            lostSelection=false;
+        }
     }
     bool select(Id root) {
         if (turn) return false;
@@ -603,7 +606,8 @@ public:
                         // without displacing those suggestions on other turns.
                         auto views=safeLayout.find("views");
                         bool selected=views!=safeLayout.end()&&views->is_array()&&!views->empty()&&
-                            views->front().is_object()&&views->front().value("selected",false);
+                            views->front().is_object()&&(views->front().value("selected",false)||
+                                                       views->front().contains("mention"));
                         for (auto key : {selected?"views":"positions",selected?"positions":"views"}) {
                             if (!safeLayout.contains(key)) continue;
                             const auto& items=safeLayout[key];

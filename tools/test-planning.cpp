@@ -13,6 +13,27 @@ int main(){
     for(auto text:{"打开浏览器","浏览器在哪里下载","浏览器里有什么","浏览器在哪，帮我打开网站",
                    "Where is the browser toolbar?","Show me the browser history","Open orbit.example"})
         assert(boardQuery(text)==BoardQuery::None);
+    for(auto text:{"Do you see a memos widget on the whiteboard?","Where is Memos?",
+                   "白板上还有 Memos 吗？","你能看到刚才拖动的 Memos 卡片吗？","Memos 在哪里？"}){
+        BoardMentions names(text);
+        names.add(7,"Memos");
+        names.add(9,"Memos");
+        names.add(8,"Memo");
+        assert(boardQuery(names.resolve())==BoardQuery::Named);
+        assert(names.order.size()==2&&names.order.at(7)==1&&names.order.at(9)==1);
+    }
+    BoardMentions pair("Can you see Team Notes and Clock?");
+    pair.add(9,"Clock");
+    pair.add(8,"Team");
+    pair.add(7,"Team Notes");
+    assert(boardQuery(pair.resolve())==BoardQuery::Named);
+    assert(pair.order.size()==2&&pair.order.at(7)==1&&pair.order.at(9)==2);
+    for(auto text:{"Where is Tokyo?","Where is MemosPro?","Edit Memos","Read my Memos",
+                   "把 Memos 移到右边","Memos 在哪里下载","Can you see Memos and open a page?"}){
+        BoardMentions names(text);
+        names.add(7,"Memos");
+        assert(boardQuery(names.resolve())==BoardQuery::None);
+    }
     Intent intent;
     auto plan=PresentationPlan::make("东京在日本哪里",intent,42,false,true);
     assert(plan.anchor==42&&plan.schematic&&plan.primary&&intent.review&&plan.relation=="nearby");

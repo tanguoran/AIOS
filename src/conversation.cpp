@@ -328,7 +328,13 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     }
     string text=line.substr(1);
     if(line[0]=='?'&&ui.cloud&&!compat){
-        if(auto answer=boardAnswer(text);!answer.empty())return answer;
+        if(auto answer=boardAnswer(text);!answer.empty()){
+            // Local inspection consumes one-question consent without changing
+            // the user's pointer selection or starting a new model turn.
+            context.discard(true);
+            consent.unused=false;
+            return answer;
+        }
     }
 #ifdef AIOS_ORBIT
     if(ui.appHost&&ui.appHost->placing()&&isQuestion(line))return "Busy. Finish the current interaction first.";
