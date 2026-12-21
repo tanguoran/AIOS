@@ -63,6 +63,24 @@ W 和 C 都由独立 Orbit 客户端提供手动界面。WA、WB 和对应的本
 
 Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密钥串口设备设置为 `ioeventfd=off`，以降低 QEMU 在快速关机时遇到无效句柄的风险。保留多线程 TCG。定位异常时同时核对 `Requesting system poweroff`、`reboot: Power down` 和 QEMU 退出码。若反复遇到错误，先用临时盘复测，不要格式化原盘。
 
+### 给本机分配虚拟核心和内存
+
+Windows 项目启动器读取 `out/cross/state/resources.ini`。两个架构共用这份本机设置，基础版和 Orbit 分开配置。以下设置已在本机 64 GiB 内存的开发环境测试。
+
+```ini
+[base]
+cpus = 4
+memory_mib = 4096
+
+[orbit]
+cpus = 6
+memory_mib = 8192
+```
+
+每台虚拟机独立分配资源，内存单位为 MiB。双击 `AIOS.cmd` 时按实际选择的镜像读取配置。手动浏览和带 DeepSeek 的 WA 都使用 `[orbit]`。启动窗口会显示实际请求的 vCPU 和内存。修改后正常关机再打开即可，分辨率和对象盘保持原样。
+
+配置文件留在本机，不随 Git 和发行包复制。移走该文件可恢复默认分配，基础版为 2 vCPU、1024 MiB，Orbit 为 2 vCPU、3072 MiB。自动验收继续使用这组默认值。QEMU 的 `-smp` 和 `-m` 分别指定虚拟处理器数和来宾内存。可用 QMP 的 `query-cpus-fast` 与 `query-memory-size-summary` 核对分配量。Linux 在 `/sys/devices/system/cpu/online` 列出在线 CPU，`/proc/meminfo` 的 MemTotal 扣除了部分保留内存。
+
 ### 设置分辨率
 
 双击仓库根目录的 **AIOS-Display.cmd**，输入预设编号或自定义尺寸，例如 `1920x1080`。输入 0 恢复 1280×800，直接回车取消。保存后正常关机，再双击 **AIOS.cmd**。设置只在启动时读取，无需重编译。拖动 QEMU 窗口只调整宿主显示比例。

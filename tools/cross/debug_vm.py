@@ -20,8 +20,10 @@ def debug(arch, program="aios-core", check=False, resolution=vm.DEFAULT_RESOLUTI
     with tempfile.TemporaryDirectory(dir="build") as tmp:
         disk = Path(tmp) / "objects.img"
         vm.provision(arch, disk)
+        cpus, memory_mib = vm.BASE_RESOURCES if check else vm.saved_resources()
         args = vm.command(arch, disk, mode="1" if program == "aios-canvas" else "canvas02",
-                          debug=True, resolution=resolution, guest_cursor=check)
+                          debug=True, resolution=resolution, guest_cursor=check,
+                          cpus=cpus, memory_mib=memory_mib)
         if check:
             args[args.index("-display")+1] = "none"
             args[args.index("-serial")+1] = "null"

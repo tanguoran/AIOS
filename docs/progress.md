@@ -1,5 +1,9 @@
 # AIOS 研发记录
 
+## 2026-12-21 · Windows 本机虚拟机资源
+
+Windows 启动器新增[本机资源设置](learning/33-windows-cross.md#给本机分配虚拟核心和内存)。本机基础版从 2 vCPU、1 GiB 调至 4 vCPU、4 GiB，Orbit 从 2 vCPU、3 GiB 调至 6 vCPU、8 GiB。已在原生 QEMU 11.2.0 TCG 的 x86-64 与 ARM64 临时来宾中分别核对 QMP 的处理器线程和分配内存、Linux 在线核心和可用总内存。四组均正常显示并关机，两个 Orbit 来宾均能打开隔离站点。Windows 启动器 33 项单测通过。资源分配量不代表应用吞吐量，同步到其他机器时按当地硬件另行配置。
+
 ## 2026-12-21 · Windows 双架构 Orbit
 
 在 `147cb53` 基础上，Windows 原生 Zig 0.14.1、QEMU 11.2.0 TCG、Linux 6.18.69-0-virt、WPE WebKit 2.54.5-1。新增 [x86-64](../AIOS-Orbit.cmd) 和 [ARM64](../AIOS-Orbit-ARM64.cmd) 手动浏览入口。已配置云端的日常入口优先使用 WA。各架构与浏览模式独立保存对象盘。见[编译与使用](learning/33-windows-cross.md#在-windows-使用-orbit)。
