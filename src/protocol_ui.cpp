@@ -693,8 +693,8 @@ void UI::toolbar() {
         action(93,13,"上下文   K","context",false);
     statusText(106,18,enabled?modelName:date,dim);
     divider(125);
-    box({X(127),cy-px(.48),px(.96),px(.96)},connected?green:0xdb9139,px(.48));
-    label(connected?"网络已连接":"等待网络",X(129),cy,1.7,dim);
+    box({X(127),cy-px(.48),px(.96),px(.96)},offlineCanvas?dim:connected?green:0xdb9139,px(.48));
+    label(offlineCanvas?"离线模式":connected?"网络已连接":"等待网络",X(129),cy,1.7,dim);
     label(enabled?"云端开启":"本地规则",X(139),cy,1.7,enabled?blue:dim);
     divider(147);
     for(int i=0;i<2;++i){

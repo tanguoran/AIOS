@@ -1,0 +1,121 @@
+"""Exercise real QEMU guests via serial and QMP on disposable object disks."""
+import importlib.util
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+import vm
+
+sys.path.insert(0, str(vm.PROJECT / "tools"))
+spec = importlib.util.spec_from_file_location("canvas", "tools/test-canvas.py")
+canvas = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(canvas)
+LOGS = Path("build/logs")
+
+
+def exercise(arch, disk, mode):
+    tag = f"{arch}-{mode}"
+    canvas.SERIAL = LOGS / f"{tag}.log"
+    with socket.socket() as listener, canvas.SERIAL.open("wb") as log:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(20)
+        net = mode == "dhcp"
+        args = vm.command(arch, disk, mode="canvas02" if net else mode, network=net,
+                          test_port=listener.getsockname()[1])
+        with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
+                              bufsize=0) as guest:
+            try:
+                def wait(message, start=0):
+                    canvas.expect(guest, message.encode(), start, timeout=45)
+
+                def send(line, expected):
+                    pos = canvas.SERIAL.stat().st_size
+                    # The emulated 16550 can lose bursts from Windows pipes.
+                    for byte in (line + "\n").encode():
+                        guest.stdin.write(bytes([byte]))
+                        time.sleep(0.025)
+                    wait(expected, pos)
+                    return canvas.SERIAL.read_bytes()[pos:].replace(b"\r", b"")
+
+                def ready():
+                    wait("Welcome to AIOS v0.0.6")
+                    wait("Protocol ready 1280x800 uid=1000")
+                    wait("rev=0 core=1")
+                    wait("CP frame written")
+                    reply = send("status", "storage=ready")
+                    if f"Architecture: {arch}\n".encode() not in reply:
+                        raise RuntimeError("Wrong architecture")
+                    ids = re.search(rb"Shell PID: (\d+)\nOK \d+ pid=(\d+) uid=1000", reply)
+                    if not ids or ids[1] == ids[2]:
+                        raise RuntimeError("Core and Shell process check failed")
+
+                conn, _ = listener.accept()
+                with conn, conn.makefile("rwb") as pipe:
+                    conn.settimeout(10)
+                    monitor = canvas.Monitor(pipe)
+                    ready()
+                    if net:
+                        wait("AIOS: eth0 ready ip=")
+                        status = send("ai status", "cloud=off key=missing")
+                        if b"net=ready" not in status:
+                            raise RuntimeError("Missing DHCP lease")
+                    elif mode == "canvas02":
+                        wait("CP discover version=0.2")
+                        send("ai status", "cloud=off key=missing")
+                        send("admin", "denied")
+                        send("put demo AIOS-cross", "demo 1")
+                        home = monitor.snapshot(tag, delay=0.6)
+                        if home.count(home[:3]) == 1280 * 800:
+                            raise RuntimeError("Blank framebuffer")
+                        monitor.execute("screendump", filename=str(LOGS / f"{tag}.png"), format="png")
+                        monitor.click(640, 760)
+                        edit = monitor.snapshot(tag + "-input", delay=0.8)
+                        canvas.compare(home, edit, 0, 550, 1280, 250, "pointer opens prompt")
+                        monitor.key("esc")
+                        closed = monitor.snapshot(tag + "-escape", delay=0.8)
+                        canvas.compare(edit, closed, 0, 550, 1280, 250, "keyboard closes prompt")
+                        monitor.key("h")
+                        time.sleep(0.8)
+                        monitor.execute("screendump", filename=str(LOGS / f"{tag}-help.png"), format="png")
+                        monitor.key("esc")
+                        time.sleep(0.6)
+                        send("ask show me the time", "Clock shown. JST")
+                        time.sleep(0.8)
+                        monitor.execute("screendump", filename=str(LOGS / f"{tag}-clock.png"), format="png")
+                    else:
+                        send("get demo", "demo 1 AIOS-cross")
+                        wait("CP discover version=0.1")
+                        monitor.snapshot(tag, delay=0.7)
+                        monitor.execute("screendump", filename=str(LOGS / f"{tag}.png"), format="png")
+                        pos = canvas.SERIAL.stat().st_size
+                        monitor.key("d")
+                        wait("CP detail=1", pos)
+                    send("poweroff", "Powering off...")
+                    if guest.wait(timeout=25):
+                        raise RuntimeError("Shutdown failed")
+                    if b"Power down" not in canvas.SERIAL.read_bytes():
+                        raise RuntimeError("Missing kernel shutdown marker")
+            finally:
+                if guest.poll() is None:
+                    guest.kill()
+    print("PASS", tag, flush=True)
+
+
+def test(arch):
+    LOGS.mkdir(parents=True, exist_ok=True)
+    vm.verify(arch)
+    with tempfile.TemporaryDirectory(dir="build") as tmp:
+        disk = Path(tmp) / "test.img"
+        for mode in ("canvas02", "protocol", "dhcp"):
+            vm.provision(arch, disk)
+            exercise(arch, disk, mode)
+
+
+if __name__ == "__main__":
+    for a in sys.argv[1:] or vm.ARCHES:
+        test(a)

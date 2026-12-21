@@ -1,8 +1,14 @@
 # AIOS v0.0.6 · Living Canvas 与可组合 UI
 
+[项目交接与当前边界](docs/project-brief.md) · [Windows 双架构虚拟机](docs/learning/33-windows-cross.md) · [Mac 日常机](docs/learning/32-daily-aios.md)
+
 **The entire computer is a whiteboard.** 直接在 AIOS 的 ARM64 Linux 来宾中提问。简单问题可以只回答，适合图解时由模型提出结构化操作，本地按体素（VU）布局并绘制。文字和精确输入保留原生精度。参见[愿景](docs/vision.md)、[系统架构](docs/architecture.md)、[上下文机制](docs/context-engine.md)与[实测进度](docs/progress.md)。
 
-## 开启 AI
+## Windows 双架构开发
+
+双击 [AIOS.cmd](AIOS.cmd) 直接打开原生 QEMU 的 x86-64 图形来宾。按 H 看帮助，按 / 输入 `show me the time` 可以离线显示东京时钟。首次部署依次运行 `.\AIOS.cmd setup`、`.\AIOS.cmd build all`、`.\AIOS.cmd test all`。ARM64 用 `.\AIOS.cmd run aarch64`。两套镜像共用 C++ 源码，单独保存对象盘，默认离线。Windows 开发包不含 Orbit 的 WPE 浏览卷。见[编译、调试、发行与协作记录](docs/learning/33-windows-cross.md)。
+
+## 在 Mac 开启 AI
 
 **双击根目录的 [ai.command](ai.command) 即可。** 脚本会打开 UTM，启动唯一的日常虚拟机 **AIOS**，等来宾就绪后自动开启 AI。看到顶栏的「网络已连接」和「云端开启」就可以用输入球提问。已经开启时再次双击会保留画布和会话。终端入口始终为 `./ai.command`。
 

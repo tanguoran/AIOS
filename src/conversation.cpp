@@ -53,6 +53,7 @@ void singleLine(string& text){
 void Boot::load(){
     auto args=" "+firstLine("/proc/cmdline")+" ";
     network=args.find(" aios.net=1 ")!=string::npos;
+    canvas02=args.find(" aios.canvas02=1 ")!=string::npos;
     compat=args.find(" aios.canvas_policy=compat ")!=string::npos;
     if(!network)return;
     // Optional, root-only QEMU fw_cfg. Neither argv nor the rootfs contains a key.
@@ -61,10 +62,13 @@ void Boot::load(){
     if(!validSecret(key))wipe(key);
 }
 
-Conversation::Conversation(demo::UI& u,Boot& boot,IInferenceBackend& api):ui(u),backend(api),compat(boot.compat){
+Conversation::Conversation(demo::UI& u,Boot& boot,IInferenceBackend& api)
+    :ui(u),backend(api),compat(boot.compat),networkEnabled(boot.network){
     cfg.key.swap(boot.key);
     cfg.caFile="/etc/ssl/certs/ca-certificates.crt";
-    ui.cloud=boot.network;
+    // Allow offline Canvas 0.2 tests without enabling DHCP or opening the key port.
+    ui.cloud=boot.network||boot.canvas02;
+    ui.offlineCanvas=boot.canvas02&&!boot.network;
     ui.modelName=cfg.model;
 }
 Conversation::~Conversation(){
@@ -75,7 +79,7 @@ Conversation::~Conversation(){
 }
 bool Conversation::loadDefaultKey(string& key){
     const Config defaults;
-    if(!ui.cloud||ui.working||!cfg.key.empty()||cfg.endpoint!=defaults.endpoint||
+    if(!networkEnabled||ui.working||!cfg.key.empty()||cfg.endpoint!=defaults.endpoint||
        cfg.model!=defaults.model||!validSecret(key))return false;
     cfg.key=key;
     forget();
@@ -293,7 +297,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     if(approvedRoot&&!settleApproval(ms()))return "Awaiting the approved layout frame.";
     if(!compat&&ui.cloud&&line.rfind("@layout ",0)==0)return layoutCommand(line.substr(8),ms());
     if(line[0]=='!'){
-        if(!ui.cloud)return "Network profile disabled.";
+        if(!networkEnabled)return "Network profile disabled.";
         if(!validSecret(std::string_view(line).substr(1)))return "Invalid key.";
         wipe(cfg.key);
         cfg.key.assign(line,1,string::npos);
@@ -312,7 +316,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
         if(control)text.erase(0,6);
         return ui.cloud?s.askLocal(text,ui.now):s.ask(text,ui.now);
     }
-    if(!ui.cloud)return "Network profile disabled.";
+    if(!networkEnabled)return "Network profile disabled.";
     probing=false;
     bool structured=false;
     if(control){

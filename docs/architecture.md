@@ -1,5 +1,7 @@
 # 系统架构
 
+**开发目标。** [Windows 原生 QEMU](learning/33-windows-cross.md) 增加 x86-64 q35 和 ARM64 virt 两套 L0/L1 配置，L2 以上沿用 AIOS 的 C++ 服务和原生画布。两种虚拟硬件使用相同的 VirtIO 接口与独立 ext4 卷。串口命名、内核封装和编译目标由构建、启动工具选择。Mac 上的 Buildroot 与 UTM 保留原工程链路。
+
 **Orbit 媒体路径。** 网页媒体由受限的 WPE 与 GStreamer 解码，视频沿用 App Surface 帧，音频从来宾 ALSA 输出到虚拟 HDA。网页播放不需要模型参与。浏览卷和输出声卡只属于 Orbit 实验，普通 AIOS 镜像不依赖媒体栈。见[实现与实测](learning/31-orbit-media.md)。
 
 **工作区和系统层。** Cloud、Canvas 0.2 和 Orbit 共用[工作区定义](../src/workspace.hpp)。L6 先绘制场景及应用表面，再绘制顶部 6 VU 工具栏和半透明输入球，最后是模态确认与指针。工作区为 160 × 94 VU。L5 可获知浮球位置，布局器对同等代价的候选优先避免遮住关键内容。输入球属于系统，不从根布局中扣除底边。点开输入不会改变表面配置或重载网页。[实测与内核路径](learning/29-canvas-overlay.md)。

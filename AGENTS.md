@@ -4,6 +4,8 @@ AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建�
 
 ## 用户固定入口
 
+**Windows 开发环境。** 在 Windows 上使用原生 QEMU，双击根目录的 `AIOS.cmd`。无需 WSL。首批虚拟机发行目标为 x86-64、ARM64，保留各自的对象盘。Windows 入口默认离线，`.\AIOS.cmd release all` 在临时盘验证两种架构后生成本地开发包。见[构建和调试](docs/learning/33-windows-cross.md)。下方 `ai.command` 和 UTM 约定继续适用于 Mac。Windows 的基础镜像验证不能替代 Mac 的 Orbit、WPE 和云端实测。
+
 **固定使用一台 AIOS，固定双击根目录的 [ai.command](ai.command)。** 唯一终端入口是 `./ai.command`，无需先手动启动 UTM、选择来宾或传版本参数。日常机沿用原 Media A 的 `out/AIOS-OrbitMediaA.utm`、UUID、对象盘和双串口。显示名称为 AIOS，`out/AIOS.utm` 是早期串口实验，禁止覆盖或按同名猜选。只检查已运行来宾用 `./ai.command --check`。
 
 - 后续迭代默认在来宾正常关机后用 `make utm` 更新同一包，保留配置与对象盘。日常版本不新建 UTM 实例。其他旧包、实验工具与历史记录保留，隔离测试使用临时 QEMU。不要为了回归重新导入旧包或在 UTM 使用删除虚拟机操作。
