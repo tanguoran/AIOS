@@ -34,6 +34,8 @@ def release(arch):
 
 
 def main():
+    if sys.argv[1:2] == ["resolution"]:
+        return vm.run(sys.argv[1:])
     if len(sys.argv) == 1 or sys.argv[1] == "run":
         return vm.run(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="AIOS.cmd", description=__doc__)
@@ -42,9 +44,12 @@ def main():
         sub = commands.add_parser(action)
         arches = vm.ARCHES if action == "debug" else (*vm.ARCHES, "all")
         sub.add_argument("arch", choices=arches, nargs="?", default="x86_64")
+        if action in ("test", "debug"):
+            vm.add_resolution_option(sub)
         if action == "debug":
             sub.add_argument("program", choices=PROGRAMS, nargs="?", default="aios-core")
     commands.add_parser("run", help="Launch the guest, see AIOS.cmd run -h")
+    commands.add_parser("resolution", help="Show or set the default, e.g. AIOS.cmd resolution 1920x1080")
     commands.add_parser("setup", help="Install tools in the project cache")
     args = parser.parse_args()
     if args.action in ("build", "release"):
@@ -59,12 +64,16 @@ def main():
             image.pack(arch)
         if args.action in ("test", "release"):
             import smoke
-            smoke.test(arch)
+            # Release validation must be independent of the developer's display.
+            smoke.test(arch, getattr(args, "resolution", None) or vm.DEFAULT_RESOLUTION)
         if args.action == "release":
             release(arch)
         if args.action in ("debug", "check-debug"):
             import debug_vm
-            debug_vm.debug(arch, getattr(args, "program", "aios-core"), args.action == "check-debug")
+            if args.action == "check-debug":
+                debug_vm.debug(arch, check=True)
+            else:
+                debug_vm.debug(arch, args.program, resolution=args.resolution or vm.saved_resolution())
     return 0
 
 

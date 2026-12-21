@@ -17,8 +17,27 @@ spec.loader.exec_module(canvas)
 LOGS = Path("build/logs")
 
 
-def exercise(arch, disk, mode):
+def prompt_geometry(resolution):
+    # Mirror UI::UI and UI::px for the centered 160 x 100 VU viewport.
+    width, height = resolution
+    unit = min(width / 160, height / 100)
+
+    def px(vu):
+        return int(vu * unit + 0.5)
+
+    left = (width - px(160)) // 2
+    top = (height - px(100)) // 2
+    orb = left + px(80), top + px(95)
+    # Sample the expanded entry to the left of the orb, away from the cursor.
+    entry = left + px(66), top + px(92), px(9), px(6)
+    return orb, entry
+
+
+def exercise(arch, disk, mode, resolution=vm.DEFAULT_RESOLUTION):
+    width, height = resolution
     tag = f"{arch}-{mode}"
+    if resolution != vm.DEFAULT_RESOLUTION:
+        tag += f"-{width}x{height}"
     canvas.SERIAL = LOGS / f"{tag}.log"
     with socket.socket() as listener, canvas.SERIAL.open("wb") as log:
         listener.bind(("127.0.0.1", 0))
@@ -26,7 +45,7 @@ def exercise(arch, disk, mode):
         listener.settimeout(20)
         net = mode == "dhcp"
         args = vm.command(arch, disk, mode="canvas02" if net else mode, network=net,
-                          test_port=listener.getsockname()[1])
+                          resolution=resolution, test_port=listener.getsockname()[1])
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
                               bufsize=0) as guest:
             try:
@@ -44,7 +63,7 @@ def exercise(arch, disk, mode):
 
                 def ready():
                     wait("Welcome to AIOS v0.0.6")
-                    wait("Protocol ready 1280x800 uid=1000")
+                    wait(f"Protocol ready {width}x{height} uid=1000")
                     wait("rev=0 core=1")
                     wait("CP frame written")
                     reply = send("status", "storage=ready")
@@ -57,7 +76,7 @@ def exercise(arch, disk, mode):
                 conn, _ = listener.accept()
                 with conn, conn.makefile("rwb") as pipe:
                     conn.settimeout(10)
-                    monitor = canvas.Monitor(pipe)
+                    monitor = canvas.Monitor(pipe, resolution=resolution)
                     ready()
                     if net:
                         wait("AIOS: eth0 ready ip=")
@@ -70,15 +89,16 @@ def exercise(arch, disk, mode):
                         send("admin", "denied")
                         send("put demo AIOS-cross", "demo 1")
                         home = monitor.snapshot(tag, delay=0.6)
-                        if home.count(home[:3]) == 1280 * 800:
+                        if home.count(home[:3]) == width * height:
                             raise RuntimeError("Blank framebuffer")
                         monitor.execute("screendump", filename=str(LOGS / f"{tag}.png"), format="png")
-                        monitor.click(640, 760)
+                        orb, entry = prompt_geometry(resolution)
+                        monitor.click(*orb)
                         edit = monitor.snapshot(tag + "-input", delay=0.8)
-                        canvas.compare(home, edit, 0, 550, 1280, 250, "pointer opens prompt")
+                        canvas.compare(home, edit, *entry, "pointer opens prompt", frame_width=width)
                         monitor.key("esc")
                         closed = monitor.snapshot(tag + "-escape", delay=0.8)
-                        canvas.compare(edit, closed, 0, 550, 1280, 250, "keyboard closes prompt")
+                        canvas.compare(edit, closed, *entry, "keyboard closes prompt", frame_width=width)
                         monitor.key("h")
                         time.sleep(0.8)
                         monitor.execute("screendump", filename=str(LOGS / f"{tag}-help.png"), format="png")
@@ -106,14 +126,14 @@ def exercise(arch, disk, mode):
     print("PASS", tag, flush=True)
 
 
-def test(arch):
+def test(arch, resolution=vm.DEFAULT_RESOLUTION):
     LOGS.mkdir(parents=True, exist_ok=True)
     vm.verify(arch)
     with tempfile.TemporaryDirectory(dir="build") as tmp:
         disk = Path(tmp) / "test.img"
         for mode in ("canvas02", "protocol", "dhcp"):
             vm.provision(arch, disk)
-            exercise(arch, disk, mode)
+            exercise(arch, disk, mode, resolution)
 
 
 if __name__ == "__main__":
