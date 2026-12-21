@@ -1,5 +1,6 @@
 """Start a base or Orbit AIOS guest in a native QEMU window."""
 import argparse
+import configparser
 import gzip
 import hashlib
 import os
@@ -15,6 +16,8 @@ STANDALONE = (HERE / "arch.txt").is_file()
 PROJECT = HERE if STANDALONE else HERE.parents[1]
 ARCHES = ("x86_64", "aarch64")
 ORBIT_MODES = ("C", "A", "B", "W", "WA", "WB")
+BASE_RESOURCES = (2, 1024)
+ORBIT_RESOURCES = (2, 3072)
 DEFAULT_RESOLUTION = (1280, 800)
 PRESETS = ((1024, 768), (1280, 720), DEFAULT_RESOLUTION, (1366, 768),
            (1440, 900), (1600, 900), (1920, 1080), (1920, 1200),
@@ -35,9 +38,37 @@ def size_text(size):
     return f"{size[0]}x{size[1]}"
 
 
+def state_dir():
+    return (HERE if STANDALONE else PROJECT / "out/cross") / "state"
+
+
+def saved_resources(orbit=False):
+    """Load this host's per-guest limits for interactive boots only."""
+    path = state_dir() / "resources.ini"
+    profile = "orbit" if orbit else "base"
+    defaults = ORBIT_RESOURCES if orbit else BASE_RESOURCES
+    settings = configparser.ConfigParser(interpolation=None)
+    try:
+        with path.open(encoding="utf-8-sig") as stream:
+            settings.read_file(stream)
+        if profile not in settings:
+            return defaults
+        cpus = settings.getint(profile, "cpus")
+        memory_mib = settings.getint(profile, "memory_mib")
+        if cpus < 1 or memory_mib < 1:
+            raise ValueError("Expected positive CPU and memory sizes")
+        return cpus, memory_mib
+    except FileNotFoundError:
+        return defaults
+    except (OSError, ValueError, configparser.Error):
+        print(f"Invalid {path} [{profile}]. Using {defaults[0]} vCPU / {defaults[1]} MiB.",
+              file=sys.stderr)
+        return defaults
+
+
 def resolution_path():
     # One host preference for both architectures. Never store it on a guest disk.
-    return (HERE if STANDALONE else PROJECT / "out/cross") / "state/resolution.txt"
+    return state_dir() / "resolution.txt"
 
 
 def saved_resolution():
@@ -175,7 +206,7 @@ def provision(arch, disk, orbit=False, *, root=None):
 
 def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, terminal=False,
             network=False, resolution=DEFAULT_RESOLUTION, guest_cursor=False, deepseek=False,
-            orbit=None, scene=False, audio_file=None, root=None):
+            orbit=None, scene=False, audio_file=None, root=None, cpus=None, memory_mib=None):
     if orbit is not None and (orbit not in ORBIT_MODES or mode != "canvas02"):
         raise ValueError("Invalid Orbit mode")
     if scene and orbit != "WA":
@@ -195,8 +226,13 @@ def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, termina
     machine, cpu, console = ("virt", "cortex-a72", "ttyAMA0") if arm else ("q35", "max", "ttyS0")
     cmdline = f"console={console},115200 rdinit=/init loglevel=6 fbcon=map:9 vt.global_cursor_default=0"
     name = f"AIOS {arch}" + (f" Orbit {orbit}" if orbit else "")
+    default_cpus, default_memory = ORBIT_RESOURCES if orbit else BASE_RESOURCES
+    if cpus is None:
+        cpus = default_cpus
+    if memory_mib is None:
+        memory_mib = default_memory
     args += ["-name", name, "-nodefaults", "-monitor", "none",
-             "-machine", machine + ",accel=tcg", "-cpu", cpu, "-smp", "2", "-m", "3072" if orbit else "1024",
+             "-machine", machine + ",accel=tcg", "-cpu", cpu, "-smp", str(cpus), "-m", str(memory_mib),
              "-kernel", root / "Image", "-initrd", root / "rootfs.cpio.gz",
              "-drive", "if=none,id=objects,format=raw,file=" + str(disk.resolve()).replace(",", ",,"),
              "-device", "virtio-blk-pci,drive=objects", "-device", "virtio-rng-pci"]
@@ -324,7 +360,8 @@ def run(argv=None):
             return int(unit * value + .5)
         if px(72) - 2*px(.5) > 1280 or px(48) - px(5) - px(1) > 800:
             parser.error("--scene surface exceeds 1280x800. Use --resolution 1280x800")
-    state = HERE / "state" if STANDALONE else PROJECT / "out/cross/state" / arch
+    cpus, memory_mib = saved_resources(orbit)
+    state = state_dir() if STANDALONE else state_dir() / arch
     # A concurrent build can publish another current.txt during verification.
     # Pin the verified generation for the disk template, kernel and web volume.
     root = verify(arch, orbit=True) if orbit else verify(arch)
@@ -333,7 +370,7 @@ def run(argv=None):
     disk = state / "objects.img"
     provision(arch, disk, root=root)
     display = "serial" if args.mode == "serial" else size_text(resolution)
-    print(f"AIOS {arch}  |  {display}  |  {disk}", flush=True)
+    print(f"AIOS {arch}  |  {cpus} vCPU  |  {memory_mib} MiB  |  {display}  |  {disk}", flush=True)
     if orbit == "W":
         print("Orbit  |  Ctrl+L 输入网址，例如 www.kernel.org，回车打开。F2 收起，F1 恢复。", flush=True)
     elif orbit in ("WA", "WB") and args.deepseek:
@@ -343,7 +380,7 @@ def run(argv=None):
     launch = command(arch, disk, mode=args.mode, debug=args.debug, terminal=args.terminal,
                      network=args.network, resolution=resolution,
                      guest_cursor=args.guest_cursor, deepseek=args.deepseek,
-                     orbit=orbit, scene=args.scene, root=root)
+                     orbit=orbit, scene=args.scene, root=root, cpus=cpus, memory_mib=memory_mib)
     if args.deepseek:
         import deepseek
         return deepseek.start(PROJECT, launch)

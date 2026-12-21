@@ -28,6 +28,35 @@ class OrbitLauncher(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("test")
 
+    def test_interactive_resources_follow_selected_image(self):
+        vm.state_dir().mkdir(parents=True)
+        (vm.state_dir() / "resources.ini").write_text(
+            "[base]\ncpus=4\nmemory_mib=4096\n[orbit]\ncpus=6\nmemory_mib=8192\n")
+        for arch in vm.ARCHES:
+            self.install(arch)
+            for options, expected in (([], ("4", "4096")), (["--orbit", "W"], ("6", "8192"))):
+                self.assertEqual(vm.run([arch, *options]), 0)
+                cmd = self.launch.call_args.args[0]
+                self.assertEqual((cmd[cmd.index("-smp")+1], cmd[cmd.index("-m")+1]), expected)
+            if os.name == "nt":
+                self.assertEqual(vm.run([arch, "--deepseek"]), 0)
+                cmd = self.deepseek.call_args.args[1]
+                self.assertEqual((cmd[cmd.index("-smp")+1], cmd[cmd.index("-m")+1]), ("6", "8192"))
+            # Automated guests keep their original, smaller allocations.
+            cmd = vm.command(arch, self.root / "test.img", orbit="C", test_port=12345)
+            self.assertEqual((cmd[cmd.index("-smp")+1], cmd[cmd.index("-m")+1]), ("2", "3072"))
+
+    def test_invalid_local_resources_preserve_defaults_and_file(self):
+        vm.state_dir().mkdir(parents=True)
+        path = vm.state_dir() / "resources.ini"
+        for settings in ("cpus=0\nmemory_mib=2048", "cpus=4", "cpus=4\nmemory_mib=8G,foo=1"):
+            path.write_text("[orbit]\n" + settings)
+            before = path.read_bytes()
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(vm.saved_resources(True), vm.ORBIT_RESOURCES)
+                self.assertEqual(vm.saved_resources(), vm.BASE_RESOURCES)
+            self.assertEqual(path.read_bytes(), before)
+
     def test_profiles(self):
         disks = set()
         for arch in vm.ARCHES:
