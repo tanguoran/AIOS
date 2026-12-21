@@ -599,7 +599,12 @@ public:
                     if (fits(out,"layout",base)) {
                         categories+=",layout";
                         auto& layout=out["layout"];
-                        for (auto key : {"positions","views"}) {
+                        // Give a selection priority over placement suggestions
+                        // without displacing those suggestions on other turns.
+                        auto views=safeLayout.find("views");
+                        bool selected=views!=safeLayout.end()&&views->is_array()&&!views->empty()&&
+                            views->front().is_object()&&views->front().value("selected",false);
+                        for (auto key : {selected?"views":"positions",selected?"positions":"views"}) {
                             if (!safeLayout.contains(key)) continue;
                             const auto& items=safeLayout[key];
                             if (!items.is_array()) {fits(layout,key,items);continue;}

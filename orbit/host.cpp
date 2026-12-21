@@ -13,12 +13,16 @@
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <unistd.h>
+#include <utility>
 
 namespace orbit {
 namespace {
 using Rect = canvas::Rect;
 namespace workspace = canvas::workspace;
 constexpr cp::Box initial{2, 12, 117, 72};
+bool sameBox(cp::Box a, cp::Box b) {
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
 constexpr canvas::RGB blue = 0x315eee, green = 0x128375, dim = 0x526781;
 constexpr canvas::RGB paper = 0xffffff, ink = 0x142440, line = 0xcfdae9;
 int snap(int value, int origin, int low, int high) {
@@ -54,6 +58,7 @@ void compose(canvas::Raster& dst, Rect r, const uint32_t* src, int width, int he
 
 Host::Layout Host::layout(const demo::UI& ui) const {
     Layout result;
+    result.vu = bounds;
     result.visible = visible;
     result.restore = ui.physical({36,0,14,workspace::top});
     const auto w = result.window = ui.physical(bounds);
@@ -70,6 +75,13 @@ Host::Layout Host::layout(const demo::UI& ui) const {
     result.fit = {result.hide.x-bar, w.y, bar, bar};
     return result;
 }
+Host::Window Host::window() const {
+    if (placing() || !written.vu.w || written.visible != visible || !sameBox(written.vu, bounds))
+        return {"pending"};
+    if (!written.visible) return {canReopen ? "closed" : "hidden"};
+    return {"visible", written.vu};
+}
+bool Host::takePlacementChange() { return std::exchange(placementChanged, false); }
 void Host::configure(const demo::UI& ui) {
     auto r = layout(ui).content;
     if (r.w < 1 || r.h < 1) return;
@@ -109,6 +121,7 @@ bool Host::tick(demo::UI& ui) {
         closing = false;
         canReopen = true;
         visible = false;
+        placementChanged = true;
     }
     attached = client.connected();
     changed |= bridgeTick();
@@ -159,6 +172,7 @@ void Host::show(bool open) {
         // supervisor is starting a new process must not queue another restart.
         canReopen = false;
     }
+    placementChanged |= visible != open;
     visible = open;
     requestFocus = open;
     client.visibility(open);
@@ -299,10 +313,15 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
                 bounds = available(ui);
             }
             maximized = !maximized;
-            configure(ui);
         } else if (old == Capture::Resize || old == Capture::Drag) {
             maximized = false;
-            if (old == Capture::Resize) configure(ui);
+        }
+        if ((old == Capture::Resize || old == Capture::Drag || old == Capture::Fit) &&
+            !sameBox(original, bounds)) {
+            placementChanged = true;
+            // At fractional scales a translation alone can change the physical
+            // size by one pixel. Both clients ignore unchanged dimensions.
+            configure(ui);
         }
     }
     return true;
@@ -409,7 +428,7 @@ void Host::draw(demo::UI& ui) {
 }
 
 void Host::presented(bool success) {
-    if (!success) { cancel(); written.ready = false; return; }
+    if (!success) { cancel(); written = {}; return; }
     if (written.bridge != staged.bridge && (focused || capture != Capture::None)) cancel();
     if (!staged.ready && (focused || capture == Capture::Content)) cancel();
     written = staged;

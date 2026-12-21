@@ -2,6 +2,7 @@
 import argparse
 import gzip
 import importlib.util
+import json
 from pathlib import Path
 import shutil
 import tempfile
@@ -94,6 +95,37 @@ def console(serial):
     return SimpleNamespace(stdin=SimpleNamespace(write=write), poll=serial.process.poll)
 
 
+def check_window(serial, state, bounds=None):
+    reply = serial.command("ai canvas inspect", "AIOS > ")
+    expected = {"state": state, "protected": True}
+    if bounds:
+        expected["bounds"] = bounds
+    offset = reply.index(b"CP {") + len(b"CP ")
+    data, _ = json.JSONDecoder().raw_decode(reply[offset:].decode())
+    if data.get("browser") != expected:
+        raise RuntimeError(f"Expected {expected}, got {data.get('browser')}")
+
+
+def check_drag(monitor, serial):
+    # Keep the fixture's original position for the remaining pixel checks.
+    origin, moved = [2, 12, 117, 72], [29, 18, 117, 72]
+    start = serial.offset()
+    check_window(serial, "visible", origin)
+    for src, dst in ((origin, moved), (moved, origin)):
+        monitor.move(8 * (src[0] + 55), 8 * src[1] + 20)
+        monitor.button(True)
+        monitor.move(8 * (dst[0] + 55), 8 * dst[1] + 20)
+        monitor.button(False)
+        check_window(serial, "visible", dst)
+        if dst == moved:
+            monitor.key("f2")
+            check_window(serial, "hidden")
+            monitor.key("f1")
+            check_window(serial, "visible", moved)
+    if b"Orbit submit" in serial.path.read_bytes()[start:]:
+        raise RuntimeError("Moving the window replayed a navigation")
+
+
 def test(arch):
     with tempfile.TemporaryDirectory(dir="build") as tmp:
         with guest(arch, "C", initrd=with_probe(arch, Path(tmp))) as (process, monitor, serial):
@@ -106,11 +138,14 @@ def test(arch):
                         "uid=1002 seccomp=2 no_new_privs=1", timeout=30)
             trial = Lifecycle(1)
             trial.vm, trial.monitor = process, monitor
+            check_drag(monitor, serial)
             trial.close()
+            check_window(serial, "closed")
             start = serial.offset()
             monitor.key("f1")
             serial.wait("Orbit WPE started mode=C", start, timeout=90)
             trial.wait(extra.blank, "reopened")
+            check_window(serial, "visible", [2, 12, 117, 72])
             if b"Orbit submit" in serial.path.read_bytes()[start:]:
                 raise RuntimeError("Reopening Orbit replayed a navigation")
             monitor.click(484, 492)

@@ -54,6 +54,10 @@ bool bridgeReady(){
     auto& b=bridge();
     return b.active && b.tab.browser.ready();
 }
+bool bridgeDiscover(){
+    auto& b=bridge();
+    return b.active&&canvas::CoreClient{}.webAccess(b.mode,"discover",b.mode=='A'?"controls":"prefab");
+}
 int bridgeFd(){return bridge().active?bridge().tab.web.fd():-1;}
 void bridgePresented(){
     auto& b=bridge();
@@ -109,7 +113,7 @@ std::string bridgeStatus(){
     if(b.mode=='W')return "Orbit mode=W private=1";
     return std::string("Orbit mode=")+b.mode+" layout="+b.layout+
         (b.order.empty()?"":" order="+b.order)+" displayed="+
-        std::to_string(b.drawn>0)+b.tab.status()+
+        std::to_string(b.visible&&b.drawn>0)+b.tab.status()+
         (b.online?" public=1 shown_document="+std::to_string(b.shown):"");
 }
 std::string bridgeDomain(){
@@ -158,7 +162,7 @@ std::string bindingContract(const std::string& user){
         layout=b.intent.layout||b.intent.target!=WebIntent::None;
     }
     if(b.tab.browser.ready()&&!layout)return {};
-    if(!relevant||!canvas::CoreClient{}.webAccess(b.mode,"discover",b.mode=='A'?"controls":"prefab"))return {};
+    if(!relevant||!bridgeDiscover())return {};
     b.pending=b.interaction;
     b.pendingDocument=b.tab.document;
     b.planning=true;

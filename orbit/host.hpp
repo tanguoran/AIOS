@@ -16,6 +16,7 @@ class Host {
     Server client;
     cp::Box bounds{2,12,117,72}, original{}, normal{};
     struct Layout {
+        cp::Box vu{};
         Rect window{}, content{}, grip{}, hide{}, fit{}, close{}, restore{};
         bool bridge = false, ready = false, visible = false, scene = false;
     } staged{}, written{};
@@ -24,7 +25,7 @@ class Host {
     unsigned heldMods = 0;
     bool visible = true, focused = false, maximized = false, requestFocus = true;
     bool started = false, closing = false, canReopen = false, attached = false;
-    bool online = false;
+    bool online = false, placementChanged = false;
     Layout layout(const demo::UI& ui) const;
     void configure(const demo::UI& ui);
     void show(bool open);
@@ -32,6 +33,14 @@ class Host {
     void focus(bool enabled);
     void modifier(int key, bool down);
 public:
+    // Only the trusted window frame, independent of page or control readiness.
+    struct Window {
+        std::string state;
+        cp::Box bounds{};
+    };
+    Window window() const;
+    bool placing() const { return capture == Capture::Drag || capture == Capture::Resize; }
+    bool takePlacementChange();
     void start(demo::UI&);
     int fd() const;
     bool tick(demo::UI&);

@@ -1,7 +1,12 @@
 // The local conversation owns lifetime and permissions. The worker sees only
 // the immutable messages assembled at launch, never this state or the UI tree.
 #include "conversation.hpp"
+#include "board_query.hpp"
 #include "workspace.hpp"
+#ifdef AIOS_ORBIT
+#include "bridge.hpp"
+#include "host.hpp"
+#endif
 
 #include <algorithm>
 #include <charconv>
@@ -58,6 +63,65 @@ void Conversation::point(Id owner){
     ++attentionEpoch;
     dropPreview();
     if(!ui.working)context.select(owner);
+}
+
+#ifdef AIOS_ORBIT
+void Conversation::surfaceChanged(){
+    // A change to the external exclusion invalidates pending layouts and any
+    // previous native selection, even though the Canvas scene did not change.
+    ++ui.model.interactionSerial;
+    ++attentionEpoch;
+    selection=0;
+    if(!ui.working)context.select(0);
+    dropPreview();
+}
+
+Json Conversation::browserWindow()const{
+    if(!ui.appHost)return nullptr;
+    const auto window=ui.appHost->window();
+    Json out={{"state",window.state},{"protected",true}};
+    const auto b=window.bounds;
+    if(b.w)out["bounds"]={b.x,b.y,b.w,b.h};
+    return out;
+}
+#endif
+
+string Conversation::boardAnswer(const string& text)const{
+    const auto query=boardQuery(text);
+    if(query==BoardQuery::None)return {};
+    const auto& s=ui.model;
+    const bool zh=std::any_of(text.begin(),text.end(),[](unsigned char c){return c>=0x80;});
+    if(!s.frameReady||s.presentedRevision!=s.view.revision||s.presentedInteraction!=s.interactionSerial)
+        return zh?"白板正在更新，请稍后再查。":"The whiteboard is updating. Check again shortly.";
+    string out;
+    auto append=[&](const string& label,cp::Box b){
+        if(!out.empty())out+=" ";
+        out+=label+(zh?" 在白板上，左上角 (":" on the whiteboard at (")+
+            std::to_string(b.x)+", "+std::to_string(b.y)+"), "+
+            std::to_string(b.w)+" x "+std::to_string(b.h)+" VU.";
+    };
+#ifdef AIOS_ORBIT
+    if(ui.appHost){
+        const auto window=ui.appHost->window();
+        if(window.state=="visible")append(zh?"Orbit 浏览器":"Orbit browser",window.bounds);
+        else if(window.state=="pending")out=zh?"Orbit 窗口位置尚未确认。":"Orbit window position is pending.";
+        else if(query==BoardQuery::Browser){
+            if(window.state=="closed")return zh?"Orbit 已关闭，按 F1 重新打开。":"Orbit is closed. Press F1 to reopen.";
+            return zh?"Orbit 已收起，按 F1 恢复。":"Orbit is hidden. Press F1 to restore.";
+        }
+    }
+#endif
+    if(query==BoardQuery::Browser)return out;
+    for(const auto& n:s.view.root.children){
+        if(!n.visible||n.internal)continue;
+        if(out.size()>demo::Questions::maxAnswer-150){out+=" ...";break;}
+        Summary summary;
+        summary.scan(n);
+        const bool clock=n.name=="clock"||summary.clock;
+        append(clock?(zh?"时钟":"Clock"):summary.graphic?(zh?"图表":"Graphic"):
+               summary.control?(zh?"控件":"Controls"):(zh?"窗口":"Window"),n.bounds);
+    }
+    return out.empty()?(zh?"白板上没有显示的窗口。":"No windows are visible on the whiteboard."):out;
 }
 
 string Conversation::contextCommand(const string& cmd,long long now){
@@ -202,6 +266,12 @@ Json Conversation::snapshot(bool full){
     namespace ws=canvas::workspace;
     data["area_vu"]={0,ws::top,ws::width,ws::height};
     data["grid_vu"]={ws::gridX,ws::top,ws::gridStep};
+#ifdef AIOS_ORBIT
+    // The local window exists independently of the model's right to discover
+    // it. Autonomous C/W clients and private browser contents stay local.
+    if(ui.appHost&&context.shared()&&context.canvasAllowed()&&orbit::bridgeDiscover())
+        data["browser"]=browserWindow();
+#endif
     data["views"]=Json::array();
     const auto& local=assistance.layout;
     for(const auto& n:s.view.root.children){
@@ -211,8 +281,13 @@ Json Conversation::snapshot(bool full){
         Summary summary;
         summary.scan(n);
         auto b=n.bounds;
-        data["views"].push_back({{"ref",ref},{"role",summary.role()},
-            {"bounds",{b.x,b.y,b.w,b.h}},{"protected",!includes(local.movable,n.id)}});
+        Json view={{"ref",ref},{"role",summary.role()},
+            {"bounds",{b.x,b.y,b.w,b.h}},{"protected",!includes(local.movable,n.id)}};
+        auto& views=data["views"];
+        if(n.id==selection&&n.id==context.anchor()){
+            view["selected"]=true;
+            views.insert(views.begin(),view);
+        }else views.push_back(std::move(view));
     }
     data["positions"]=layoutOptions(s,assistance);
     data["relation"]=local.relation;

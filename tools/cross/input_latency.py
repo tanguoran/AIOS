@@ -20,7 +20,7 @@ def press(code):
     return [key(code, True), key(code, False)]
 
 
-def exercise(monitor, browser):
+def exercise(monitor, browser, serial):
     # At 1920x1080 these strips include the address or prompt, but no clock.
     width, height = monitor.width, monitor.height
     top, bottom = (.15, .28) if browser else (.90, 1.)
@@ -96,6 +96,23 @@ def exercise(monitor, browser):
         print("PASS click to expanded prompt, ms", until(blank, start))
         send(reset)
         until(cleared, time.perf_counter())
+    # At 10.8 px/VU the same 117 x 72 VU window gains a pixel in both
+    # dimensions. Check the unbound A frame and the separately rendered C UI.
+    monitor.move(700, 157)
+    monitor.button(True)
+    monitor.move(992, 222)
+    monitor.button(False)
+    serial.command("ai orbit status", "window=visible bounds=29,18,117,72")
+    if browser:
+        monitor.click(940, 272)
+        send(focus)
+        empty = reference()
+        send(press("a"))
+        if reference() == empty:
+            raise RuntimeError("Moved Orbit address field stopped receiving input")
+        send(press("backspace"))
+        until(empty, time.perf_counter())
+    print("PASS fractional-scale window drag", flush=True)
 
 
 def test(arch, tcg):
@@ -108,7 +125,7 @@ def test(arch, tcg):
                 serial.wait("Orbit WPE started mode=C")
             actual = monitor.execute("query-accelerators")["enabled"]
             print(arch, actual, mode, resources, flush=True)
-            exercise(monitor, mode == "C")
+            exercise(monitor, mode == "C", serial)
             if b"Orbit submit" in serial.path.read_bytes():
                 raise RuntimeError("Unexpected navigation")
 

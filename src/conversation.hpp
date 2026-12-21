@@ -34,6 +34,9 @@ public:
     // Use when the UI rejects a question before handing it to command().
     void discardPermission(){share=false;context.discard();}
     void point(cp::Id owner);
+#ifdef AIOS_ORBIT
+    void surfaceChanged();
+#endif
     bool previewAvailable() const {return bool(layouts.preview);}
     std::string preview() const {return layoutPreview(layouts);}
     void showPreview(){
@@ -60,6 +63,10 @@ private:
     cp::Id selection=0, attentionEpoch=0, startAttention=0, previousInput=0;
     std::string contextCommand(const std::string&,long long);
     std::string layoutCommand(const std::string&,long long);
+    std::string boardAnswer(const std::string&) const;
+#ifdef AIOS_ORBIT
+    Json browserWindow() const;
+#endif
     cp::Id previewTask=0, approvedRoot=0;
     std::string previewQuestion;
     ResultVerification approved;
