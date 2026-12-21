@@ -192,3 +192,7 @@ Windows GTK 的系统指针与来宾的 `aios.host_cursor=1` 配对启用。绝�
 ## 0033　Windows 一键启用 DeepSeek Flash
 
 用户选择优先速度与费用，沿用官方 `deepseek-flash` 模型名。仅在用户明确配置后让日常入口启用云端。首次和更换时向固定 HTTPS 端点查询模型列表验证密钥，使用 Windows 当前用户 DPAPI 保存，按项目路径隔离。QEMU 的专用 VirtIO 端口没有终端回显，按名称查找并只允许一次握手。不开密钥监听端口，不将凭据写入命令行、镜像、日志或数据卷。见[使用和验证](learning/33-windows-cross.md#一键连接-deepseek-flash)。
+
+## 0034　Windows 双架构 Orbit
+
+Windows 用 Zig 交叉编译与 Mac 共用的浏览器和授权逻辑。Debian 运行库在临时 Linux 来宾内解包，保留区分大小写的路径、执行权限和符号链接。静态系统保留原来的 musl 工具链，WPE 单独使用 glibc。音频统一使用 VirtIO Sound 单路输出。只读卷与启动文件一起按摘要选择，软件包不包含个人数据。基础与 Orbit 镜像独立发布，手动 W 不创建密钥通道，配置过的一键入口优先使用 WA。各模式的数据边界见[记录 33](learning/33-windows-cross.md#在-windows-使用-orbit)。

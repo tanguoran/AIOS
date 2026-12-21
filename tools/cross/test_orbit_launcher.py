@@ -1,0 +1,113 @@
+"""Verify the Windows Orbit launch choices without a real guest or credentials."""
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+import io
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import vm
+
+
+class OrbitLauncher(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        stack.enter_context(patch.multiple(vm, PROJECT=self.root, HERE=self.root, STANDALONE=False))
+        stack.enter_context(patch.object(vm, "folder", return_value=self.root))
+        self.verify = stack.enter_context(patch.object(vm, "verify", return_value=self.root))
+        self.provision = stack.enter_context(patch.object(vm, "provision"))
+        self.launch = stack.enter_context(patch.object(vm.subprocess, "call", return_value=0))
+        self.deepseek = stack.enter_context(patch("deepseek.start", return_value=0))
+        stack.enter_context(redirect_stdout(io.StringIO()))
+
+    def install(self, arch):
+        path = self.root / "out/cross/orbit" / arch / "current.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("test")
+
+    def test_profiles(self):
+        disks = set()
+        for arch in vm.ARCHES:
+            self.install(arch)
+            for mode in (*vm.ORBIT_MODES, "WA-scene"):
+                with self.subTest(arch=arch, mode=mode):
+                    args = [arch, "--orbit", mode.split("-")[0], "--resolution", "1920x1080"]
+                    if mode.endswith("-scene"):
+                        args.append("--scene")
+                    self.assertEqual(vm.run(args), 0)
+                    self.verify.assert_called_with(arch, orbit=True)
+                    disk = self.provision.call_args.args[1]
+                    self.assertNotIn(disk, disks)
+                    disks.add(disk)
+                    self.assertEqual(disk.parent.name, mode)
+                    cmd = self.launch.call_args.args[0]
+                    flags = cmd[-1].split()
+                    self.assertIn("video=1920x1080-32", flags)
+                    if os.name == "nt":
+                        self.assertIn("aios.host_cursor=1", flags)
+                        self.assertIn("virtio-blk-pci.ioeventfd=off", cmd)
+                        self.assertEqual("virtio-net-pci.ioeventfd=off" in cmd, mode.startswith("W"))
+                    self.assertEqual("aios.net=1" in flags, mode.startswith("W"))
+                    self.assertEqual("aios.scene=1" in flags, mode.endswith("-scene"))
+                    self.assertNotIn("-chardev", cmd)
+                    self.assertIn("virtio-sound-pci,audiodev=sound,streams=1", cmd)
+                    drives = [v for k, v in zip(cmd, cmd[1:]) if k == "-drive"]
+                    self.assertEqual(len(drives), 2)
+                    self.assertIn("id=objects", drives[0])
+                    self.assertIn("id=web,format=raw,readonly=on,", drives[1])
+        self.deepseek.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows launch")
+    def test_enrolled_and_base_disks(self):
+        for arch in vm.ARCHES:
+            for install, force_base in ((False, False), (True, False), (True, True)):
+                if install:
+                    self.install(arch)
+                options = [arch, "--deepseek"] + (["--base"] if force_base else [])
+                self.assertEqual(vm.run(options), 0)
+                cmd = self.deepseek.call_args.args[1]
+                self.assertIn("aios.deepseek=1", cmd[-1].split())
+                self.assertEqual("aios.orbit=WA" in cmd[-1].split(), install and not force_base)
+                self.assertEqual(self.provision.call_args.args[1].parent.name,
+                                 "WA" if install and not force_base else arch)
+            self.assertEqual(vm.run([arch]), 0)
+            self.assertNotIn("aios.net=1", self.launch.call_args.args[0][-1])
+
+    def test_incompatible_flags(self):
+        for options in (dict(orbit="C", deepseek=True), dict(orbit="W", deepseek=True),
+                        dict(orbit="WA", debug=True, deepseek=True), dict(orbit="B", scene=True),
+                        dict(orbit="WB", scene=True), dict(orbit="WA", mode="serial"),
+                        dict(orbit="unknown"), dict(audio_file=Path("example.wav"))):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                vm.command("x86_64", self.root / "disk", **options)
+
+    def test_standalone(self):
+        (self.root / "arch.txt").write_text("aarch64\n")
+        (self.root / "packages.lock").touch()
+        with patch.object(vm, "STANDALONE", True):
+            self.assertEqual(vm.run([]), 0)
+            self.assertIn("aios.orbit=W", self.launch.call_args.args[0][-1].split())
+            self.assertEqual(vm.run(["--orbit", "C"]), 0)
+            self.assertNotIn("-netdev", self.launch.call_args.args[0])
+        self.deepseek.assert_not_called()
+
+    def test_scene_limits_and_verified_generation(self):
+        self.install("x86_64")
+        options = ["--orbit", "WA", "--scene"]
+        with patch.object(vm, "saved_resolution", return_value=(3840, 2160)), \
+                patch.object(vm, "folder", side_effect=AssertionError("reread current.txt")):
+            self.assertEqual(vm.run(options), 0)
+            cmd = self.launch.call_args.args[0]
+            self.assertIn("video=1280x800-32", cmd[-1].split())
+            self.assertEqual(cmd[cmd.index("-kernel") + 1], self.root / "Image")
+            self.assertEqual(self.provision.call_args.kwargs["root"], self.root)
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                vm.run([*options, "--resolution", "3840x2160"])
+            self.launch.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

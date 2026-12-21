@@ -1,4 +1,4 @@
-"""Start AIOS in a native QEMU window, offline unless explicitly requested."""
+"""Start a base or Orbit AIOS guest in a native QEMU window."""
 import argparse
 import gzip
 import hashlib
@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 STANDALONE = (HERE / "arch.txt").is_file()
 PROJECT = HERE if STANDALONE else HERE.parents[1]
 ARCHES = ("x86_64", "aarch64")
+ORBIT_MODES = ("C", "A", "B", "W", "WA", "WB")
 DEFAULT_RESOLUTION = (1280, 800)
 PRESETS = ((1024, 768), (1280, 720), DEFAULT_RESOLUTION, (1366, 768),
            (1440, 900), (1600, 900), (1920, 1080), (1920, 1200),
@@ -115,10 +116,10 @@ def add_resolution_option(parser):
                         help="Override the guest framebuffer size for this launch only")
 
 
-def folder(arch):
+def folder(arch, orbit=False):
     if STANDALONE:
         return HERE
-    parent = PROJECT / "out/cross/images" / arch
+    parent = PROJECT / "out/cross" / ("orbit" if orbit else "images") / arch
     digest = (parent / "current.txt").read_text().strip()
     if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
         raise ValueError("Invalid current image ID")
@@ -128,23 +129,32 @@ def folder(arch):
     return root
 
 
-def verify(arch):
-    root = folder(arch)
+def verify(arch, orbit=False):
+    root = folder(arch, orbit)
     sums = {name: sha for sha, name in (s.split() for s in
             (root / "SHA256SUMS").read_text().splitlines())}
-    for name in ("Image", "rootfs.cpio.gz", "data-empty.img.gz", "rootfs.list"):
-        if hashlib.sha256((root / name).read_bytes()).hexdigest() != sums[name]:
+    files = ("Image", "rootfs.cpio.gz", "data-empty.img.gz", "rootfs.list")
+    if orbit:
+        files += ("web.img", "packages.lock")
+    for name in files:
+        digest = hashlib.sha256()
+        with (root / name).open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != sums.get(name):
             raise ValueError(f"Invalid {name}")
     with (root / "Image").open("rb") as f:
         header = f.read(520)
     if not (header[56:60] == b"ARM\x64" if arch == "aarch64" else header[514:518] == b"HdrS"):
         raise ValueError("Incorrect kernel architecture")
+    return root
 
 
-def provision(arch, disk):
+def provision(arch, disk, orbit=False, *, root=None):
     disk.parent.mkdir(parents=True, exist_ok=True)
     if not os.path.lexists(disk):
-        data = gzip.decompress((folder(arch) / "data-empty.img.gz").read_bytes())
+        root = root if root is not None else folder(arch, orbit)
+        data = gzip.decompress((root / "data-empty.img.gz").read_bytes())
         if len(data) != 32*1024*1024 or data[1080:1082] != b"\x53\xef":
             raise ValueError("Invalid ext4 template")
         with tempfile.TemporaryDirectory(dir=disk.parent) as temp:
@@ -164,10 +174,19 @@ def provision(arch, disk):
 
 
 def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, terminal=False,
-            network=False, resolution=DEFAULT_RESOLUTION, guest_cursor=False, deepseek=False):
+            network=False, resolution=DEFAULT_RESOLUTION, guest_cursor=False, deepseek=False,
+            orbit=None, scene=False, audio_file=None, root=None):
+    if orbit is not None and (orbit not in ORBIT_MODES or mode != "canvas02"):
+        raise ValueError("Invalid Orbit mode")
+    if scene and orbit != "WA":
+        raise ValueError("External controls require Orbit WA")
+    if deepseek and orbit in ("C", "W"):
+        raise ValueError("Manual Orbit sessions do not accept credentials")
+    if audio_file and not (test_port and orbit):
+        raise ValueError("WAV output is only supported for Orbit tests")
     if deepseek and (mode != "canvas02" or terminal or test_port or debug):
         raise ValueError("DeepSeek requires a dedicated graphical session")
-    root = folder(arch)
+    root = root if root is not None else folder(arch, orbit=bool(orbit))
     exe = f"qemu-system-{arch}"
     local = PROJECT / ".cache/win/qemu"
     args = [local / (exe + ".exe"), "-L", local / "share"] if (
@@ -175,11 +194,26 @@ def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, termina
     arm = arch == "aarch64"
     machine, cpu, console = ("virt", "cortex-a72", "ttyAMA0") if arm else ("q35", "max", "ttyS0")
     cmdline = f"console={console},115200 rdinit=/init loglevel=6 fbcon=map:9 vt.global_cursor_default=0"
-    args += ["-name", f"AIOS {arch}", "-nodefaults", "-monitor", "none",
-             "-machine", machine + ",accel=tcg", "-cpu", cpu, "-smp", "2", "-m", "1024",
+    name = f"AIOS {arch}" + (f" Orbit {orbit}" if orbit else "")
+    args += ["-name", name, "-nodefaults", "-monitor", "none",
+             "-machine", machine + ",accel=tcg", "-cpu", cpu, "-smp", "2", "-m", "3072" if orbit else "1024",
              "-kernel", root / "Image", "-initrd", root / "rootfs.cpio.gz",
              "-drive", "if=none,id=objects,format=raw,file=" + str(disk.resolve()).replace(",", ",,"),
              "-device", "virtio-blk-pci,drive=objects", "-device", "virtio-rng-pci"]
+    if orbit:
+        cmdline += f" aios.orbit={orbit}" + (" aios.scene=1" if scene else "")
+        network = network or orbit.startswith("W")
+        web = str(root / "web.img").replace(",", ",,")
+        args += ["-drive", "if=none,id=web,format=raw,readonly=on,file=" + web,
+                 "-device", "virtio-blk-pci,drive=web"]
+        backend = {"win32": "dsound", "darwin": "coreaudio"}.get(sys.platform, "sdl")
+        if audio_file:
+            backend = ("wav,out.frequency=48000,out.channels=2,out.format=s16,path=" +
+                       str(Path(audio_file).resolve()).replace(",", ",,"))
+        elif test_port:
+            backend = "none"
+        args += ["-audiodev", backend + ",id=sound",
+                 "-device", "virtio-sound-pci,audiodev=sound,streams=1"]
     if network or deepseek:
         if mode != "canvas02":
             raise ValueError("--network requires Canvas 0.2")
@@ -194,6 +228,16 @@ def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, termina
                      "-device", "virtserialport,bus=keybus.0,nr=1,chardev=aioskey,name=org.aios.deepseek"]
     else:
         args += ["-nic", "none"]
+    if orbit and os.name == "nt":
+        # Use QEMU's in-process virtqueue notifications. On Windows TCG,
+        # event handles can become invalid during VirtIO device teardown.
+        devices = ["blk", "rng", "sound"]
+        if network or deepseek:
+            devices.append("net")
+        if deepseek:
+            devices.append("serial")
+        for device in devices:
+            args += ["-global", f"virtio-{device}-pci.ioeventfd=off"]
     if mode != "serial":
         width, height = resolution
         if mode == "canvas02":
@@ -236,6 +280,12 @@ def run(argv=None):
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--terminal", action="store_true")
     parser.add_argument("--network", action="store_true", help="Opt in to QEMU user-mode NAT")
+    image = parser.add_mutually_exclusive_group()
+    image.add_argument("--orbit", choices=ORBIT_MODES,
+                       help="Orbit C/A/B (isolated sites), W/WA/WB (public HTTPS)")
+    image.add_argument("--base", action="store_true",
+                       help="Use the original Canvas image and object disk even with --deepseek")
+    parser.add_argument("--scene", action="store_true", help="Enable WA external controls")
     parser.add_argument("--deepseek", action="store_true",
                         help="Start Canvas 0.2 with DeepSeek Flash (Windows, one-time enrollment)")
     parser.add_argument("--guest-cursor", action="store_true",
@@ -243,21 +293,57 @@ def run(argv=None):
     add_resolution_option(parser)
     args = parser.parse_args(argv)
     arch = args.arch
+    orbit = args.orbit
+    bundled = STANDALONE and any((HERE / name).is_file() for name in ("packages.lock", "web.img"))
+    installed = bundled if STANDALONE else (PROJECT / "out/cross/orbit" / arch / "current.txt").is_file()
+    if not orbit and args.deepseek and installed and not args.base:
+        orbit = "WA"
+    if bundled and not orbit and not args.base:
+        orbit = "W"
+    if STANDALONE and (arch != default or bool(orbit) != bundled):
+        parser.error("This standalone package does not include the selected image")
+    if orbit and not installed:
+        parser.error(f"Build Orbit first: AIOS.cmd orbit-build {arch}")
+    if orbit and args.mode != "canvas02":
+        parser.error("--orbit requires Canvas 0.2")
+    if args.scene and orbit != "WA":
+        parser.error("--scene requires --orbit WA")
+    if args.deepseek and orbit in ("C", "W"):
+        parser.error("Use --orbit WA or WB with --deepseek")
     if args.mode == "serial" and args.resolution:
         parser.error("--resolution requires a graphical mode")
     if args.deepseek and (os.name != "nt" or args.mode != "canvas02" or args.debug or args.terminal):
         parser.error("--deepseek requires Windows Canvas 0.2 without --terminal or --debug")
     resolution = args.resolution or (DEFAULT_RESOLUTION if args.mode == "serial" else saved_resolution())
-    verify(arch)
-    disk = HERE / "state/objects.img" if STANDALONE else PROJECT / "out/cross/state" / arch / "objects.img"
-    provision(arch, disk)
+    if args.scene:
+        # Match the Mac experiment by default. The smallest allowed 72x48 VU
+        # frame still has to fit the IPC surface after removing the insets.
+        resolution = args.resolution or DEFAULT_RESOLUTION
+        unit = min(resolution[0] / 160, resolution[1] / 100)
+        def px(value):
+            return int(unit * value + .5)
+        if px(72) - 2*px(.5) > 1280 or px(48) - px(5) - px(1) > 800:
+            parser.error("--scene surface exceeds 1280x800. Use --resolution 1280x800")
+    state = HERE / "state" if STANDALONE else PROJECT / "out/cross/state" / arch
+    # A concurrent build can publish another current.txt during verification.
+    # Pin the verified generation for the disk template, kernel and web volume.
+    root = verify(arch, orbit=True) if orbit else verify(arch)
+    if orbit:
+        state = state / "orbit" / (orbit + ("-scene" if args.scene else ""))
+    disk = state / "objects.img"
+    provision(arch, disk, root=root)
     display = "serial" if args.mode == "serial" else size_text(resolution)
     print(f"AIOS {arch}  |  {display}  |  {disk}", flush=True)
+    if orbit == "W":
+        print("Orbit  |  Ctrl+L 输入网址，例如 www.kernel.org，回车打开。F2 收起，F1 恢复。", flush=True)
+    elif orbit in ("WA", "WB") and args.deepseek:
+        print("Orbit  |  启用云端后按 / 输入 open www.kernel.org in orbit 并回车。", flush=True)
     if args.debug:
         print("Paused before boot. GDB target remote 127.0.0.1:1234", flush=True)
     launch = command(arch, disk, mode=args.mode, debug=args.debug, terminal=args.terminal,
                      network=args.network, resolution=resolution,
-                     guest_cursor=args.guest_cursor, deepseek=args.deepseek)
+                     guest_cursor=args.guest_cursor, deepseek=args.deepseek,
+                     orbit=orbit, scene=args.scene, root=root)
     if args.deepseek:
         import deepseek
         return deepseek.start(PROJECT, launch)

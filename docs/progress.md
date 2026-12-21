@@ -1,5 +1,16 @@
 # AIOS 研发记录
 
+## 2026-12-21 · Windows 双架构 Orbit
+
+在 `147cb53` 基础上，Windows 原生 Zig 0.14.1、QEMU 11.2.0 TCG、Linux 6.18.69-0-virt、WPE WebKit 2.54.5-1。新增 [x86-64](../AIOS-Orbit.cmd) 和 [ARM64](../AIOS-Orbit-ARM64.cmd) 手动浏览入口。已配置云端的日常入口优先使用 WA。各架构与浏览模式独立保存对象盘。见[编译与使用](learning/33-windows-cross.md#在-windows-使用-orbit)。
+
+- `.\AIOS.cmd orbit-build all`、`.\AIOS.cmd orbit-release all` 和基础版 `.\AIOS.cmd test all` 均通过。镜像摘要前缀为 x86-64 `9a37ec1f` 和 ARM64 `676ce275`。两份 Orbit ZIP 分别校验摘要、文件白名单，解压后用包内启动器在临时目录启动 W，保留 DirectSound 并关闭宿主图形窗口输出。未带入已有对象盘、截图和凭据。
+- C 通过测试页、脚本、键盘、后退、滚动、收起恢复、关闭后进程和文件描述符归零、重开无历史。核对网页进程 UID 1002、Seccomp 2、NoNewPrivs、PID 与网络隔离。另在 1920×1080 启用宿主指针标记，用虚拟平板点击按钮并验证实际网页颜色。首个 WebKit 帧可能仍为空白，待绘制稳定后确认内容。
+- 媒体首轮漏掉 GStreamer 的 coreelements 与 coretracers，点击播放报错。补齐后两种架构实测 MP4 H.264/AAC 与 WebM VP9/Opus，播放、暂停静止、恢复、单窗口跳转及无重复导航通过。VirtIO Sound 录制的双声道 48 kHz 测试输出均检出持续 440 Hz 信号。未测实体扬声器听感。
+- `tools/cross/orbit_public_test.py all --mode all` 对应的六种组合通过。W 真实访问 example.org 和 www.kernel.org，检查两个文档、可见像素、历史、拒绝回环和关闭重开。WA/WB 无密钥时未绑定、没有导航并拒绝代点后退。A、B 和 WA 外置实验核对启动状态。没有用固定布局代替模型验证。
+- 宿主 31 项单测通过。`tools/cross/test_deepseek_vm.py --orbit WA` 和 `--orbit WB` 分别用两种架构、临时盘及随机测试值，确认握手、未自动导航、Flash 及 `ai off` 清除。未使用用户密钥，未调用真实模型。未在 Mac 重新执行 UTM、Lima 和 Makefile 回归。
+- 快速关机时，x86-64 在串口与电源按钮两条路径均偶发 QEMU 退出码 `0xc0000008`，日志停在系统请求关机后。ARM64 的一次 A 模式测试也未收到完整结束行，重试通过。Windows Orbit 改用 `ioeventfd=off` 后，x86-64 的 7 次电源按钮和 4 次串口快速关机均有完整结束行且退出码为 0。保留 TCG 多线程。该结果是本机复测记录，尚未定位 QEMU 内部触发条件。
+
 ## 2026-12-21 · Windows 一键启用 DeepSeek Flash
 
 在 `59751e0` 的双目标环境中，用户选择优先速度和费用，沿用 [DeepSeek 官方接口](https://api-docs.deepseek.com/zh-cn/) 的 `deepseek-flash`，当前对应 V4.1 Flash。首次双击 `AIOS-DeepSeek.cmd` 在本机配置。以后双击 `AIOS.cmd` 自动启用云端，显式 `.\AIOS.cmd run` 保持离线。详见[配置与关闭](learning/33-windows-cross.md#一键连接-deepseek-flash)。

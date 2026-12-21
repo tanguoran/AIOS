@@ -25,6 +25,44 @@
 | 自动核验两个架构的调试器 | `.\AIOS.cmd check-debug all` |
 | 依次构建、测试、打包 | `.\AIOS.cmd release all` |
 
+### 在 Windows 使用 Orbit
+
+**直接浏览网页**。双击根目录的 **AIOS-Orbit.cmd**（x86-64）或 **AIOS-Orbit-ARM64.cmd**（ARM64）。等 Orbit 起始页出现，按 **Ctrl+L** 输入 `www.kernel.org` 并回车。也可输入搜索词。F2 收起，F1 恢复。确认关闭后再按 F1 会打开一个没有历史的新会话。浏览器保留单标签、用户手势下的同窗跳转、中文字体和媒体播放。网页只接受公共域名的 HTTPS 443。手动浏览不需要模型或密钥。
+
+**让 AI 打开网页**。已完成一键配置并构建 Orbit 时，双击 **AIOS.cmd** 或 **AIOS-DeepSeek.cmd** 使用与 Mac 日常机对应的 WA。等云端启用，按 / 后输入 `open www.kernel.org in orbit` 并回车。AI 入口先显示画布，收到请求后才会布置控件和导航。用户主动提问可能计费。未配置云端时 **AIOS.cmd** 继续启动基础离线画布。显式 `.\AIOS.cmd run --base --deepseek` 可继续在原基础盘上使用云端。
+
+| 用途 | 在项目根目录运行 |
+| --- | --- |
+| 首次构建或更新 Orbit，两种架构 | `.\AIOS.cmd orbit-build all` |
+| 手动浏览，使用本机保存的分辨率 | `.\AIOS.cmd run x86_64 --orbit W` |
+| ARM64 手动浏览，单次指定分辨率 | `.\AIOS.cmd run aarch64 --orbit W --resolution 1920x1080` |
+| ARM64 接入 DeepSeek，常规 A 布局 | `.\AIOS.cmd run aarch64 --orbit WA --deepseek` |
+| 预绑定导航栏 B | `.\AIOS.cmd run x86_64 --orbit WB --deepseek` |
+| 外置控件实验，单独的对象盘 | `.\AIOS.cmd run x86_64 --orbit WA --scene --deepseek` |
+| 本地受控网页，带调试串口 | `.\AIOS.cmd run aarch64 --orbit C --terminal` |
+| 离线交互、沙箱、进程回收 | `.\AIOS.cmd orbit-test all` |
+| 临时测试站、视频、虚拟音轨 | `.\AIOS.cmd orbit-test-media all` |
+| 额外检查 WebM 的 VP9 和 Opus | `.\.cache\win\python\python.exe -B -X utf8 tools/cross/orbit_media_test.py all --webm --audio` |
+| 主动联网，测试真实 HTTPS 和 WA/WB 启动边界 | `.\AIOS.cmd orbit-test-web all` |
+| 构建、离线交互、媒体验收和生成两个 Orbit ZIP | `.\AIOS.cmd orbit-release all` |
+
+以上命令中的 `all` 可换为 `x86_64` 或 `aarch64`。新电脑先运行 `.\AIOS.cmd setup`。基础版与 Orbit 各有独立的构建和发布入口。先执行 `build all` 可同时保留显式离线入口。日常启动读取当前镜像，更新时待旧窗口正常关机再重开。Orbit 使用 `out/cross/state/<架构>/orbit/<模式>/objects.img`，外置控件用 `WA-scene`。初次进入新模式会看到空的对象盘，原盘仍在 `out/cross/state/<架构>/objects.img`，用 `.\AIOS.cmd run` 返回。两台电脑不交换对象盘、浏览数据或密钥。
+
+W 和 C 都由独立 Orbit 客户端提供手动界面。WA、WB 和对应的本地模式 A、B 通过 Canvas 接入，A 可选择导航栏方位、控件和顺序，B 选预绑定变体。仅 WA 可加 `--scene` 做单页外置控件实验。C、A、B 的浏览服务只能访问隔离的来宾测试站。W、WA、WB 通过来宾代理访问公网。使用 `--terminal` 时输入 `ai orbit status` 查看服务状态，自动密钥通道与调试或终端参数互斥。
+
+外置控件实验 `--scene` 默认使用 Mac 验收分辨率 1280×800。可单独指定 `--resolution`，最小窗口 72×48 VU 的内容需放入 1280×800 的共享表面。常规模式继续沿用已保存的分辨率。
+
+### Orbit 构建与验证
+
+1. 项目便携 Python 读取 `tools/cross/orbit-amd64.lock` 和 `orbit-arm64.lock`。软件包来自 Debian 官方 HTTPS 索引，按固定 SHA-256 校验。两个架构共用缓存，锁定 WPE WebKit 2.54.5-1。首轮核对了索引摘要，未独立验证 OpenPGP 签名。若 Debian 滚动仓库已移除某一版本，恢复与锁中摘要一致的归档或重新审核依赖。禁止跳过校验。
+2. `orbit_compile.py` 用 Zig 和 musl 构建静态 Core、画布、Orbit、启动器、测试站和代理。`orbit_root.py` 提取开发头文件与库，`orbit_web.py` 编译 glibc 版 `web-runtime`，检查 ELF 目标及加载器。Windows 和 Mac 共用 `orbit/` 中的浏览、输入、布局、授权和 WebKit 源码。
+3. `orbit_disk.py` 在临时 QEMU 中格式化新建的 1 GiB 空白文件，由相应架构来宾解包、创建 Linux 链接并生成 GLib schema 缓存。只读卷含 GStreamer 核心插件和 34 个媒体插件。启动时对象盘为 vda，只读 ORBITWEB 为 vdb。使用 2 个虚拟 CPU、3 GiB 来宾内存及 VirtIO Sound 单路播放。WebKit 运行在独立的用户、网络和挂载环境中，只暴露播放设备。未配置麦克风和摄像头。
+4. 离线回归在临时对象盘启动同一套程序，用 QMP 操作指针键盘并核对帧缓冲、沙箱和退出状态。媒体测试只在临时 initramfs 加入测试站。公网测试在内存中比较网页像素。另用 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/test_deepseek_vm.py --orbit WA` 验证随机值握手、无自动导航和清除。真实模型、实际扬声器听感和 Mac UTM 分开验收。
+
+排查时先查 `build/cross/<架构>/orbit/web-assemble.log`，再看 `build/logs/orbit-<架构>-C/orbit-serial.log`。Linux 6.18 的 `fs/namespace.c` 处理 mount，`kernel/nsproxy.c` 中的 unshare_nsproxy_namespaces 建立独立命名空间，`sound/virtio/virtio_card.c` 中的 virtsnd_probe 注册声卡。来宾 `orbit/launch.cpp` 挂载浏览卷并降权，`orbit/engine.cpp` 接收共享内存帧，再由 `orbit/host.cpp` 合成。先看 `Orbit WPE started`，点击后确认 `document` 前进并核对实际画面。第一帧可能仍是白色。遇到播放错误，结合媒体测试中的真实帧变化、暂停、恢复及 guest-output.wav 检查。
+
+Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密钥串口设备设置为 `ioeventfd=off`，以降低 QEMU 在快速关机时遇到无效句柄的风险。保留多线程 TCG。定位异常时同时核对 `Requesting system poweroff`、`reboot: Power down` 和 QEMU 退出码。若反复遇到错误，先用临时盘复测，不要格式化原盘。
+
 ### 设置分辨率
 
 双击仓库根目录的 **AIOS-Display.cmd**，输入预设编号或自定义尺寸，例如 `1920x1080`。输入 0 恢复 1280×800，直接回车取消。保存后正常关机，再双击 **AIOS.cmd**。设置只在启动时读取，无需重编译。拖动 QEMU 窗口只调整宿主显示比例。
@@ -78,9 +116,9 @@ Windows 上的 Canvas 0.2 和协议工作台由 QEMU 的 GTK 窗口显示系统�
 
 ### 只拿到 ZIP 时
 
-Windows 解压包使用 `py vm.py --deepseek` 启动并沿用这个目录的配置。更换或清除分别用 `py vm.py deepseek set` 和 `py vm.py deepseek forget`。单独执行 `py vm.py` 保持离线。ZIP 不包含用户设置和密钥。
+Windows 解压包使用 `py vm.py --deepseek` 启动并沿用这个目录的配置。更换或清除分别用 `py vm.py deepseek set` 和 `py vm.py deepseek forget`。执行 `py vm.py` 时，基础包离线，文件名带 `-orbit-qemu.zip` 的包进入手动公网浏览。Orbit 包用 `py vm.py --orbit C` 启动离线受控站点。ZIP 不包含用户设置和密钥。
 
-将一个压缩包解压到独立可写目录，安装对应的 QEMU system emulator 和 Python 3.10 以上版本。把 qemu-system-x86_64 或 qemu-system-aarch64 放入 PATH。在该目录运行 python3 vm.py，Windows 也可用 py vm.py。入口根据 arch.txt 选择机器，使用 TCG 模拟。Mac 上可以单独用命令行 QEMU 复测，日常的 UTM 包与对象盘保持原样。这两类发行物均为 QEMU 直接加载内核和 initramfs 的开发包，不包含实体机安装程序、板级固件、WPE 浏览卷或运行凭据。
+将一个压缩包解压到独立可写目录，安装对应的 QEMU system emulator 和 Python 3.10 以上版本。把 qemu-system-x86_64 或 qemu-system-aarch64 放入 PATH。Orbit 使用支持 virtio-sound-pci 的 QEMU，Windows 已验证 11.2.0。入口根据 arch.txt 选择机器，使用 TCG 模拟。Mac 日常的 UTM 包与对象盘保持原样。两类包都由 QEMU 直接加载内核和 initramfs。Orbit 包另含 web.img 和 packages.lock。实体机安装程序和板级固件另行开发。
 
 在解压目录运行 `python3 vm.py resolution choose` 打开菜单，或用 `python3 vm.py resolution 1920x1080` 保存到本包的 `state/resolution.txt`。用 `python3 vm.py --resolution 1600x900` 单次覆盖，`python3 vm.py resolution reset` 恢复默认。各解压目录与 Mac 日常 UTM 互相独立。
 
@@ -105,6 +143,6 @@ debug 子命令打开临时来宾并用 QEMU 的 -S 和 -gdb tcp:127.0.0.1:1234 
 
 临时盘测试从串口确认版本、架构、Core 和 Shell 的不同 PID、UID 1000、存储状态及 admin 拒绝。然后写入一条对象，通过 QMP 注入指针和 Esc，比对真实帧缓冲变化。关机后重新启动同一临时盘，读回修订号 1，再按 D 展开协议工作台的明细。日志和抓帧位于 build/logs。Windows 模拟 16550 的短时间突发输入可能丢字节，自动测试逐字节发送。排障时先看串口的最后一条响应。
 
-网络测试单独启动临时来宾，从 QEMU 内置 DHCP 获取地址，核对网卡就绪且未配置模型密钥。没有向模型或网站发请求。Mac 上的完整回归、UTM 图形验收、公网和模型调用、Orbit 浏览及实体设备适配需要单独记录。
+基础版网络测试单独启动临时来宾，从 QEMU 内置 DHCP 获取地址，核对网卡就绪且未配置模型密钥。它不会向模型或网站发请求。Orbit 联网测试单独执行。Mac 完整回归、UTM 图形验收、模型调用及实体设备适配需要单独记录。
 
 在 Windows 运行 `.\.cache\win\python\python.exe -B -X utf8 -m unittest discover -s tools/cross` 检查启动选项、DPAPI 和模拟的账户验证。再运行 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/test_deepseek_vm.py`，两套 QEMU 分别用临时盘和随机测试密钥，检查网络就绪、模型、云端开关和 `ai off` 后的状态。测试不会访问已保存的用户密钥或向模型提问。

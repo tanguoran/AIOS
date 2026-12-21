@@ -1,9 +1,9 @@
 """Exercise the private QEMU port using disposable data and a random test value."""
+import argparse
 import asyncio
 from contextlib import suppress
 from pathlib import Path
 import secrets
-import sys
 import tempfile
 
 import deepseek
@@ -11,10 +11,10 @@ import vm
 import win_key
 
 
-async def exercise(arch, directory):
-    vm.verify(arch)
+async def exercise(arch, directory, orbit=None):
+    root = vm.verify(arch, orbit=bool(orbit))
     disk = directory / "test.img"
-    vm.provision(arch, disk)
+    vm.provision(arch, disk, root=root)
     path = directory / "test.dpapi"
     # Exercise the full accepted length, including fragmented pipe writes.
     key = b"sk-" + secrets.token_hex(127)[:253].encode()
@@ -33,7 +33,9 @@ async def exercise(arch, directory):
     server = await asyncio.start_server(accept, "127.0.0.1", 0)
     async with server:
         port = server.sockets[0].getsockname()[1]
-        args = vm.command(arch, disk, deepseek=True)
+        args = vm.command(arch, disk, deepseek=True, orbit=orbit, resolution=(1920, 1080), root=root)
+        if orbit:
+            args[args.index("-audiodev") + 1] = "none,id=sound"
         args[args.index("-display") + 1] = "none"
         args[args.index("-serial") + 1] = f"tcp:127.0.0.1:{port}"
         guest = await asyncio.create_subprocess_exec(
@@ -61,6 +63,11 @@ async def exercise(arch, directory):
             reply = await expect(b"model=deepseek-flash endpoint=https://api.deepseek.com ")
             if b"net=ready" not in reply or b"cloud=on key=loaded" not in reply:
                 raise RuntimeError("Unexpected session state")
+            if orbit:
+                await send("ai orbit status")
+                await expect(f"Orbit mode={orbit[-1]} ".encode())
+                await expect(b"actions=0")
+                print("PASS", arch, orbit, "no automatic navigation", flush=True)
             await send("ai off")
             await expect(b"Cloud off. Key and history cleared.")
             await asyncio.sleep(.6)
@@ -86,6 +93,12 @@ async def exercise(arch, directory):
 
 
 if __name__ == "__main__":
-    for target in sys.argv[1:] or vm.ARCHES:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("targets", nargs="*")
+    parser.add_argument("--orbit", choices=("A", "B", "WA", "WB"))
+    args = parser.parse_args()
+    for target in args.targets or vm.ARCHES:
+        if target not in vm.ARCHES:
+            parser.error("Unsupported architecture")
         with tempfile.TemporaryDirectory(dir="build") as tmp:
-            asyncio.run(exercise(target, Path(tmp)))
+            asyncio.run(exercise(target, Path(tmp), args.orbit))

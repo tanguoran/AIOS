@@ -37,7 +37,7 @@ class ResolutionLauncher(unittest.TestCase):
         self.root = Path(stack.enter_context(sandbox))
         stack.enter_context(patch.multiple(vm, PROJECT=self.root, HERE=self.root,
                                            STANDALONE=False))
-        self.verify = stack.enter_context(patch.object(vm, "verify"))
+        self.verify = stack.enter_context(patch.object(vm, "verify", return_value=self.root))
         self.provision = stack.enter_context(patch.object(vm, "provision"))
         stack.enter_context(patch.object(vm, "folder", return_value=self.root))
         self.launch = stack.enter_context(patch.object(vm.subprocess, "call", return_value=0))
