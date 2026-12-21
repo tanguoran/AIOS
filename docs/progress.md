@@ -1,5 +1,14 @@
 # AIOS 研发记录
 
+## 2026-12-21 · Windows 一键启用 DeepSeek Flash
+
+在 `59751e0` 的双目标环境中，用户选择优先速度和费用，沿用 [DeepSeek 官方接口](https://api-docs.deepseek.com/zh-cn/) 的 `deepseek-flash`，当前对应 V4.1 Flash。首次双击 `AIOS-DeepSeek.cmd` 在本机配置。以后双击 `AIOS.cmd` 自动启用云端，显式 `.\AIOS.cmd run` 保持离线。详见[配置与关闭](learning/33-windows-cross.md#一键连接-deepseek-flash)。
+
+- Windows 原生 Zig 重编译 x86-64 和 ARM64，QEMU 11.2.0 TCG、Linux 6.18.69-0-virt。两架构的 `.\AIOS.cmd test` 通过，普通联网仍为 `cloud=off key=missing`。宿主 26 项单测通过，覆盖 DPAPI、启动选择、模拟 HTTPS 响应、错误处理和一次性传递。
+- `tools/cross/test_deepseek_vm.py` 用随机测试值和临时盘验证两套系统均收到网络地址并报告 `cloud=on key=loaded model=deepseek-flash`，执行 `ai off` 后保持关闭。两个 ZIP 核对哈希后分别解压，用隔离的测试目录验证 `vm.py --deepseek`、独立配置和画布关机。未读用户密钥、发送问题或复测 Mac UTM。
+- 初次按固定端口编号查找失败，本机分配到 `vport3p1`。改为按名称识别唯一设备。逐字节到达时只读一个包会超时，改为有上限地连续读取。最长 256 字节的测试值一次写入仍可能填满接收队列，改为分段发送。正常关机后测试串口偶尔被 Windows 重置，测试仅在已核对关机和退出码后容忍此情况。另有一次 x86 关机后退出码非零，随后两次同架构及解压包复测正常，未定位该次原因。
+- 不带凭据查询官方 `/models` 时宿主默认连接在 TLS 握手中被重置，IPv4 在证书校验后收到 HTTP 401。仅在发送 HTTP 请求前遇到连接重置或超时时尝试 IPv4。真实账户的模型权限、余额和回答尚未验证。
+
 ## 2026-12-21 · Windows 指针与点击响应
 
 在 `d7c717b` 的 Windows 版本上，1920×1080 来宾的每条移动报告都会触发重绘和约 7.9 MiB 的整帧写入。QMP 三处静止落点均无像素偏差，连续移动时画面落后于新的鼠标位置。改为由 Windows 显示指针，合并相邻的移动报告，并按命中区域变化更新悬停。见[操作和原理](learning/33-windows-cross.md#鼠标跟手与点击定位)。

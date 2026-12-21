@@ -1,5 +1,7 @@
 # 系统架构
 
+**Windows 云端入口。** [一键启动器](../tools/cross/deepseek.py) 把用户授权保存在宿主，来宾只接收本次会话所需的密钥。QEMU 使用命名 VirtIO 端口与独立进程管道，来宾通过 [KeyPort](../src/key_port.hpp) 验证网络和预设端点后交给 Conversation。普通网络模式、串口 Shell、调试器和 Mac UTM 保持独立。
+
 **开发目标。** [Windows 原生 QEMU](learning/33-windows-cross.md) 增加 x86-64 q35 和 ARM64 virt 两套 L0/L1 配置，L2 以上沿用 AIOS 的 C++ 服务和原生画布。两种虚拟硬件使用相同的 VirtIO 接口与独立 ext4 卷。串口命名、内核封装和编译目标由构建、启动工具选择。Mac 上的 Buildroot 与 UTM 保留原工程链路。
 
 **QEMU 显示。** [双架构启动器](../tools/cross/vm.py) 在启动时将同一分辨率传给虚拟显卡和内核。显示层从 fbdev 读取实际帧尺寸，画布将 160 × 100 VU 的逻辑区域等比居中。屏幕像素数变化不改变协议坐标和持久对象。Windows GTK 窗口可负责绘制指针，来宾仍按已成功显示的画面处理绝对坐标、命中和手势。

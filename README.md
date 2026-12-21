@@ -6,7 +6,9 @@
 
 ## Windows 双架构开发
 
-双击 [AIOS.cmd](AIOS.cmd) 直接打开原生 QEMU 的 x86-64 图形来宾。按 H 看帮助，按 / 输入 `show me the time` 可以离线显示东京时钟。首次部署依次运行 `.\AIOS.cmd setup`、`.\AIOS.cmd build all`、`.\AIOS.cmd test all`。ARM64 用 `.\AIOS.cmd run aarch64`。两套镜像共用 C++ 源码，单独保存对象盘，默认离线。Windows 开发包不含 Orbit 的 WPE 浏览卷。见[编译、调试、发行与协作记录](docs/learning/33-windows-cross.md)。
+双击 [AIOS.cmd](AIOS.cmd) 直接打开原生 QEMU 的 x86-64 图形来宾。按 H 看帮助，按 / 输入 `show me the time` 可以离线显示东京时钟。首次部署依次运行 `.\AIOS.cmd setup`、`.\AIOS.cmd build all`、`.\AIOS.cmd test all`。ARM64 用 `.\AIOS.cmd run aarch64`。两套镜像共用 C++ 源码，单独保存对象盘，首次配置前默认离线。Windows 开发包不含 Orbit 的 WPE 浏览卷。见[编译、调试、发行与协作记录](docs/learning/33-windows-cross.md)。
+
+**Windows 一键连接 DeepSeek Flash。** 首次正常关闭旧窗口，双击 [AIOS-DeepSeek.cmd](AIOS-DeepSeek.cmd)，在隐藏提示处输入自己的 API Key。验证后保存在本机，今后双击 [AIOS.cmd](AIOS.cmd) 自动联网开启云端。启动过程不提问。主动提问可能计费。临时离线用 `.\AIOS.cmd run`，删除保存的设置用 `.\AIOS.cmd deepseek forget`。详见[一键连接和取消](docs/learning/33-windows-cross.md#一键连接-deepseek-flash)。
 
 双击 [AIOS-Display.cmd](AIOS-Display.cmd) 选择分辨率或输入自定义宽高。默认 1280×800，下次启动生效。也可用 `.\AIOS.cmd resolution 1920x1080` 保存，或用 `.\AIOS.cmd run aarch64 --resolution 2560x1440` 只改本次启动。
 

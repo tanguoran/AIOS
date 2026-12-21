@@ -164,7 +164,9 @@ def provision(arch, disk):
 
 
 def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, terminal=False,
-            network=False, resolution=DEFAULT_RESOLUTION, guest_cursor=False):
+            network=False, resolution=DEFAULT_RESOLUTION, guest_cursor=False, deepseek=False):
+    if deepseek and (mode != "canvas02" or terminal or test_port or debug):
+        raise ValueError("DeepSeek requires a dedicated graphical session")
     root = folder(arch)
     exe = f"qemu-system-{arch}"
     local = PROJECT / ".cache/win/qemu"
@@ -178,12 +180,18 @@ def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, termina
              "-kernel", root / "Image", "-initrd", root / "rootfs.cpio.gz",
              "-drive", "if=none,id=objects,format=raw,file=" + str(disk.resolve()).replace(",", ",,"),
              "-device", "virtio-blk-pci,drive=objects", "-device", "virtio-rng-pci"]
-    if network:
+    if network or deepseek:
         if mode != "canvas02":
             raise ValueError("--network requires Canvas 0.2")
         cmdline += " aios.net=1"
         nat = "user,id=nat,ipv6=off"
         args += ["-netdev", nat, "-device", "virtio-net-pci,netdev=nat,romfile="]
+        if deepseek:
+            cmdline += " aios.deepseek=1"
+            # Private stdin/stdout pipes belong exclusively to the key port.
+            args += ["-chardev", "stdio,id=aioskey,mux=off,signal=off",
+                     "-device", "virtio-serial-pci,id=keybus",
+                     "-device", "virtserialport,bus=keybus.0,nr=1,chardev=aioskey,name=org.aios.deepseek"]
     else:
         args += ["-nic", "none"]
     if mode != "serial":
@@ -217,6 +225,9 @@ def run(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["resolution"]:
         return configure_resolution(argv[1:])
+    if argv[:1] == ["deepseek"]:
+        import deepseek
+        return deepseek.settings(PROJECT, argv[1:])
     parser = argparse.ArgumentParser(prog="vm.py" if STANDALONE else "AIOS.cmd run",
                                      epilog="Use the resolution command to save a default.")
     default = (HERE / "arch.txt").read_text().strip() if (HERE / "arch.txt").exists() else ARCHES[0]
@@ -225,6 +236,8 @@ def run(argv=None):
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--terminal", action="store_true")
     parser.add_argument("--network", action="store_true", help="Opt in to QEMU user-mode NAT")
+    parser.add_argument("--deepseek", action="store_true",
+                        help="Start Canvas 0.2 with DeepSeek Flash (Windows, one-time enrollment)")
     parser.add_argument("--guest-cursor", action="store_true",
                         help="Draw the pointer inside AIOS instead of using the Windows cursor")
     add_resolution_option(parser)
@@ -232,6 +245,8 @@ def run(argv=None):
     arch = args.arch
     if args.mode == "serial" and args.resolution:
         parser.error("--resolution requires a graphical mode")
+    if args.deepseek and (os.name != "nt" or args.mode != "canvas02" or args.debug or args.terminal):
+        parser.error("--deepseek requires Windows Canvas 0.2 without --terminal or --debug")
     resolution = args.resolution or (DEFAULT_RESOLUTION if args.mode == "serial" else saved_resolution())
     verify(arch)
     disk = HERE / "state/objects.img" if STANDALONE else PROJECT / "out/cross/state" / arch / "objects.img"
@@ -240,9 +255,13 @@ def run(argv=None):
     print(f"AIOS {arch}  |  {display}  |  {disk}", flush=True)
     if args.debug:
         print("Paused before boot. GDB target remote 127.0.0.1:1234", flush=True)
-    return subprocess.call(command(arch, disk, mode=args.mode, debug=args.debug,
-                                   terminal=args.terminal, network=args.network, resolution=resolution,
-                                   guest_cursor=args.guest_cursor))
+    launch = command(arch, disk, mode=args.mode, debug=args.debug, terminal=args.terminal,
+                     network=args.network, resolution=resolution,
+                     guest_cursor=args.guest_cursor, deepseek=args.deepseek)
+    if args.deepseek:
+        import deepseek
+        return deepseek.start(PROJECT, launch)
+    return subprocess.call(launch)
 
 
 if __name__ == "__main__":

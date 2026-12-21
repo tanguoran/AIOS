@@ -53,10 +53,11 @@ void singleLine(string& text){
 void Boot::load(){
     auto args=" "+firstLine("/proc/cmdline")+" ";
     network=args.find(" aios.net=1 ")!=string::npos;
+    deepseek=network&&args.find(" aios.deepseek=1 ")!=string::npos;
     canvas02=args.find(" aios.canvas02=1 ")!=string::npos;
     hostCursor=args.find(" aios.host_cursor=1 ")!=string::npos;
     compat=args.find(" aios.canvas_policy=compat ")!=string::npos;
-    if(!network)return;
+    if(!network||deepseek)return;
     // Optional, root-only QEMU fw_cfg. Neither argv nor the rootfs contains a key.
     key=firstLine("/sys/firmware/qemu_fw_cfg/by_name/opt/aios/key/raw");
     if(!key.empty()&&key.back()=='\r')key.pop_back();
@@ -77,6 +78,11 @@ Conversation::~Conversation(){
     if(ui.working&&waitingForFrame.empty())pthread_join(worker,nullptr);
     if(peer>=0)close(peer);
     wipe(cfg.key);
+}
+bool Conversation::readyForDeepSeek() const {
+    return networkEnabled&&!ui.working&&!ui.enabled&&cfg.key.empty()&&
+        cfg.endpoint=="https://api.deepseek.com"&&cfg.model=="deepseek-flash"&&
+        firstLine("/run/aios-net")=="ready";
 }
 bool Conversation::loadDefaultKey(string& key){
     const Config defaults;

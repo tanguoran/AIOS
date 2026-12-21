@@ -188,3 +188,7 @@ Windows 上直接交叉编译 x86_64-linux-musl 和 aarch64-linux-musl 用户态
 分辨率作为宿主偏好保存在镜像和对象盘之外，允许单次启动覆盖。两种架构共用本机设置，各独立开发包单独保存。自动验收默认固定为 1280×800，避免不同开发机的设置改变测试基准。
 
 Windows GTK 的系统指针与来宾的 `aios.host_cursor=1` 配对启用。绝对定位沿用 VirtIO Tablet，避免在来宾叠加速度增益造成点击偏移。保留 `--guest-cursor` 以便对照来宾渲染，在抓图、远程桌面等场景也可选用。
+
+## 0033　Windows 一键启用 DeepSeek Flash
+
+用户选择优先速度与费用，沿用官方 `deepseek-flash` 模型名。仅在用户明确配置后让日常入口启用云端。首次和更换时向固定 HTTPS 端点查询模型列表验证密钥，使用 Windows 当前用户 DPAPI 保存，按项目路径隔离。QEMU 的专用 VirtIO 端口没有终端回显，按名称查找并只允许一次握手。不开密钥监听端口，不将凭据写入命令行、镜像、日志或数据卷。见[使用和验证](learning/33-windows-cross.md#一键连接-deepseek-flash)。

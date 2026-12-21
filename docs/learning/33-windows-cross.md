@@ -2,7 +2,7 @@
 
 ## 打开虚拟机
 
-已搭建的电脑双击仓库根目录的 **AIOS.cmd**。默认打开 x86-64 的原生 Canvas 0.2。留白是首屏设计，按 H 看帮助，点击底部小球或按 / 展开输入，Esc 收起。默认没有网卡和推理密钥，不能获得云端回答。需要体验可以直接操作的图解时，选下方的 protocol 工作台，用 D 展开明细、方向键调整等待时间、A 设置闹钟。关机请点右上角电源并确认，等 QEMU 退出再启动同一架构。
+已搭建的电脑双击仓库根目录的 **AIOS.cmd**。默认打开 x86-64 的原生 Canvas 0.2。留白是首屏设计，按 H 看帮助，点击底部小球或按 / 展开输入，Esc 收起。未配置一键连接时默认离线。需要体验可以直接操作的图解时，选下方的 protocol 工作台，用 D 展开明细、方向键调整等待时间、A 设置闹钟。关机请点右上角电源并确认，等 QEMU 退出再启动同一架构。
 
 在 Windows 项目根目录打开 PowerShell。首次部署到其他电脑需要 Windows x64、7-Zip、系统 curl.exe、tar.exe 和 certutil.exe，以及联网获取依赖的条件。普通运行使用项目内的便携 Python，无需系统 Python、WSL、Docker 或更改系统启动项。
 
@@ -10,7 +10,8 @@
 | --- | --- |
 | 初始化工具，已有环境无需重复执行 | `.\AIOS.cmd setup` |
 | 从相同源码编译两套镜像 | `.\AIOS.cmd build all` |
-| 日常启动 | `.\AIOS.cmd run` |
+| 日常启动，沿用本机的云端设置 | `.\AIOS.cmd` |
+| 临时离线，不读密钥 | `.\AIOS.cmd run` |
 | 单独构建 ARM64 | `.\AIOS.cmd build aarch64` |
 | 运行 ARM64 图形来宾 | `.\AIOS.cmd run aarch64` |
 | 显式开启用户态 NAT 与串口，仍不注入密钥 | `.\AIOS.cmd run x86_64 --network --terminal` |
@@ -49,6 +50,26 @@ Windows 上的 Canvas 0.2 和协议工作台由 QEMU 的 GTK 窗口显示系统�
 
 若远程桌面看不到系统指针，可用 `.\AIOS.cmd run --guest-cursor` 临时恢复来宾绘制，也可在解压包使用 `python3 vm.py --guest-cursor`。旧版照片画布、Mac UTM 和非 Windows 后端维持原路径。更新源码后要同步构建来宾再运行，避免新版启动器配旧镜像时出现两个箭头。
 
+### 一键连接 DeepSeek Flash
+
+1. 正常关机，备好在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 创建的 API Key。双击项目根目录的 **AIOS-DeepSeek.cmd**。
+2. 在 Windows 黑色窗口的隐藏输入提示处粘贴密钥，按回车。输入时不显示字符，直接回车取消。不要把密钥写在命令行、源码、提问框或聊天中。
+3. 首次配置会访问官方 [GET /models](https://api-docs.deepseek.com/zh-cn/api/list-models/) 核对密钥和模型列表。仅验证通过才更新本机设置。等启动器报告云端已开启，再点击底部输入球提问。
+4. 此后双击 **AIOS.cmd** 即可启动并启用云端。启动不自动发送问题。主动提问会向 DeepSeek 发送问题、近期对话和获准的工具结果，按[官方价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)计费。已启用表示来宾接受了密钥，不代表账户余额充足。若密钥已被撤销，需要更换。
+
+| 操作 | PowerShell 命令 |
+| --- | --- |
+| 一键启动 x86-64 | `.\AIOS-DeepSeek.cmd` |
+| 一键启动 ARM64 | `.\AIOS.cmd run aarch64 --deepseek` |
+| 查看本机是否保存过设置 | `.\AIOS.cmd deepseek status` |
+| 更换密钥，下次启动生效 | `.\AIOS.cmd deepseek set` |
+| 清除保存的密钥，恢复默认离线 | `.\AIOS.cmd deepseek forget` |
+| 本次离线，保留设置 | `.\AIOS.cmd run` |
+
+默认使用官方 `https://api.deepseek.com` 和 [`deepseek-flash`](https://api-docs.deepseek.com/zh-cn/)。首次设置后，Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 将密钥加密存入 `%LOCALAPPDATA%\AIOS\DeepSeek\` 下按项目路径区分的文件。当前 Windows 账户的进程可使用该凭据，请只在可信的项目和镜像上启用。移动项目或改用其他 Windows 账户需要重新配置。删除本机设置不会终止运行中的会话，另请在来宾串口执行 `ai off` 或正常关机。若密钥泄露，请在开放平台撤销。
+
+启动器为新 QEMU 子进程创建专用管道，第一串口仍在虚拟机窗口中。Linux 6.18 的 `drivers/char/virtio_console.c` 注册命名端口，`src/key_port.hpp` 在降权前从 `/sys/class/virtio-ports` 找到唯一的 `org.aios.deepseek` 并打开对应设备。来宾拿到网络地址、确认模型和服务地址后发出就绪信号。启动器只在收到正确的信号后解密并发送一次。来宾确认后关闭该端口，超时或拒绝也不会重发。普通联网、离线、调试和 Mac UTM 仍按各自原有流程启动。
+
 ### 离线操作和可选联网
 
 按 / 后键入 `show me the time` 并回车，可以看到原生东京时钟。它由项目已有的离线规则触发。使用 `--terminal` 时也可在串口发送 `ask show me the time`。输入 `status` 核对架构和对象盘，`ai status` 核对网络、云端开关和密钥状态。离线模式禁止载入模型密钥。
@@ -56,6 +77,8 @@ Windows 上的 Canvas 0.2 和协议工作台由 QEMU 的 GTK 窗口显示系统�
 选择 `--network --terminal` 会提供虚拟网卡和 NAT，不映射入站端口。等待 `net=ready` 后，若要自己使用云端，可按原 Shell 流程使用 `ai key` 隐藏输入和 `ai on`。请先核对服务端点，真实提问可能计费。结束后使用 `ai off` 并核对 `key=missing`。Windows 启动器不读取 Mac 的剪辑文件。
 
 ### 只拿到 ZIP 时
+
+Windows 解压包使用 `py vm.py --deepseek` 启动并沿用这个目录的配置。更换或清除分别用 `py vm.py deepseek set` 和 `py vm.py deepseek forget`。单独执行 `py vm.py` 保持离线。ZIP 不包含用户设置和密钥。
 
 将一个压缩包解压到独立可写目录，安装对应的 QEMU system emulator 和 Python 3.10 以上版本。把 qemu-system-x86_64 或 qemu-system-aarch64 放入 PATH。在该目录运行 python3 vm.py，Windows 也可用 py vm.py。入口根据 arch.txt 选择机器，使用 TCG 模拟。Mac 上可以单独用命令行 QEMU 复测，日常的 UTM 包与对象盘保持原样。这两类发行物均为 QEMU 直接加载内核和 initramfs 的开发包，不包含实体机安装程序、板级固件、WPE 浏览卷或运行凭据。
 
@@ -83,3 +106,5 @@ debug 子命令打开临时来宾并用 QEMU 的 -S 和 -gdb tcp:127.0.0.1:1234 
 临时盘测试从串口确认版本、架构、Core 和 Shell 的不同 PID、UID 1000、存储状态及 admin 拒绝。然后写入一条对象，通过 QMP 注入指针和 Esc，比对真实帧缓冲变化。关机后重新启动同一临时盘，读回修订号 1，再按 D 展开协议工作台的明细。日志和抓帧位于 build/logs。Windows 模拟 16550 的短时间突发输入可能丢字节，自动测试逐字节发送。排障时先看串口的最后一条响应。
 
 网络测试单独启动临时来宾，从 QEMU 内置 DHCP 获取地址，核对网卡就绪且未配置模型密钥。没有向模型或网站发请求。Mac 上的完整回归、UTM 图形验收、公网和模型调用、Orbit 浏览及实体设备适配需要单独记录。
+
+在 Windows 运行 `.\.cache\win\python\python.exe -B -X utf8 -m unittest discover -s tools/cross` 检查启动选项、DPAPI 和模拟的账户验证。再运行 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/test_deepseek_vm.py`，两套 QEMU 分别用临时盘和随机测试密钥，检查网络就绪、模型、云端开关和 `ai off` 后的状态。测试不会访问已保存的用户密钥或向模型提问。
