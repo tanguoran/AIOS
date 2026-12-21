@@ -6,7 +6,9 @@
 
 ## Windows 双架构开发
 
-双击 [AIOS.cmd](AIOS.cmd) 直接打开原生 QEMU 的 x86-64 图形来宾。按 H 看帮助，按 / 输入 `show me the time` 可以离线显示东京时钟。首次部署依次运行 `.\AIOS.cmd setup`、`.\AIOS.cmd build all`、`.\AIOS.cmd test all`。ARM64 用 `.\AIOS.cmd run aarch64`。两套镜像共用 C++ 源码，单独保存对象盘，首次配置前默认离线。Windows 开发包不含 Orbit 的 WPE 浏览卷。见[编译、调试、发行与协作记录](docs/learning/33-windows-cross.md)。
+双击 [AIOS.cmd](AIOS.cmd) 直接打开原生 QEMU 的 x86-64 图形来宾。按 H 看帮助，按 / 输入 `show me the time` 可以离线显示东京时钟。首次部署依次运行 `.\AIOS.cmd setup`、`.\AIOS.cmd build all`、`.\AIOS.cmd test all`。ARM64 用 `.\AIOS.cmd run aarch64`。两套镜像共用 C++ 源码，单独保存对象盘，首次配置前默认离线。见[编译、调试、发行与协作记录](docs/learning/33-windows-cross.md)。
+
+**在 AIOS 里打开 Orbit**。首次构建运行 `.\AIOS.cmd orbit-build all`。日常直接双击 [AIOS-Orbit.cmd](AIOS-Orbit.cmd) 或 [AIOS-Orbit-ARM64.cmd](AIOS-Orbit-ARM64.cmd)，在来宾按 Ctrl+L，输入 `www.kernel.org` 并回车。手动浏览无需密钥。已配置云端时双击 [AIOS.cmd](AIOS.cmd) 进入 WA，按 / 后输入 `open www.kernel.org in orbit`。Orbit 数据盘独立，原画布仍用 `.\AIOS.cmd run`。详见[浏览、媒体与发行](docs/learning/33-windows-cross.md#在-windows-使用-orbit)。
 
 **Windows 一键连接 DeepSeek Flash。** 首次正常关闭旧窗口，双击 [AIOS-DeepSeek.cmd](AIOS-DeepSeek.cmd)，在隐藏提示处输入自己的 API Key。验证后保存在本机，今后双击 [AIOS.cmd](AIOS.cmd) 自动联网开启云端。启动过程不提问。主动提问可能计费。临时离线用 `.\AIOS.cmd run`，删除保存的设置用 `.\AIOS.cmd deepseek forget`。详见[一键连接和取消](docs/learning/33-windows-cross.md#一键连接-deepseek-flash)。
 

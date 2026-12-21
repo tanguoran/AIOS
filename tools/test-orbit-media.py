@@ -43,19 +43,27 @@ def fixture(directory):
        stdout=subprocess.PIPE, check=True, timeout=90)
     if result.stdout[:4] != b"\x7fELF":
         raise RuntimeError("Failed to build the test-only ARM64 listener")
-    clip = directory / "media.mp4"
+    return pack_fixture(directory, result.stdout, media.find_encoder(directory),
+                        orbit.IMAGES / "rootfs.cpio.gz")
+
+
+def pack_fixture(directory, site, encoder, initrd, *, webm=False):
+    """Append the same disposable site and clip to either platform's initramfs."""
+    clip = directory / ("media.webm" if webm else "media.mp4")
+    codecs = (["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "5",
+               "-b:v", "600k", "-c:a", "libopus", "-b:a", "64k"] if webm else
+              ["-c:v", "libx264", "-c:a", "aac", "-movflags", "+faststart"])
     subprocess.run([
-        media.find_encoder(directory), "-nostdin", "-loglevel", "error",
+        encoder, "-nostdin", "-loglevel", "error",
         "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=12",
         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=12",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads:v", "1",
-        "-c:a", "aac", "-movflags", "+faststart", clip,
+        "-pix_fmt", "yuv420p", "-threads:v", "1", *codecs, clip,
     ], check=True, timeout=60)
 
     archive = bytearray()
     for inode, (name, content, mode) in enumerate([
-        ("usr/bin/orbit-site", result.stdout, 0o100755),
-        ("media.mp4", clip.read_bytes(), 0o100644),
+        ("usr/bin/orbit-site", site, 0o100755),
+        (clip.name, clip.read_bytes(), 0o100644),
         ("TRAILER!!!", b"", 0),
     ], 1):
         path = name.encode() + b"\0"
@@ -65,14 +73,14 @@ def fixture(directory):
         archive.extend(content)
         archive.extend(b"\0" * (-len(archive) % 4))
     target = directory / "media.cpio.gz"
-    with (orbit.IMAGES / "rootfs.cpio.gz").open("rb") as source, target.open("xb") as stream:
+    with initrd.open("rb") as source, target.open("xb") as stream:
         shutil.copyfileobj(source, stream)
         stream.write(b"\0" * (-stream.tell() % 4))
         stream.write(gzip.compress(archive, mtime=0))
     return target
 
 
-def verify_audio(path):
+def verify_audio(path, device="HDA", codec="AAC"):
     # Correlate consecutive 100 ms windows with the synthetic tone. Nonempty
     # WAV files, background noise and uninitialized devices do not count.
     with wave.open(str(path), "rb") as wav:
@@ -90,14 +98,22 @@ def verify_audio(path):
             tone = power > window * 128**2 and 2 * magnitude**2 > .6 * window * power
             consecutive = consecutive + 1 if tone else 0
             if consecutive >= 3:
-                print("PASS AAC 440 Hz tone in guest HDA output", path, flush=True)
+                print(f"PASS {codec} 440 Hz tone in guest {device} output", path, flush=True)
                 return
     raise RuntimeError("No sustained 440 Hz tone in QEMU WAV output")
 
 
-def exercise(vm, monitor):
+def exercise(vm, monitor, *, serial=None, timeout_scale=1, codec="H.264"):
+    transcript = serial.path if serial else canvas.SERIAL
+
+    def expect(token, start=0, timeout=15):
+        if serial:
+            serial.wait(token, start, timeout * timeout_scale)
+        else:
+            canvas.expect(vm, token, start, timeout * timeout_scale)
+
     def grab(name, condition, timeout=10):
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + timeout * timeout_scale
         monitor.move(1080, 520)
         while time.monotonic() < deadline:
             frame = monitor.snapshot(name, .25)
@@ -113,30 +129,33 @@ def exercise(vm, monitor):
         monitor.click(x + w // 2, y + h // 2)
 
     def no_error():
-        errors = re.findall(rb"Orbit state [^\n]*result=(?!ok\b)(\w+)", canvas.SERIAL.read_bytes())
+        errors = re.findall(rb"Orbit state [^\n]*result=(?!ok\b)(\w+)", transcript.read_bytes())
         if errors:
             raise RuntimeError(f"Unexpected Orbit error(s): {errors}")
 
-    canvas.expect(vm, b"Orbit WPE started mode=C", timeout=60)
-    vm.stdin.write(b"ai status\n")
-    canvas.expect(vm, b"cloud=off key=missing")
+    expect(b"Orbit WPE started mode=C", timeout=60)
+    if serial:
+        serial.command("ai status", "cloud=off key=missing")
+    else:
+        vm.stdin.write(b"ai status\n")
+        expect(b"cloud=off key=missing")
     grab("01-blank", lambda f: orbit.crop(f, (396, 472, 176, 40)).count(bytes.fromhex("295de6")) > 3000)
     monitor.click(484, 492)
-    canvas.expect(vm, b"busy=0 back=0 forward=0 result=ok document=1", timeout=25)
+    expect(b"busy=0 back=0 forward=0 result=ok document=1", timeout=25)
     first = grab("02-popup-blocked", lambda f: visible(f, "8fe276"))
     no_error()
     print("PASS script popup denied without main-document error", flush=True)
 
     previous = first
     for label, color, document in (("target-blank", "136753", 2), ("window-open", "5e3a90", 4)):
-        start = canvas.SERIAL.stat().st_size
+        start = transcript.stat().st_size
         click(previous, color)
-        canvas.expect(vm, f"busy=0 back=1 forward=0 result=ok document={document} ".encode(), start)
+        expect(f"busy=0 back=1 forward=0 result=ok document={document} ".encode(), start)
         grab("03-" + label, lambda f: visible(f, "4a2382"))
-        start = canvas.SERIAL.stat().st_size
+        start = transcript.stat().st_size
         monitor.click(48, 164)
-        canvas.expect(vm, b"op=back", start)
-        canvas.expect(vm, f"busy=0 back=0 forward=1 result=ok document={document + 1} ".encode(), start)
+        expect(b"op=back", start)
+        expect(f"busy=0 back=0 forward=1 result=ok document={document + 1} ".encode(), start)
         previous = grab("04-back-" + label, lambda f: visible(f, "8fe276") and visible(f, "932be5"))
         no_error()
         print(f"PASS {label} click navigated in place and Back restored the page", flush=True)
@@ -176,11 +195,11 @@ def exercise(vm, monitor):
     click(paused, "006690")
     grab("12-resumed", lambda f: moving(f, paused))
     no_error()
-    log = canvas.SERIAL.read_bytes()
+    log = transcript.read_bytes()
     documents = re.findall(rb"Orbit state [^\n]*document=(\d+)", log)
     if log.count(b"Orbit submit") != 3 or any(int(n) > 5 for n in documents):
         raise RuntimeError("Unexpected navigation replay")
-    print("PASS H.264 moving video pixels, stable pause, resume and no replay", flush=True)
+    print(f"PASS {codec} moving video pixels, stable pause, resume and no replay", flush=True)
 
 
 def main():

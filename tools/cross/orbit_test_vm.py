@@ -1,0 +1,76 @@
+"""Run a disposable Orbit guest with QMP, a serial transcript and no credentials."""
+from contextlib import contextmanager
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import time
+
+from smoke import canvas
+import vm
+
+
+class Serial:
+    def __init__(self, process, path):
+        self.process = process
+        self.path = path
+
+    def offset(self):
+        return self.path.stat().st_size
+
+    def wait(self, expected, start=0, timeout=90):
+        if isinstance(expected, str):
+            expected = expected.encode()
+        canvas.expect(self.process, expected, start, timeout)
+        return self.path.read_bytes()[start:].replace(b"\r", b"")
+
+    def command(self, line, expected, timeout=45):
+        if isinstance(line, str):
+            line = line.encode()
+        start = self.offset()
+        # Windows pipes can overrun the guest's emulated UART on a burst.
+        for byte in line.rstrip(b"\r\n") + b"\n":
+            self.process.stdin.write(bytes([byte]))
+            time.sleep(.025)
+        return self.wait(expected, start, timeout)
+
+
+@contextmanager
+def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
+          logs=None, resolution=vm.DEFAULT_RESOLUTION):
+    root = vm.verify(arch, orbit=True)
+    tag = f"orbit-{arch}-{mode}" + ("-scene" if scene else "")
+    directory = Path(logs) if logs else Path("build/logs") / tag
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "orbit-serial.log"
+    with tempfile.TemporaryDirectory(dir="build") as tmp, socket.socket() as listener:
+        disk = Path(tmp) / "objects.img"
+        vm.provision(arch, disk, root=root)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(30)
+        args = vm.command(arch, disk, orbit=mode, scene=scene, audio_file=audio_file,
+                          resolution=resolution, test_port=listener.getsockname()[1], root=root)
+        if initrd is not None:
+            args[args.index("-initrd") + 1] = initrd
+        with path.open("wb") as log, subprocess.Popen(
+                args, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, bufsize=0) as process:
+            # The existing Canvas QMP/serial helpers share per-run output paths.
+            old = canvas.LOGS, canvas.SERIAL
+            canvas.LOGS, canvas.SERIAL = directory, path
+            try:
+                conn, _ = listener.accept()
+                with conn, conn.makefile("rwb") as pipe:
+                    conn.settimeout(30)
+                    monitor = canvas.Monitor(pipe, resolution=resolution)
+                    serial = Serial(process, path)
+                    serial.wait("AIOS > ")
+                    serial.wait(f"Protocol ready {vm.size_text(resolution)} uid=1000", timeout=150)
+                    yield process, monitor, serial
+                    serial.command("poweroff", "Powering off...")
+                    if process.wait(timeout=45) or b"Power down" not in path.read_bytes():
+                        raise RuntimeError(f"Orbit shutdown failed. See {path}")
+            finally:
+                canvas.LOGS, canvas.SERIAL = old
+                if process.poll() is None:
+                    process.kill()

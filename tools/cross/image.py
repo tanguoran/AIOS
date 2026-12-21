@@ -74,7 +74,7 @@ def kernel(tar, arch, root, output, drivers):
     return script
 
 
-def base(arch, output, seed=False):
+def base(arch, output, seed=False, orbit=False):
     root = Archive()
     for name in ("bin", "sbin", "dev", "etc", "proc", "sys", "run", "tmp", "data"):
         root.add(name, mode=0o40755)
@@ -82,6 +82,8 @@ def base(arch, output, seed=False):
     init = "#!/bin/sh\nexport PATH=/sbin:/bin:/usr/sbin:/usr/bin\n"
     init += "mount -t devtmpfs devtmpfs /dev || exit 1\nexec </dev/console >/dev/console 2>&1\n"
     drivers = ["virtio_blk", "ext4"]
+    if orbit:
+        drivers.append("virtio_snd")
     if not seed:
         drivers += ["evdev", "virtio_input", "virtio-gpu", "virtio_net", "af_packet",
                     "virtio-rng", "qemu_fw_cfg", "xhci-pci", "hid-generic", "usbhid"]
@@ -152,44 +154,64 @@ poweroff -f
     return path
 
 
-def assemble(arch, output):
+def digest_file(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def assemble(arch, output, orbit=False):
     shutil.copyfile(template(), output / "data-empty.img.gz")
-    root, init = base(arch, output)
+    root, init = base(arch, output, orbit=orbit)
     root.add("init", init + "exec /sbin/init\n", 0o100755)
     root.add("etc/hostname", "aios\n")
     root.add("etc/resolv.conf", "/run/resolv.conf", 0o120777)
     for name in ("inittab", "aios-data", "aios-net", "aios-display", "aios-dhcp"):
         data = (Path("board/virt/overlay/etc") / name).read_bytes().replace(b"\r\n", b"\n")
+        if orbit and name == "aios-display":
+            data = b"#!/bin/sh\nexec /usr/bin/orbit-launch\n"
         root.add("etc/" + name, data, 0o100644 if name == "inittab" else 0o100755)
-    for name in PROGRAMS:
-        data = (BUILD / arch / f"{name}.stripped").read_bytes()
+    files = ("Image", "rootfs.cpio.gz", "data-empty.img.gz", "rootfs.list")
+    sources = {name: BUILD / arch for name in PROGRAMS}
+    if orbit:
+        from orbit_compile import PROGRAMS as browser
+        from orbit_deps import lock_path
+        from orbit_web import verify_web
+        binaries = BUILD / arch / "orbit"
+        sources = {"aios-shell": BUILD / arch, **dict.fromkeys(browser, binaries)}
+        data = (binaries / "web-runtime").read_bytes()
+        verify_web(arch, data)
+        root.add("usr/bin/web-runtime", data, 0o100755)
+        shutil.copyfile(binaries / "web.img", output / "web.img")
+        shutil.copyfile(lock_path(arch), output / "packages.lock")
+        files += ("web.img", "packages.lock")
+    for name, source in sources.items():
+        data = (source / f"{name}.stripped").read_bytes()
         verify_elf(arch, data)
         root.add("usr/bin/" + name, data, 0o100755)
     for name in ("media.bin", "type.bin"):
         root.add("usr/share/aios/" + name, (BUILD / name).read_bytes())
     root.write(output / "rootfs.cpio.gz")
     (output / "rootfs.list").write_text("\n".join(sorted(root.names)) + "\n", newline="\n")
-    files = ("Image", "rootfs.cpio.gz", "data-empty.img.gz", "rootfs.list")
     (output / "SHA256SUMS").write_text("".join(
-        f"{hashlib.sha256((output / name).read_bytes()).hexdigest()}  {name}\n"
+        f"{digest_file(output / name)}  {name}\n"
         for name in files), newline="\n")
 
 
-def pack(arch):
+def pack(arch, orbit=False):
     # QEMU on Windows keeps its initramfs mapped. Publish a complete immutable
     # set, then atomically select it for subsequent boots. Never touch state/.
-    parent = OUT / "images" / arch
+    parent = OUT / ("orbit" if orbit else "images") / arch
     parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=parent) as staging:
         stage = Path(staging)
         output = stage / "image"
         output.mkdir()
-        assemble(arch, output)
+        assemble(arch, output, orbit=orbit)
         digest = hashlib.sha256((output / "SHA256SUMS").read_bytes()).hexdigest()
         version = parent / digest
         if version.exists():
             for path in output.iterdir():
-                if (version / path.name).read_bytes() != path.read_bytes():
+                if digest_file(version / path.name) != digest_file(path):
                     raise ValueError(f"Inconsistent cached image: {version}")
         else:
             output.rename(version)

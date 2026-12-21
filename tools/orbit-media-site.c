@@ -12,6 +12,13 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#ifdef ORBIT_TEST_WEBM
+#define CLIP_FORMAT "webm"
+#else
+#define CLIP_FORMAT "mp4"
+#endif
+#define CLIP_PATH "/media." CLIP_FORMAT
+
 static const char page[] =
     "<!doctype html><meta charset=utf-8><title>Orbit playback test</title>"
     "<style>body{margin:24px;background:#f2f1ec;font:18px sans-serif}"
@@ -19,7 +26,7 @@ static const char page[] =
     "button,a{display:inline-block;padding:12px 28px;color:white;"
     "font:18px sans-serif;border:0;text-decoration:none}</style>"
     "<span id=probe>Testing popup</span>"
-    "<video id=clip width=320 height=180 src='/media.mp4' playsinline loop></video>"
+    "<video id=clip width=320 height=180 src='" CLIP_PATH "' playsinline loop></video>"
     "<button id=play style='background:#006690'>Play</button> "
     "<button id=pause style='background:#bd5113'>Pause</button> "
     "<a style='background:#136753' href='/buffers' target='_blank'>Open details</a> "
@@ -41,7 +48,8 @@ static const char page[] =
     "</script>";
 
 static void respond(int fd, const char *request, int video, long size) {
-    if (!strncmp(request, "GET /media.mp4 ", 15)) {
+    static const char get_clip[] = "GET " CLIP_PATH " ";
+    if (!strncmp(request, get_clip, sizeof(get_clip) - 1)) {
         // WebKit may probe just two bytes before requesting the rest.
         const char *range = strcasestr(request, "\r\nRange: bytes=");
         long first = 0, last = size - 1;
@@ -58,7 +66,7 @@ static void respond(int fd, const char *request, int video, long size) {
         } else {
             dprintf(fd, "HTTP/1.1 200 OK\r\n");
         }
-        dprintf(fd, "Content-Type: video/mp4\r\nAccept-Ranges: bytes\r\n"
+        dprintf(fd, "Content-Type: video/" CLIP_FORMAT "\r\nAccept-Ranges: bytes\r\n"
                     "Content-Length: %ld\r\nConnection: close\r\n\r\n", last - first + 1);
         off_t offset = first;
         while (offset <= last && sendfile(fd, video, &offset, last - offset + 1) > 0) {}
@@ -78,7 +86,7 @@ int main(int argc, char **argv) {
     pid_t owner = atoi(argv[1]);
     if (owner <= 1 || owner != getppid()) return 1;
     signal(SIGPIPE, SIG_IGN);
-    int video = open("/media.mp4", O_RDONLY);
+    int video = open(CLIP_PATH, O_RDONLY);
     long size = lseek(video, 0, SEEK_END);
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(8777),
