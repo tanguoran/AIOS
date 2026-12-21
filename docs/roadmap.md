@@ -17,6 +17,8 @@
 
 对同一源码运行 `.\AIOS.cmd release all`，分别检查内核架构、用户态静态 ELF、原生画布首帧、输入、权限拒绝、对象跨冷启动恢复、DHCP 及正常关机。再运行 `.\AIOS.cmd check-debug all` 确认两套 Core 均可命中源代码断点。虚拟机覆盖不替代阶段 7 的实体板卡验收。见[记录 33](learning/33-windows-cross.md)。
 
+显示配置验收覆盖保存、单次覆盖和恢复默认。分别用 `.\AIOS.cmd test x86_64 --resolution 1920x1080` 和 `.\AIOS.cmd test aarch64 --resolution 1024x768` 验证串口报告、实际截图尺寸与请求一致，鼠标能点开输入球，Esc 能收起输入框。
+
 ## 日常入口验收
 
 在同一个 AIOS 包验证关机启动、运行中重复启动、AI 已开启时保持对话、无密钥握手、身份不符时停止和升级保留数据。新版本复用此包，临时回归使用 QEMU。见[记录 32](learning/32-daily-aios.md)。

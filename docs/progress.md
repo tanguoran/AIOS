@@ -1,5 +1,13 @@
 # AIOS 研发记录
 
+## 2026-12-21 · QEMU 来宾分辨率
+
+基于 `a50c3c6` 的 Windows 双架构开发环境，复用已校验的 Linux 6.18.69-0-virt 镜像。启动器和调试器现可设置来宾分辨率，默认保留 1280×800。操作与显示路径见[记录 33](learning/33-windows-cross.md#设置分辨率)。
+
+- Windows 原生 QEMU 11.2.0 TCG 的 15 组架构与尺寸组合均从串口读回请求值。两种架构的默认回归以及 `.\AIOS.cmd test x86_64 --resolution 1920x1080`、`.\AIOS.cmd test aarch64 --resolution 1024x768` 通过。每组使用临时盘验证离线画布、协议工作台冷启动和独立 DHCP 启动。
+- Canvas 0.2 在 x86-64 的 800×600 和 ARM64 的 3840×2160 下也通过实际截图尺寸、指针打开输入框、Esc 收起和离线时钟验证。旧版画布分别以 1600×900 和 1366×768 启动。自定义尺寸的两套 Core 都命中 GDB 的 `main` 断点。
+- `.\.cache\win\python\python.exe -B -X utf8 tools/cross/test_resolution.py` 的 8 项测试通过。重新打包后校验两份 ZIP 的 SHA-256，分别解压到临时目录，验证保存、读取、重置和实际启动。x86-64 超宽屏 3440×1440 与 ARM64 竖屏 1080×1920 的画布输入均通过。验证采用无窗口 QEMU 和 QMP，未在 Mac 或 UTM 上复测，也未调用云端模型。
+
 ## 2026-12-21 · Windows 双架构开发包
 
 Windows x64 主机使用 Zig 0.14.1 交叉编译相同源码的 Core、Shell、Canvas 和 Protocol。使用原生 QEMU 11.2.0 的 TCG 分别启动 x86_64 q35 和 aarch64 virt。两者都使用 Alpine 提供的 Linux 6.18.69-0-virt 预编内核。可组合画布支持独立于网络的启动参数，保留原先 Mac 的启动行为。详见[记录 33](learning/33-windows-cross.md)。

@@ -10,7 +10,7 @@ import vm
 GDB = CACHE / "debug/mingw64/bin/gdb-multiarch.exe"
 
 
-def debug(arch, program="aios-core", check=False):
+def debug(arch, program="aios-core", check=False, resolution=vm.DEFAULT_RESOLUTION):
     if program not in PROGRAMS:
         raise ValueError(program)
     vm.verify(arch)
@@ -21,7 +21,7 @@ def debug(arch, program="aios-core", check=False):
         disk = Path(tmp) / "objects.img"
         vm.provision(arch, disk)
         args = vm.command(arch, disk, mode="1" if program == "aios-canvas" else "canvas02",
-                          debug=True)
+                          debug=True, resolution=resolution)
         if check:
             args[args.index("-display")+1] = "none"
             args[args.index("-serial")+1] = "null"

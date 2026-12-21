@@ -24,6 +24,23 @@
 | 自动核验两个架构的调试器 | `.\AIOS.cmd check-debug all` |
 | 依次构建、测试、打包 | `.\AIOS.cmd release all` |
 
+### 设置分辨率
+
+双击仓库根目录的 **AIOS-Display.cmd**，输入预设编号或自定义尺寸，例如 `1920x1080`。输入 0 恢复 1280×800，直接回车取消。保存后正常关机，再双击 **AIOS.cmd**。设置只在启动时读取，无需重编译。拖动 QEMU 窗口只调整宿主显示比例。
+
+| 操作 | PowerShell 命令 |
+| --- | --- |
+| 查看默认尺寸与文件位置 | `.\AIOS.cmd resolution` |
+| 为两种架构保存 1080p | `.\AIOS.cmd resolution 1920x1080` |
+| ARM64 仅本次使用 2560×1440 | `.\AIOS.cmd run aarch64 --resolution 2560x1440` |
+| 调试 4∶3 屏幕上的画布 | `.\AIOS.cmd debug x86_64 aios-protocol --resolution 1024x768` |
+| 用临时盘验证指定尺寸 | `.\AIOS.cmd test all --resolution 1920x1080` |
+| 清除本机设置 | `.\AIOS.cmd resolution reset` |
+
+宽度范围为 800 到 3840 像素，高度为 600 到 2160 像素。图形启动和交互调试优先使用命令行参数，其次读取本机的 `out/cross/state/resolution.txt`，最后用 1280×800。串口模式忽略已保存的值。自动测试默认使用 1280×800，发行验证始终使用相同的基准。设置与两个对象盘分开存放，不随 Git 或 ZIP 分发。
+
+启动器用同一组宽高设置 VirtIO GPU 的 `xres`、`yres` 和 Linux 的 `video=宽x高-32`。来宾在 `src/display.cpp` 打开 `/dev/fb0`，用 `ioctl(FBIOGET_VSCREENINFO)` 获取实际像素尺寸。Canvas Protocol 在 `src/protocol_ui.cpp` 按宽度除以 160 和高度除以 100 的较小值换算 VU，等比居中。宽高比与 16∶10 不同会有边距。核对串口中的 `Protocol ready` 尺寸和 `build/logs` 中的截图。测试根据相同的换算点击输入球，并在光标之外检查输入框的出现与收起。
+
 ### 离线操作和可选联网
 
 按 / 后键入 `show me the time` 并回车，可以看到原生东京时钟。它由项目已有的离线规则触发。使用 `--terminal` 时也可在串口发送 `ask show me the time`。输入 `status` 核对架构和对象盘，`ai status` 核对网络、云端开关和密钥状态。离线模式禁止载入模型密钥。
@@ -33,6 +50,8 @@
 ### 只拿到 ZIP 时
 
 将一个压缩包解压到独立可写目录，安装对应的 QEMU system emulator 和 Python 3.10 以上版本。把 qemu-system-x86_64 或 qemu-system-aarch64 放入 PATH。在该目录运行 python3 vm.py，Windows 也可用 py vm.py。入口根据 arch.txt 选择机器，使用 TCG 模拟。Mac 上可以单独用命令行 QEMU 复测，日常的 UTM 包与对象盘保持原样。这两类发行物均为 QEMU 直接加载内核和 initramfs 的开发包，不包含实体机安装程序、板级固件、WPE 浏览卷或运行凭据。
+
+在解压目录运行 `python3 vm.py resolution choose` 打开菜单，或用 `python3 vm.py resolution 1920x1080` 保存到本包的 `state/resolution.txt`。用 `python3 vm.py --resolution 1600x900` 单次覆盖，`python3 vm.py resolution reset` 恢复默认。各解压目录与 Mac 日常 UTM 互相独立。
 
 ## 从 Windows 到第一个显示帧
 

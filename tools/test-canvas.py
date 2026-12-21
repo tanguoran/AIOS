@@ -68,8 +68,9 @@ def connect(vm, sock, path):
 
 
 class Monitor:
-    def __init__(self, pipe):
+    def __init__(self, pipe, *, resolution=(WIDTH, HEIGHT)):
         self.pipe = pipe
+        self.width, self.height = resolution
         if "QMP" not in json.loads(pipe.readline()):
             raise RuntimeError("Expected QMP greeting")
         self.execute("qmp_capabilities")
@@ -93,7 +94,7 @@ class Monitor:
     def move(self, x, y):
         self.input(*(
             {"type": "abs", "data": {"axis": axis, "value": round(32767 * pos / (span - 1))}}
-            for axis, pos, span in (("x", x, WIDTH), ("y", y, HEIGHT))
+            for axis, pos, span in (("x", x, self.width), ("y", y, self.height))
         ))
 
     def button(self, down):
@@ -119,16 +120,17 @@ class Monitor:
                             "--out", path.with_suffix(".png")],
                            stdout=subprocess.DEVNULL, check=True, timeout=10)
         magic, size, depth, data = path.read_bytes().split(b"\n", 3)
-        if (magic, size, depth) != (b"P6", b"1280 800", b"255") or len(data) != WIDTH * HEIGHT * 3:
-            raise RuntimeError(f"Unexpected framebuffer {size!r}: {path}")
+        expected = f"{self.width} {self.height}".encode()
+        if (magic, size, depth) != (b"P6", expected, b"255") or len(data) != self.width * self.height * 3:
+            raise RuntimeError(f"Unexpected framebuffer {size!r}, expected {expected!r}: {path}")
         print("Captured", path, flush=True)
         return data
 
 
-def compare(before, after, x, y, width, height, label):
+def compare(before, after, x, y, width, height, label, *, frame_width=WIDTH):
     changed = 0
     for row in range(y, y + height):
-        i = (row * WIDTH + x) * 3
+        i = (row * frame_width + x) * 3
         j = i + 3 * width
         changed += sum(a != b for a, b in zip(before[i:j], after[i:j]))
     if changed < 1000:
