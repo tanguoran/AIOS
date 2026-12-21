@@ -7,10 +7,9 @@ import argparse
 import importlib.util
 from pathlib import Path
 import re
-import secrets
 import time
 
-from orbit_test_vm import guest
+from orbit_test_vm import frame, guest
 import vm
 
 
@@ -20,25 +19,6 @@ spec.loader.exec_module(orbit)
 MODES = ("W", "WA", "WB")
 STATE = re.compile(rb"Orbit state seq=\d+ action=(\d+) busy=([01]) back=([01]) "
                    rb"forward=[01] result=(\w+) document=(\d+) after=\d+")
-
-
-def frame(monitor):
-    """Receive one QMP PPM through a local byte pipe. No public page files."""
-    import _winapi as win
-    name = r"\\.\pipe\aios-orbit-" + secrets.token_hex(16)
-    # Reserve the entire 1280x800 RGB frame so QEMU can close before we read.
-    capacity = 1280 * 800 * 3 + 128
-    flags = win.PIPE_ACCESS_INBOUND | win.FILE_FLAG_FIRST_PIPE_INSTANCE
-    pipe = win.CreateNamedPipe(name, flags, 8, 1, 0, capacity, 0, 0)  # PIPE_REJECT_REMOTE_CLIENTS
-    try:
-        monitor.execute("screendump", filename=name)
-        raw, _ = win.ReadFile(pipe, capacity)
-    finally:
-        win.CloseHandle(pipe)
-    magic, dimensions, depth, rgb = raw.split(b"\n", 3)
-    if (magic, dimensions, depth) != (b"P6", b"1280 800", b"255") or len(rgb) != 1280*800*3:
-        raise RuntimeError("Invalid public browsing framebuffer")
-    return rgb
 
 
 def has_content(before, after):

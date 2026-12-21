@@ -38,7 +38,7 @@ public:
     void draw(demo::UI&);
     void drawRestore(demo::UI&);
     void presented(bool success);
-    bool input(demo::UI&, const canvas::Input&);
+    bool input(demo::UI&, const canvas::Input&, bool& redraw);
     void cancel();
     void closeConfirmed();
     std::vector<cp::Box> areas() const;

@@ -193,6 +193,28 @@ void Session::dispatch(const string& a) {
     for(int i=0;i<3;i++)if(a=="stage"+std::to_string(i))s.select(i);
     if(a=="resetWait")s.setWait(6);
 }
+static char draftCharacter(int key) {
+    if(key>=KEY_Q&&key<=KEY_P)return "qwertyuiop"[key-KEY_Q];
+    if(key>=KEY_A&&key<=KEY_L)return "asdfghjkl"[key-KEY_A];
+    if(key>=KEY_Z&&key<=KEY_M)return "zxcvbnm"[key-KEY_Z];
+    if(key>=KEY_1&&key<=KEY_0)return "1234567890"[key-KEY_1];
+    if(key==KEY_SPACE)return ' ';
+    if(key==KEY_COMMA)return ',';
+    if(key==KEY_DOT)return '.';
+    if(key==KEY_MINUS)return '-';
+    if(key==KEY_SLASH)return '/';
+    return 0;
+}
+
+static bool draftEdit(const Input& e) {
+    if(e.type!=Input::Key
+#ifdef AIOS_ORBIT
+       &&e.type!=Input::KeyUp
+#endif
+       )return false;
+    return e.value==KEY_BACKSPACE||draftCharacter(e.value);
+}
+
 void Session::keyboard(int key) {
     if(key==KEY_ESC&&(held.action=="drag"||held.target||ui.slider.target)){
         cancelGesture();
@@ -206,15 +228,7 @@ void Session::keyboard(int key) {
             else if(key==KEY_ENTER)dispatch("send");
             else if(key==KEY_BACKSPACE){if(!ui.draft.empty())ui.draft.pop_back();}
             else if(ui.draft.size()<Questions::maxQuestion){
-                if(key>=KEY_Q&&key<=KEY_P)ui.draft+="qwertyuiop"[key-KEY_Q];
-                else if(key>=KEY_A&&key<=KEY_L)ui.draft+="asdfghjkl"[key-KEY_A];
-                else if(key>=KEY_Z&&key<=KEY_M)ui.draft+="zxcvbnm"[key-KEY_Z];
-                else if(key>=KEY_1&&key<=KEY_0)ui.draft+="1234567890"[key-KEY_1];
-                else if(key==KEY_SPACE)ui.draft+=' ';
-                else if(key==KEY_COMMA)ui.draft+=',';
-                else if(key==KEY_DOT)ui.draft+='.';
-                else if(key==KEY_MINUS)ui.draft+='-';
-                else if(key==KEY_SLASH)ui.draft+='/';
+                if(char c=draftCharacter(key))ui.draft+=c;
             }
             return;
         }
@@ -417,15 +431,26 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
             cancelGesture();
             app.cancel();
             positioned=false;
-        }else if(input&&held.action.empty()&&app.input(ui,e)){
+        }else if(input&&held.action.empty()&&app.input(ui,e,redraw)){
             // An event has only one recipient. Never replay a browser key
             // through the single-key Canvas shortcuts.
         }else if(input&&(e.type==Input::KeyUp||e.type==Input::KeyRepeat)){
-            if(e.type==Input::KeyRepeat&&(e.value==KEY_LEFT||e.value==KEY_RIGHT))keyboard(e.value);
+            redraw=e.type==Input::KeyRepeat&&(e.value==KEY_LEFT||e.value==KEY_RIGHT);
+            if(redraw)keyboard(e.value);
 #endif
         }else if(input){
-            if(e.type==Input::Key)keyboard(e.value);
-            else{
+            if(e.type==Input::Key){
+                const bool editing=ui.cloud&&ui.typing&&ui.panel==Panel::None&&
+                                   held.action.empty()&&draftEdit(e);
+                keyboard(e.value);
+                // Apply adjacent draft edits in order, then paint once. Stop
+                // before submission, focus changes, modifiers or pointer input.
+                Input next;
+                while(editing&&display.peek(next)&&draftEdit(next)){
+                    display.next(next,0);
+                    if(next.type==Input::Key)keyboard(next.value);
+                }
+            }else{
                 // The native pointer already moved. Repaint on hover changes,
                 // including clipped, overlapping and rounded hit regions.
                 if(ui.hostCursor&&e.type==Input::Move&&held.action.empty())

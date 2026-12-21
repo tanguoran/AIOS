@@ -196,3 +196,7 @@ Windows GTK 的系统指针与来宾的 `aios.host_cursor=1` 配对启用。绝�
 ## 0034　Windows 双架构 Orbit
 
 Windows 用 Zig 交叉编译与 Mac 共用的浏览器和授权逻辑。Debian 运行库在临时 Linux 来宾内解包，保留区分大小写的路径、执行权限和符号链接。静态系统保留原来的 musl 工具链，WPE 单独使用 glibc。音频统一使用 VirtIO Sound 单路输出。只读卷与启动文件一起按摘要选择，软件包不包含个人数据。基础与 Orbit 镜像独立发布，手动 W 不创建密钥通道，配置过的一键入口优先使用 WA。各模式的数据边界见[记录 33](learning/33-windows-cross.md#在-windows-使用-orbit)。
+
+## 0035　输入延迟与加速器选择
+
+Windows x86-64 日常启动优先 WHPX。加速器选择由 QEMU 在启动时完成，禁止在会话启动后自动换机重试或重发密钥。保留 `--tcg` 和 ARM64 跨架构模拟。输入处理按顺序保留字符和手势边界，仅合并已排队的草稿重绘，Orbit 区分已消费事件与可见变化。验证使用[输入区像素和实际加速器](learning/33-windows-cross.md#输入响应和硬件加速)。

@@ -18,7 +18,8 @@ public:
     std::string headerNotice() const;
     void resize(int width, int height);
     // Input is in local surface coordinates. Drawing may use a screen offset.
-    void input(const Input&);
+    // Always deliver the event. The result indicates local visual changes.
+    bool input(const Input&);
     void state(const State&);
     void frame(const uint32_t* pixels, int width, int height);
     void draw(canvas::Raster&, canvas::Rect bounds);

@@ -61,7 +61,15 @@ W 和 C 都由独立 Orbit 客户端提供手动界面。WA、WB 和对应的本
 
 排查时先查 `build/cross/<架构>/orbit/web-assemble.log`，再看 `build/logs/orbit-<架构>-C/orbit-serial.log`。Linux 6.18 的 `fs/namespace.c` 处理 mount，`kernel/nsproxy.c` 中的 unshare_nsproxy_namespaces 建立独立命名空间，`sound/virtio/virtio_card.c` 中的 virtsnd_probe 注册声卡。来宾 `orbit/launch.cpp` 挂载浏览卷并降权，`orbit/engine.cpp` 接收共享内存帧，再由 `orbit/host.cpp` 合成。先看 `Orbit WPE started`，点击后确认 `document` 前进并核对实际画面。第一帧可能仍是白色。遇到播放错误，结合媒体测试中的真实帧变化、暂停、恢复及 guest-output.wav 检查。
 
-Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密钥串口设备设置为 `ioeventfd=off`，以降低 QEMU 在快速关机时遇到无效句柄的风险。保留多线程 TCG。定位异常时同时核对 `Requesting system poweroff`、`reboot: Power down` 和 QEMU 退出码。若反复遇到错误，先用临时盘复测，不要格式化原盘。
+Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密钥串口设备设置为 `ioeventfd=off`，以降低 QEMU 在快速关机时遇到无效句柄的风险。定位异常时同时核对 `Requesting system poweroff`、`reboot: Power down` 和 QEMU 退出码。若反复遇到错误，先用临时盘复测，不要格式化原盘。
+
+### 输入响应和硬件加速
+
+在 Windows x64 主机日常运行 x86-64 来宾时，启动器用 `q35,accel=whpx:tcg` 优先尝试 Windows Hypervisor Platform。初始化失败时 QEMU 可在同一次启动内改用 TCG。ARM64 来宾、GDB 调试及常规自动回归沿用 TCG。启动器无需更改 Windows 功能、BIOS 或引导配置。要用软件模拟对照，执行 `.\AIOS.cmd run --orbit W --tcg`。若窗口已打开，请在 AIOS 右上角正常关机再重新启动。
+
+输入经过 Linux 6.18 的 `drivers/input/evdev.c`、`evdev_read`、`src/display.cpp` 和 `src/protocol_main.cpp`。按键到达时 poll 即可返回。旧路径会为按键松开和仍未更新的浏览表面绘制整帧。1920×1080 下单次写入约 7.91 MiB。新路径按顺序处理同一次 evdev 读取中的连续草稿编辑，一次绘制结果。遇到回车、Esc、修饰键和指针事件会结束合并。网页仍收到按下、释放和移动事件。WebKit 或控件发生可见变化后再合成。原有帧写入成功后才更新命中区域的规则不变。
+
+在项目根目录运行 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/input_latency.py x86_64`，加 `--tcg` 用软件模拟对照，换 `aarch64` 检查 ARM64。测试使用本机分配量、临时盘和离线 A/C 模式，读取 QMP 的实际加速器并在内存中比较 1080p 输入区像素。快速输入的 11 个字符间隔约 12 ms，计时包含发送和抓取画面的时间。结果不含物理键盘、GTK 窗口或显示器的延迟，也不含模型回复时间。
 
 ### 给本机分配虚拟核心和内存
 
@@ -136,7 +144,7 @@ Windows 上的 Canvas 0.2 和协议工作台由 QEMU 的 GTK 窗口显示系统�
 
 Windows 解压包使用 `py vm.py --deepseek` 启动并沿用这个目录的配置。更换或清除分别用 `py vm.py deepseek set` 和 `py vm.py deepseek forget`。执行 `py vm.py` 时，基础包离线，文件名带 `-orbit-qemu.zip` 的包进入手动公网浏览。Orbit 包用 `py vm.py --orbit C` 启动离线受控站点。ZIP 不包含用户设置和密钥。
 
-将一个压缩包解压到独立可写目录，安装对应的 QEMU system emulator 和 Python 3.10 以上版本。把 qemu-system-x86_64 或 qemu-system-aarch64 放入 PATH。Orbit 使用支持 virtio-sound-pci 的 QEMU，Windows 已验证 11.2.0。入口根据 arch.txt 选择机器，使用 TCG 模拟。Mac 日常的 UTM 包与对象盘保持原样。两类包都由 QEMU 直接加载内核和 initramfs。Orbit 包另含 web.img 和 packages.lock。实体机安装程序和板级固件另行开发。
+将一个压缩包解压到独立可写目录，安装对应的 QEMU system emulator 和 Python 3.10 以上版本。把 qemu-system-x86_64 或 qemu-system-aarch64 放入 PATH。Orbit 使用支持 virtio-sound-pci 的 QEMU，Windows 已验证 11.2.0。入口根据 arch.txt 选择机器，Windows x86-64 优先 WHPX，其他目标使用 TCG。Mac 日常的 UTM 包与对象盘保持原样。两类包都由 QEMU 直接加载内核和 initramfs。Orbit 包另含 web.img 和 packages.lock。实体机安装程序和板级固件另行开发。
 
 在解压目录运行 `python3 vm.py resolution choose` 打开菜单，或用 `python3 vm.py resolution 1920x1080` 保存到本包的 `state/resolution.txt`。用 `python3 vm.py --resolution 1600x900` 单次覆盖，`python3 vm.py resolution reset` 恢复默认。各解压目录与 Mac 日常 UTM 互相独立。
 

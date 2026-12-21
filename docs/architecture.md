@@ -1,5 +1,7 @@
 # 系统架构
 
+Windows 上 x86-64 日常来宾优先使用 WHPX，ARM64 及调试模式使用 TCG。画布可合并同批草稿编辑后的重绘，Orbit 在事件转发后根据控件变化或新表面决定是否重绘。见[输入响应和硬件加速](learning/33-windows-cross.md#输入响应和硬件加速)。
+
 **Windows Orbit** 与 Mac 共同使用 [启动器](../orbit/launch.cpp)、[Web Runtime](../orbit/runtime.cpp)、[代理](../orbit/egress.cpp)以及 [Canvas 宿主](../orbit/host.cpp)。[Windows 构建](learning/33-windows-cross.md#orbit-构建与验证)按架构生成静态系统、glibc 的 WPE 客户端和只读 ext4 浏览卷。QEMU 把独立对象盘放在 vda，浏览卷放在 vdb。外部网络和 WebKit 网络分离，W 系列仅通过代理浏览公网。W/C 用自主整窗，A/B 与 WA/WB 保留 Core 授权和相应布局选择。VirtIO Sound 向浏览进程提供播放设备。
 
 **Windows 云端入口。** [一键启动器](../tools/cross/deepseek.py) 把用户授权保存在宿主，来宾只接收本次会话所需的密钥。QEMU 使用命名 VirtIO 端口与独立进程管道，来宾通过 [KeyPort](../src/key_port.hpp) 验证网络和预设端点后交给 Conversation。普通网络模式、串口 Shell、调试器和 Mac UTM 保持独立。

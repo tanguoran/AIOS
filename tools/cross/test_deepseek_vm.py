@@ -33,7 +33,8 @@ async def exercise(arch, directory, orbit=None):
     server = await asyncio.start_server(accept, "127.0.0.1", 0)
     async with server:
         port = server.sockets[0].getsockname()[1]
-        args = vm.command(arch, disk, deepseek=True, orbit=orbit, resolution=(1920, 1080), root=root)
+        args = vm.command(arch, disk, deepseek=True, orbit=orbit, resolution=(1920, 1080),
+                          root=root, accelerate=True)
         if orbit:
             args[args.index("-audiodev") + 1] = "none,id=sound"
         args[args.index("-display") + 1] = "none"

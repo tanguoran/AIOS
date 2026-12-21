@@ -206,7 +206,8 @@ def provision(arch, disk, orbit=False, *, root=None):
 
 def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, terminal=False,
             network=False, resolution=DEFAULT_RESOLUTION, guest_cursor=False, deepseek=False,
-            orbit=None, scene=False, audio_file=None, root=None, cpus=None, memory_mib=None):
+            orbit=None, scene=False, audio_file=None, root=None, cpus=None, memory_mib=None,
+            accelerate=False):
     if orbit is not None and (orbit not in ORBIT_MODES or mode != "canvas02"):
         raise ValueError("Invalid Orbit mode")
     if scene and orbit != "WA":
@@ -224,6 +225,12 @@ def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, termina
         os.name == "nt" and (local / (exe + ".exe")).is_file()) else [exe]
     arm = arch == "aarch64"
     machine, cpu, console = ("virt", "cortex-a72", "ttyAMA0") if arm else ("q35", "max", "ttyS0")
+    # QEMU chooses the accelerator before boot. Never restart a guest or
+    # repeat a key handshake if an already-running VM encounters an error.
+    accel = "whpx:tcg" if accelerate and os.name == "nt" and not arm and not debug else "tcg"
+    if accel == "whpx:tcg":
+        # Use the standard x86-64 model without requesting nested AMD SVM.
+        cpu = "qemu64,-svm"
     cmdline = f"console={console},115200 rdinit=/init loglevel=6 fbcon=map:9 vt.global_cursor_default=0"
     name = f"AIOS {arch}" + (f" Orbit {orbit}" if orbit else "")
     default_cpus, default_memory = ORBIT_RESOURCES if orbit else BASE_RESOURCES
@@ -232,7 +239,7 @@ def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, termina
     if memory_mib is None:
         memory_mib = default_memory
     args += ["-name", name, "-nodefaults", "-monitor", "none",
-             "-machine", machine + ",accel=tcg", "-cpu", cpu, "-smp", str(cpus), "-m", str(memory_mib),
+             "-machine", machine + ",accel=" + accel, "-cpu", cpu, "-smp", str(cpus), "-m", str(memory_mib),
              "-kernel", root / "Image", "-initrd", root / "rootfs.cpio.gz",
              "-drive", "if=none,id=objects,format=raw,file=" + str(disk.resolve()).replace(",", ",,"),
              "-device", "virtio-blk-pci,drive=objects", "-device", "virtio-rng-pci"]
@@ -314,6 +321,8 @@ def run(argv=None):
     parser.add_argument("arch", choices=ARCHES, default=default, nargs="?")
     parser.add_argument("--mode", choices=["canvas02", "protocol", "1", "serial"], default="canvas02")
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--tcg", action="store_true",
+                        help="Force software emulation for this boot, including Windows x86-64")
     parser.add_argument("--terminal", action="store_true")
     parser.add_argument("--network", action="store_true", help="Opt in to QEMU user-mode NAT")
     image = parser.add_mutually_exclusive_group()
@@ -380,7 +389,8 @@ def run(argv=None):
     launch = command(arch, disk, mode=args.mode, debug=args.debug, terminal=args.terminal,
                      network=args.network, resolution=resolution,
                      guest_cursor=args.guest_cursor, deepseek=args.deepseek,
-                     orbit=orbit, scene=args.scene, root=root, cpus=cpus, memory_mib=memory_mib)
+                     orbit=orbit, scene=args.scene, root=root, cpus=cpus, memory_mib=memory_mib,
+                     accelerate=not args.tcg)
     if args.deepseek:
         import deepseek
         return deepseek.start(PROJECT, launch)

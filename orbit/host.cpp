@@ -187,7 +187,7 @@ void Host::modifier(int key, bool down) {
                 (int(bool(heldMods & 48)) << 2);
 }
 
-bool Host::input(demo::UI& ui, const canvas::Input& ev) {
+bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
     using Raw = canvas::Input;
     if (ev.type == Raw::Cancel) { cancel(); return true; }
     const bool key = ev.type == Raw::Key || ev.type == Raw::KeyUp || ev.type == Raw::KeyRepeat;
@@ -205,6 +205,9 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev) {
         if (!focused || !visible || closing) return false;
         if (ev.value == KEY_ESC && (modifiers & 2)) { cancel(); return true; }
         if (written.ready) {
+            // A client frame or a local bridge change wakes tick(). Painting
+            // the old surface here delays the very frame the key requested.
+            redraw = false;
             route({ev.type == Raw::KeyUp ? Input::KeyUp : Input::KeyDown,
                    0, 0, ev.value, modifiers | (ev.type == Raw::KeyRepeat ? 8 : 0)});
         }
@@ -218,6 +221,12 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev) {
         if (ev.type == Raw::Down) cancel();
         return false;
     }
+    if (ev.type == Raw::Move && ui.hostCursor && capture == Capture::None &&
+        !written.scene && visible && written.ready &&
+        written.content.contains(ui.mx,ui.my) && written.content.contains(ev.x,ev.y) &&
+        !written.grip.contains(ui.mx,ui.my) && !written.grip.contains(ev.x,ev.y) &&
+        ui.hit(ui.mx,ui.my).action == "surface")
+        redraw = false;
     ui.mx = ev.x;
     ui.my = ev.y;
     if (closing) return true;
