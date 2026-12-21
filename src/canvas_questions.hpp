@@ -82,7 +82,7 @@ public:
 #ifdef SO_PEERPIDFD
             constexpr int peerPidfd=SO_PEERPIDFD;
 #else
-            constexpr int peerPidfd=77; // Linux arm64.
+            constexpr int peerPidfd=77; // Linux arm64 and x86-64.
 #endif
             int fd=-1;
             size=sizeof(fd);

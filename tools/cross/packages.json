@@ -1,0 +1,23 @@
+{
+  "aarch64/busybox-static-1.37.0-r34.apk": "7da9066dac6d32fd2f308b6f43940efa04c2b96efb139a9900fa322cb65b9363",
+  "aarch64/ca-certificates-bundle-20261020-r0.apk": "bdf6033710a251d8239f63236eacf40c84afdf8f7b25bb58d69a2c75202350e7",
+  "aarch64/linux-virt-6.18.69-r0.apk": "8b1d06f5c41b684a11a3886cda851a3a8edbf487cf1cad4c72cc0150333ce2f3",
+  "aarch64/openssl-dev-3.5.10-r0.apk": "cca45bccdb92c4c4d183ab18d2b4eb4413eaac4d22d41a9869c3b97cde53a493",
+  "aarch64/openssl-libs-static-3.5.10-r0.apk": "4c32e582d8f82c2ff63a9391bbe5a4110f9b904a2ea46bc67b4dd233c476d62b",
+  "aarch64/zlib-dev-1.4-r0.apk": "0a3a7a4f23f1bc853d8aad7ab892e73b9b81f103fa74b53d427966db729ff399",
+  "aarch64/zlib-static-1.4-r0.apk": "88b41ba28000b841781875939cec705cbf3e84e9d60762381b94fc31ea14cab3",
+  "x86_64/busybox-static-1.37.0-r34.apk": "60c7d4e8d9e4db18d4cc19c9765452c940697a39a75d1d540ce36688b24347dc",
+  "x86_64/ca-certificates-bundle-20261020-r0.apk": "a4c5de1bf37652cd98cbe71aec209512ae0508a964961957a6c9650f795e46c4",
+  "x86_64/e2fsprogs-1.47.3-r0.apk": "5fa751854da8d0c4f71602f682d3b4057b21a0751eb62b5ecfcfac6dff37f7ea",
+  "x86_64/e2fsprogs-libs-1.47.3-r0.apk": "f7b1578a16dc3c10e8602fda46757eef28b0ccc463a39199fb31f541d69cb0cc",
+  "x86_64/libblkid-2.41.6-r1.apk": "e8c829016f4b82f34500b05023060d5f1eb8f06e5affadb0a4427cc26dbb58df",
+  "x86_64/libcom_err-1.47.3-r0.apk": "74f16d0f39b2568062ea46d0d05dbac696d8d50c007f320448d4d6e9831cb316",
+  "x86_64/libeconf-0.8.3-r0.apk": "9a6c216b9c2bf4077bfc1ffe6986e3e69df301594b23764ed55f8003b89d2784",
+  "x86_64/libuuid-2.41.6-r1.apk": "e428f43397e863243f17aa85c5b1c3a99adfcb9277d2300b1df7759502db4b6c",
+  "x86_64/linux-virt-6.18.69-r0.apk": "9a9899fb55b1e21bdf20d726dc0e3461252cd29444d58fcf4b123bbd19f10992",
+  "x86_64/musl-1.2.5-r24.apk": "d49d703392f1a6d2fe822db1b57e61735063077e1ad846d5f40d79fe507ec727",
+  "x86_64/openssl-dev-3.5.10-r0.apk": "ad2e54646ab989797d787f2fc768fc41d1dddb6c54127b55be0085fae5d4971d",
+  "x86_64/openssl-libs-static-3.5.10-r0.apk": "0058d3593c1ac1dbe3461f401ec21db5be3d4090e7357c852f4f56153bbdfafc",
+  "x86_64/zlib-dev-1.4-r0.apk": "4531555c57b1208f0eaa8ef2eefcd2f53afc928d0794cce1c4989adfecf5198d",
+  "x86_64/zlib-static-1.4-r0.apk": "3ab561f1538672728a4f9e20018f3ee6e1107ba60fd593aedcb9d8cd3806d064"
+}

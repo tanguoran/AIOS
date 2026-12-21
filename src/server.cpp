@@ -35,14 +35,14 @@ bool nonblocking(int fd) {
 
 #ifdef __linux__
 bool protocol_runtime(int socket_fd, pid_t pid) {
-#if defined(SO_PEERPIDFD) || defined(__aarch64__)
+#if defined(SO_PEERPIDFD) || defined(__aarch64__) || defined(__x86_64__)
     if (!trusted_program(pid, "/usr/bin/aios-protocol")) return false;
 
     // Confirm that the socket's original peer is alive, excluding PID reuse.
 #if defined(SO_PEERPIDFD)
     constexpr int peer_pidfd = SO_PEERPIDFD;
 #else
-    constexpr int peer_pidfd = 77; // Linux 6.18 arm64 ABI, older libc headers.
+    constexpr int peer_pidfd = 77; // Linux arm64 and x86-64 ABI, older libc headers.
 #endif
     int fd = -1;
     socklen_t length = sizeof(fd);

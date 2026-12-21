@@ -14,7 +14,7 @@
 namespace ai {
 
 struct Boot {
-    bool network=false,compat=false;
+    bool network=false,compat=false,canvas02=false;
     std::string key;
     void load();
 };
@@ -49,6 +49,7 @@ private:
     Config cfg;
     IInferenceBackend& backend;
     const bool compat;
+    const bool networkEnabled;
     Request request;
     Result result;
     ContextEngine context;

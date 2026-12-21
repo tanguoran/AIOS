@@ -180,3 +180,7 @@ WPE 留在私有回环网络，在浏览进程切换根挂载前分离专用代�
 ## 0031　日常机沿用同一包和对象盘
 
 日常更新和启动共同使用固定的 Media A 包，显示名 AIOS。开发者在关机后执行 `make utm`，用户双击 `ai.command`。放弃按运行中实例数量选目标的做法，防止后续实验机改变启动路径。通过宿主锁、第二串口握手和第一串口状态回读防止重复开启。旧实验保留包，回归使用临时盘。见[记录 32](learning/32-daily-aios.md)。
+
+## 0032　Windows 原生工具链与双目标虚拟机
+
+Windows 上直接交叉编译 x86_64-linux-musl 和 aarch64-linux-musl 用户态，分别配套锁定的虚拟机内核与模块。QEMU 使用 TCG，开发主机无需 WSL。启动时可通过 `aios.canvas02=1` 单独选择可组合画布。原有 `aios.net=1` 仍控制网络和密钥通道。Windows 和 Mac 各自保管对象盘、密钥与编译产物。详见[记录 33](learning/33-windows-cross.md)。

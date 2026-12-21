@@ -1,5 +1,13 @@
 # AIOS 研发记录
 
+## 2026-12-21 · Windows 双架构开发包
+
+Windows x64 主机使用 Zig 0.14.1 交叉编译相同源码的 Core、Shell、Canvas 和 Protocol。使用原生 QEMU 11.2.0 的 TCG 分别启动 x86_64 q35 和 aarch64 virt。两者都使用 Alpine 提供的 Linux 6.18.69-0-virt 预编内核。可组合画布支持独立于网络的启动参数，保留原先 Mac 的启动行为。详见[记录 33](learning/33-windows-cross.md)。
+
+- 两套系统均进入 v0.0.6，串口确认 Core 与 Shell 使用独立 PID、UID 1000 客户端和可写存储，拒绝 admin。Canvas 0.2 在 1280 × 800 实际帧上通过指针打开、Esc 收起、离线时钟测试。冷启动 0.1 工作台读回同一测试对象并展开明细。临时联网机获得 DHCP 地址，云端关闭且未加载密钥。
+- 老版本 musl 头文件缺少 SO_PEERPIDFD 时，首轮 x86-64 画布出现 core=0。补齐 x86-64 与 ARM64 共用的套接字常量后复测为 core=1。串口突发写入会丢字，测试按字节发送。限制模式下 DHCP 不返回网关，联网测试改用正常 NAT 配置，未访问外部服务。
+- 两种架构均通过 GDB 的硬件断点，在 src/main.cpp 的 main 入口读到参数和源代码。Windows 已启动原生 x86-64 图形窗口。未在本机复跑 Mac 全套 make 回归、UTM、Orbit、WPE 或真实推理。两份 ZIP 留在本机，未上传。
+
 ## 2026-12-21 · 一台日常 AIOS
 
 UTM 只保留一台 **AIOS**。原 Media A 的包、UUID 和对象盘继续使用。已移除 15 个历史快捷方式并核实所有旧包和对象盘仍在。日常更新固定 `make utm`。Finder 双击 [ai.command](../ai.command) 实测从来宾关机到云端开启，重复执行保留会话。未发送模型请求。见[学习记录 32](learning/32-daily-aios.md)。

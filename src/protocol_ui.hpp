@@ -37,7 +37,7 @@ struct UI : canvas::Raster {
 #endif
     Workbench model;
     bool cloud=false,connected=false,enabled=false,working=false,typing=false,reading=false;
-    bool localReceipt=false;
+    bool localReceipt=false,offlineCanvas=false;
     string answer,draft,modelName;
     string contextInfo, destinationInfo, layoutInfo;
     bool layoutPending=false;
