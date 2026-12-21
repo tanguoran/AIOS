@@ -46,6 +46,21 @@ class OrbitLauncher(unittest.TestCase):
             cmd = vm.command(arch, self.root / "test.img", orbit="C", test_port=12345)
             self.assertEqual((cmd[cmd.index("-smp")+1], cmd[cmd.index("-m")+1]), ("2", "3072"))
 
+    def test_interactive_acceleration_and_explicit_software_mode(self):
+        for arch in vm.ARCHES:
+            self.install(arch)
+            for flags in ([], ["--orbit", "W"], ["--debug"], ["--tcg"], ["--orbit", "WA", "--tcg"]):
+                self.assertEqual(vm.run([arch, *flags]), 0)
+                cmd = self.launch.call_args.args[0]
+                fast = (os.name == "nt" and arch == "x86_64" and
+                        "--debug" not in flags and "--tcg" not in flags)
+                machine = cmd[cmd.index("-machine")+1]
+                self.assertEqual(machine.split("accel=")[1], "whpx:tcg" if fast else "tcg")
+            if os.name == "nt":
+                self.assertEqual(vm.run([arch, "--deepseek"]), 0)
+                cmd = self.deepseek.call_args.args[1]
+                self.assertEqual("whpx:tcg" in cmd[cmd.index("-machine")+1], arch == "x86_64")
+
     def test_invalid_local_resources_preserve_defaults_and_file(self):
         vm.state_dir().mkdir(parents=True)
         path = vm.state_dir() / "resources.ini"

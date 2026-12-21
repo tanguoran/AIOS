@@ -34,6 +34,8 @@ public:
 
     // Zero polls once, negative waits indefinitely. Keys include autorepeat.
     bool next(Input& ev, int timeoutMs);
+    // Inspect only events from the current evdev read. Never wait for a batch.
+    bool peek(Input& ev) const;
     // Advance only through adjacent motion reports already in the same read.
     void coalesceMoves(Input& move);
 #ifdef AIOS_ORBIT

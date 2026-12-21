@@ -34,7 +34,7 @@ int main(){
         }
         tab.web.visibility(app.visible());
         Input ev;
-        while(app.input(ev)){tab.browser.input(ev);dirty=true;}
+        while(app.input(ev))dirty|=tab.browser.input(ev);
         if(screen&&dirty&&app.visible()){
             tab.browser.draw(*screen,{0,0,screen->W,screen->H});
             // Publish a domain with its snapshot, never a draft URL or path.

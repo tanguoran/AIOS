@@ -15,6 +15,8 @@
 
 ## 双架构开发包验收
 
+输入响应验收使用 `tools/cross/input_latency.py`。记录实际加速器、分辨率和资源分配，分别核对输入框与地址栏的单键、连续输入、退格、清空及点击展开。把快速输入的最终像素与逐字参考画面对照，模型首字延迟单独衡量。
+
 Orbit 在 Windows 上单独运行 `.\AIOS.cmd orbit-release all`。两种架构均需在临时数据盘核对沙箱、真实 WebKit 页面交互、关闭回收、H.264 与 AAC 播放和 440 Hz 音轨。WebM 单列 VP9 和 Opus。另跑 `.\AIOS.cmd orbit-test-web all`，核对真实 HTTPS 和拒绝回环，WA/WB 在无授权时保持无导航。假凭据通道、真实模型布局、扬声器听感和 UTM 验收分别记录。
 
 对同一源码运行 `.\AIOS.cmd release all`，分别检查内核架构、用户态静态 ELF、原生画布首帧、输入、权限拒绝、对象跨冷启动恢复、DHCP 及正常关机。再运行 `.\AIOS.cmd check-debug all` 确认两套 Core 均可命中源代码断点。虚拟机覆盖不替代阶段 7 的实体板卡验收。见[记录 33](learning/33-windows-cross.md)。

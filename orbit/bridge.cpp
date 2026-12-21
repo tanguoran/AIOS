@@ -74,8 +74,7 @@ bool bridgeInput(const Input& ev){
     auto& b=bridge();
     if(!b.active)return false;
     if(ev.type==Input::Down||ev.type==Input::Wheel||ev.type==Input::KeyDown)++b.interaction;
-    if(b.tab.browser.ready())b.tab.browser.input(ev);
-    b.tab.dirty=true;
+    if(b.tab.browser.ready())b.tab.dirty|=b.tab.browser.input(ev);
     return true;
 }
 void bridgeSize(int w,int h,double scale){

@@ -10,6 +10,27 @@ from smoke import canvas
 import vm
 
 
+def frame(monitor):
+    """Capture RGB samples in memory only, with no screenshot on disk."""
+    import _winapi as win
+    import secrets
+    name = r"\\.\pipe\aios-orbit-" + secrets.token_hex(16)
+    width, height = monitor.width, monitor.height
+    capacity = width * height * 3 + 128
+    flags = win.PIPE_ACCESS_INBOUND | win.FILE_FLAG_FIRST_PIPE_INSTANCE
+    pipe = win.CreateNamedPipe(name, flags, 8, 1, 0, capacity, 0, 0)  # PIPE_REJECT_REMOTE_CLIENTS
+    try:
+        monitor.execute("screendump", filename=name)
+        raw, _ = win.ReadFile(pipe, capacity)
+    finally:
+        win.CloseHandle(pipe)
+    magic, dimensions, depth, rgb = raw.split(b"\n", 3)
+    expected = f"{width} {height}".encode()
+    if (magic, dimensions, depth) != (b"P6", expected, b"255") or len(rgb) != width*height*3:
+        raise RuntimeError("Invalid QEMU framebuffer")
+    return rgb
+
+
 class Serial:
     def __init__(self, process, path):
         self.process = process
@@ -37,7 +58,8 @@ class Serial:
 
 @contextmanager
 def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
-          logs=None, resolution=vm.DEFAULT_RESOLUTION):
+          logs=None, resolution=vm.DEFAULT_RESOLUTION, accelerate=False, resources=None,
+          host_cursor=False):
     root = vm.verify(arch, orbit=True)
     tag = f"orbit-{arch}-{mode}" + ("-scene" if scene else "")
     directory = Path(logs) if logs else Path("build/logs") / tag
@@ -50,7 +72,11 @@ def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
         listener.listen(1)
         listener.settimeout(30)
         args = vm.command(arch, disk, orbit=mode, scene=scene, audio_file=audio_file,
-                          resolution=resolution, test_port=listener.getsockname()[1], root=root)
+                          resolution=resolution, test_port=listener.getsockname()[1], root=root,
+                          accelerate=accelerate, cpus=resources[0] if resources else None,
+                          memory_mib=resources[1] if resources else None)
+        if host_cursor:
+            args[-1] += " aios.host_cursor=1"
         if initrd is not None:
             args[args.index("-initrd") + 1] = initrd
         with path.open("wb") as log, subprocess.Popen(

@@ -352,6 +352,12 @@ bool Display::present(const uint32_t* pixels) {
     return !failed;
 }
 
+bool Display::peek(Input& ev) const {
+    if (!state_ || state_->head == state_->tail) return false;
+    ev = state_->pending[state_->head];
+    return true;
+}
+
 void Display::coalesceMoves(Input& move) {
     if (!state_ || move.type != Input::Move) return;
     State& s = *state_;

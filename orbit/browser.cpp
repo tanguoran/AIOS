@@ -419,18 +419,19 @@ void Browser::key(const Input& event) {
     }
 }
 
-void Browser::input(const Input& event) {
-    if (!ready() || !pageRect().w) return;
+bool Browser::input(const Input& event) {
+    if (!ready() || !pageRect().w) return false;
     if (event.type == Input::Cancel || (event.type == Input::Focus && !event.value)) {
         cancel();
-        return;
+        return true;
     }
     if (event.type == Input::KeyDown || event.type == Input::KeyUp) {
         key(event);
-        return;
+        return event.type == Input::KeyDown;
     }
-    if (event.type == Input::Focus) return;
+    if (event.type == Input::Focus) return false;
     auto previous = hover_;
+    const bool held = held_ != Part::None;
     hover_ = hit(event.x, event.y);
     if (previous == Part::Page && hover_ != Part::Page && held_ != Part::Page)
         sendPage({Input::Cancel});
@@ -467,6 +468,7 @@ void Browser::input(const Input& event) {
         else if (released == Part::Page) sendPage(event);
         else if (released != Part::None && released == hover_) activate(released);
     } else if (event.type == Input::Wheel && hover_ == Part::Page) sendPage(event);
+    return event.type != Input::Move || held || previous != hover_;
 }
 
 } // namespace orbit
