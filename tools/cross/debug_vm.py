@@ -21,7 +21,7 @@ def debug(arch, program="aios-core", check=False, resolution=vm.DEFAULT_RESOLUTI
         disk = Path(tmp) / "objects.img"
         vm.provision(arch, disk)
         args = vm.command(arch, disk, mode="1" if program == "aios-canvas" else "canvas02",
-                          debug=True, resolution=resolution)
+                          debug=True, resolution=resolution, guest_cursor=check)
         if check:
             args[args.index("-display")+1] = "none"
             args[args.index("-serial")+1] = "null"

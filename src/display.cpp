@@ -352,6 +352,13 @@ bool Display::present(const uint32_t* pixels) {
     return !failed;
 }
 
+void Display::coalesceMoves(Input& move) {
+    if (!state_ || move.type != Input::Move) return;
+    State& s = *state_;
+    while (s.head < s.tail && s.pending[s.head].type == Input::Move)
+        move = s.pending[s.head++];
+}
+
 bool Display::next(Input& ev, int timeoutMs) {
 #ifdef AIOS_ORBIT
     return next(ev, timeoutMs, -1);

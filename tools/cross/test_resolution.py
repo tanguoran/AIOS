@@ -73,6 +73,20 @@ class ResolutionLauncher(unittest.TestCase):
                                       resolution=(1920, 1080))
                     self.assert_display(args, None if mode == "serial" else (1920, 1080))
 
+    def test_host_cursor_is_paired_with_windows_gtk(self):
+        for arch in vm.ARCHES:
+            for options in ({}, {"mode": "protocol"}, {"mode": "1"}, {"mode": "serial"},
+                            {"guest_cursor": True}, {"test_port": 12345}):
+                with self.subTest(arch=arch, options=options):
+                    args = vm.command(arch, self.root / "objects.img", **options)
+                    native = vm.os.name == "nt" and options in ({}, {"mode": "protocol"})
+                    kernel = args[args.index("-append") + 1].split()
+                    self.assertEqual("aios.host_cursor=1" in kernel, native)
+                    display = args[args.index("-display") + 1]
+                    self.assertEqual("show-cursor=on" in display.split(","), native)
+        self.check_run(["--guest-cursor"], vm.DEFAULT_RESOLUTION)
+        self.assertNotIn("aios.host_cursor=1", self.launch.call_args.args[0][-1])
+
     def test_default_save_override_reset(self):
         self.check_run([], (1280, 800))
         self.launch.reset_mock()

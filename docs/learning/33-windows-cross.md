@@ -41,6 +41,14 @@
 
 启动器用同一组宽高设置 VirtIO GPU 的 `xres`、`yres` 和 Linux 的 `video=宽x高-32`。来宾在 `src/display.cpp` 打开 `/dev/fb0`，用 `ioctl(FBIOGET_VSCREENINFO)` 获取实际像素尺寸。Canvas Protocol 在 `src/protocol_ui.cpp` 按宽度除以 160 和高度除以 100 的较小值换算 VU，等比居中。宽高比与 16∶10 不同会有边距。核对串口中的 `Protocol ready` 尺寸和 `build/logs` 中的截图。测试根据相同的换算点击输入球，并在光标之外检查输入框的出现与收起。
 
+### 鼠标跟手与点击定位
+
+Windows 上的 Canvas 0.2 和协议工作台由 QEMU 的 GTK 窗口显示系统指针。已打开的旧版要先正常关机，再双击 **AIOS.cmd**。保留原分辨率和 Windows 显示缩放。可先把指针移到底部输入球，看到“提问”后单击，再用 Esc 收起。右上角的问号可检查另一端的定位。
+
+图形启动器同时设置 `show-cursor=on` 和 `aios.host_cursor=1`。QEMU 把窗口内位置换成 VirtIO Tablet 绝对坐标，来宾 `src/display.cpp` 按 evdev 的轴范围换算到真实帧尺寸。Canvas 不再绘制第二个箭头。单次读取里相邻的移动报告可以合并，按下、释放、滚轮和键盘事件各自保留。空闲移动只在进入或离开控件时触发重绘，拖动预览、计时器和串口更新仍独立处理。
+
+若远程桌面看不到系统指针，可用 `.\AIOS.cmd run --guest-cursor` 临时恢复来宾绘制，也可在解压包使用 `python3 vm.py --guest-cursor`。旧版照片画布、Mac UTM 和非 Windows 后端维持原路径。更新源码后要同步构建来宾再运行，避免新版启动器配旧镜像时出现两个箭头。
+
 ### 离线操作和可选联网
 
 按 / 后键入 `show me the time` 并回车，可以看到原生东京时钟。它由项目已有的离线规则触发。使用 `--terminal` 时也可在串口发送 `ask show me the time`。输入 `status` 核对架构和对象盘，`ai status` 核对网络、云端开关和密钥状态。离线模式禁止载入模型密钥。

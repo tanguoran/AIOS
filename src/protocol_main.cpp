@@ -8,6 +8,7 @@
 #ifdef AIOS_ORBIT
 #include "host.hpp"
 #endif
+#include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <cstdio>
@@ -374,7 +375,12 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         bool input=display.next(e,100,app.fd());
 #else
         bool input=display.next(e,100);
+        // Preserve the first crossing of the drag threshold and every button
+        // edge. Later drag previews only need the freshest tablet position.
+        if(input&&ui.hostCursor&&(held.action!="drag"||ui.drag.owner))
+            display.coalesceMoves(e);
 #endif
+        bool redraw=input;
         auto before=ui.panel;
         bool toast=!s.notice.empty();
         auto minute=lastMinute;
@@ -420,6 +426,12 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         }else if(input){
             if(e.type==Input::Key)keyboard(e.value);
             else{
+                // The native pointer already moved. Repaint on hover changes,
+                // including clipped, overlapping and rounded hit regions.
+                if(ui.hostCursor&&e.type==Input::Move&&held.action.empty())
+                    redraw=std::any_of(ui.hits.begin(),ui.hits.end(),[&](const Hit& h){
+                        return h.contains(ui.mx,ui.my)!=h.contains(e.x,e.y);
+                    });
                 ui.mx=e.x;ui.my=e.y;
                 if(e.type==Input::Down) {
                     ui.focus.clear();ui.slider={};
@@ -462,7 +474,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         const bool tick=ui.liveSeconds&&second!=ui.secondsOfDay;
         if(!s.frameReady){
             if(Clock::now()<retryAt)continue;
-        }else if(!input&&!asked&&!changed&&!tick&&minute==lastMinute&&before==ui.panel&&toast==!s.notice.empty())continue;
+        }else if(!redraw&&!asked&&!changed&&!tick&&minute==lastMinute&&before==ui.panel&&toast==!s.notice.empty())continue;
         paint(display);
     }
 }
@@ -478,6 +490,7 @@ int main(){
     if(!questions.open())std::fputs("Questions unavailable\n",stderr);
     if(!display.open()||setgroups(0,nullptr)||setgid(1000)||setuid(1000))return 1;
     demo::UI ui(display.width(),display.height());
+    ui.hostCursor=boot.hostCursor;
     if(!ui.openType("/usr/share/aios/type.bin"))return 1;
     ai::CloudAPIBackend api;
     ai::Conversation chat(ui,boot,api);

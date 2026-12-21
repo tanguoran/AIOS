@@ -1044,7 +1044,7 @@ void UI::draw() {
     controls();
     if(cloud)cloudControls();
     overlay();
-    if(mx>=0&&my>=0) {
+    if(!hostCursor&&mx>=0&&my>=0) {
         for(int y=0;y<=px(2.1);y++){
             int edgeX=y*3/4, stop=std::min(edgeX,px(1.2)),start=std::max(0,y-px(1.5));
             for(int x=start;x<=stop;x++)dot(mx+x,my+y,x==start||x==stop?white:ink);

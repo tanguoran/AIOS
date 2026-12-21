@@ -54,6 +54,7 @@ void Boot::load(){
     auto args=" "+firstLine("/proc/cmdline")+" ";
     network=args.find(" aios.net=1 ")!=string::npos;
     canvas02=args.find(" aios.canvas02=1 ")!=string::npos;
+    hostCursor=args.find(" aios.host_cursor=1 ")!=string::npos;
     compat=args.find(" aios.canvas_policy=compat ")!=string::npos;
     if(!network)return;
     // Optional, root-only QEMU fw_cfg. Neither argv nor the rootfs contains a key.
