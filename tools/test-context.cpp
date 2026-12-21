@@ -192,6 +192,31 @@ void referencesAndVersions() {
     assert(e.anchor()==91 && !e.owns(91));
 }
 
+void movedWindow() {
+    ContextEngine e;
+    auto layout=sample();
+    layout["browser"]={{"state","visible"},{"protected",true},{"bounds",{29,18,117,72}}};
+    layout["views"]=Json::array({{{"ref","v1"},{"selected",true},{"protected",true},
+                                  {"bounds",{5,9,21,18}}}});
+    layout["positions"]={{"options",string(ContextEngine::budget,'x')}};
+    assert(e.begin("check",1,1));
+    assert(!e.prepare(layout,"initial",2).contains("layout"));
+    e.finish(3);
+    e.command("share once",4);
+    assert(e.begin("check",2,5));
+    auto out=e.prepare(layout,"initial",6);
+    assert(out["coverage"]=="partial"&&out.dump().size()<=ContextEngine::budget);
+    assert(out["layout"]["browser"]==layout["browser"]&&out["layout"]["views"]==layout["views"]);
+    layout["interaction"]=9;
+    layout["browser"]={{"state","hidden"},{"protected",true}};
+    assert(e.validate(layout)==Validity::Stale);
+    auto next=e.prepare(layout,"tool",7);
+    assert(next["layout"]["browser"]==layout["browser"]);
+    e.finish(8);
+    assert(e.begin("check",3,9));
+    assert(!e.prepare(layout,"initial",10).contains("layout"));
+}
+
 void lifetimes() {
     ContextEngine e;
     e.command("pref user density compact",1);
@@ -358,6 +383,7 @@ int main() {
     permissions();
     historyAndRecovery();
     referencesAndVersions();
+    movedWindow();
     lifetimes();
     interruptAndRegrant();
     limits();

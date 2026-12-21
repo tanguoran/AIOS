@@ -6,6 +6,7 @@
 namespace orbit {
 bool bridgeTick();
 bool bridgeReady();
+bool bridgeDiscover();
 int bridgeFd();
 void bridgePresented();
 void bridgeVisibility(bool visible);

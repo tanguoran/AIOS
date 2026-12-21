@@ -306,14 +306,18 @@ void Session::preview() {
 void Session::release() {
     s.runtime.busy(0);
     if(ui.cloud&&held.owner)ui.lastControlOwner=held.target?held.owner:0;
-    if(ui.cloud&&held.owner&&held.contains(ui.mx,ui.my))chat.point(held.owner);
-    if(ui.drag.owner){
+    if(ui.cloud&&held.owner&&!ui.drag.owner&&held.contains(ui.mx,ui.my))chat.point(held.owner);
+    if(const auto owner=ui.drag.owner){
         const auto target=ui.drag.target;
-        if(auto n=s.view.get(ui.drag.owner);n&&!n->pinned&&
+        if(auto n=s.view.get(owner);n&&!n->pinned&&
            (n->bounds.x!=target.x||n->bounds.y!=target.y)){
-            string name=ui.cloud?"view-"+std::to_string(n->id):n->name;
-            if(s.move(n->id,target.x,target.y))
+            string name=ui.cloud?"view-"+std::to_string(owner):n->name;
+            // The drop can be outside the old hit box. Keep the captured ID
+            // across move(), which replaces the view, and select only on success.
+            if(s.move(owner,target.x,target.y)){
+                if(ui.cloud)chat.point(owner);
                 std::fprintf(stderr,"CP move %s %d,%d\n",name.c_str(),target.x,target.y);
+            }
         }
     }else if(!held.action.empty()&&held.action!="drag"&&held.action!="slider"&&held.contains(ui.mx,ui.my)){
         auto current=ui.hit(ui.mx,ui.my);
@@ -486,10 +490,15 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
             }
             if(!s.notice.empty())noticeUntil=std::time(nullptr)+3;
         }
-        bool changed=chat.tick();
+        bool changed=false;
 #ifdef AIOS_ORBIT
-        changed|=app.tick(ui);
+        changed=app.tick(ui);
+        if(app.takePlacementChange()){
+            chat.surfaceChanged();
+            changed=true;
+        }
 #endif
+        changed|=chat.tick();
         if(port.tick(chat)){
             changed=true;
             ui.draft.clear();ui.typing=false;

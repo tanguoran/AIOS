@@ -1,9 +1,18 @@
 #include "presentation_plan.hpp"
+#include "board_query.hpp"
 #include <cassert>
 #include <cstdio>
 
 int main(){
     using namespace ai;
+    for(auto text:{"浏览器还在白板上吗？","你能看到我刚拖动的浏览器吗","你还能看到白板上的浏览器吗？","Where is Orbit?",
+                   "Is the browser still on the canvas?"})
+        assert(boardQuery(text)==BoardQuery::Browser);
+    for(auto text:{"白板上有什么？","目前画布上有哪些容器","What's on the whiteboard?"})
+        assert(boardQuery(text)==BoardQuery::Inventory);
+    for(auto text:{"打开浏览器","浏览器在哪里下载","浏览器里有什么","浏览器在哪，帮我打开网站",
+                   "Where is the browser toolbar?","Show me the browser history","Open orbit.example"})
+        assert(boardQuery(text)==BoardQuery::None);
     Intent intent;
     auto plan=PresentationPlan::make("东京在日本哪里",intent,42,false,true);
     assert(plan.anchor==42&&plan.schematic&&plan.primary&&intent.review&&plan.relation=="nearby");

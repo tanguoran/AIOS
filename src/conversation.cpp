@@ -7,6 +7,7 @@
 #include "workspace.hpp"
 #ifdef AIOS_ORBIT
 #include "bridge.hpp"
+#include "host.hpp"
 #endif
 
 #include <algorithm>
@@ -153,6 +154,9 @@ string Conversation::canvasCommand(const string& cmd){
         reply["display_revision"]=s.presentedRevision;
         reply["display_input"]=s.presentedInteraction;
         reply["adaptive_views"]=s.adaptedRoots.size();
+#ifdef AIOS_ORBIT
+        if(ui.appHost)reply["browser"]=browserWindow();
+#endif
         if(reply.dump().size()>1000){
             // Preserve a count of public nodes without exposing text or private descendants.
             Json types=Json::object(),roots=Json::array();
@@ -249,7 +253,17 @@ bool Conversation::isQuestion(const string& line){
 
 string Conversation::command(const string& line,demo::Questions* terminal){
 #ifdef AIOS_ORBIT
-    if(terminal&&line=="@orbit status")return orbit::bridgeStatus();
+    if(terminal&&line=="@orbit status"){
+        auto status=orbit::bridgeStatus();
+        if(ui.appHost){
+            const auto window=ui.appHost->window();
+            status+=" window="+window.state;
+            const auto b=window.bounds;
+            if(b.w)status+=" bounds="+std::to_string(b.x)+","+std::to_string(b.y)+","+
+                std::to_string(b.w)+","+std::to_string(b.h);
+        }
+        return status;
+    }
 #endif
     // A rejected or local question must not transfer consent to a later turn.
     const bool verify=terminal&&line.rfind("@verify-recovery ",0)==0;
@@ -313,7 +327,11 @@ string Conversation::command(const string& line,demo::Questions* terminal){
         return "Key loaded for "+cfg.endpoint+". Type ai on to enable.";
     }
     string text=line.substr(1);
+    if(line[0]=='?'&&ui.cloud&&!compat){
+        if(auto answer=boardAnswer(text);!answer.empty())return answer;
+    }
 #ifdef AIOS_ORBIT
+    if(ui.appHost&&ui.appHost->placing()&&isQuestion(line))return "Busy. Finish the current interaction first.";
     if(line[0]=='?' && (text=="帮我后退"||text=="帮我在浏览器后退"||
        text=="浏览器后退"||text=="go back in Orbit"||text=="go back in the browser"))
         return "Use Back in Orbit. AIOS cannot click inside the browser for you.";
@@ -425,6 +443,9 @@ string Conversation::command(const string& line,demo::Questions* terminal){
         return ui.proof(candidate,roots,effect,adapted,planning.schematic?current:string{});
     };
     assistance.active=[this]{
+#ifdef AIOS_ORBIT
+        if(ui.appHost&&ui.appHost->placing())return false;
+#endif
         return active()&&ui.enabled&&context.covered()&&attentionEpoch==startAttention&&
             !ui.model.runtime.captured()&&!ui.drag.owner&&!ui.reading&&ui.panel==demo::Panel::None;
     };
