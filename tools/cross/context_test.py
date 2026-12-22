@@ -1,5 +1,6 @@
 """Check actual WA HTTPS requests against a disposable loopback provider."""
 import argparse
+from collections import Counter
 import importlib.util
 import json
 import os
@@ -45,6 +46,23 @@ RECIPE_TITLE = "青椒肉丝"
 RECIPE_BOX = [122, 9, 36, 54]
 MEMO_BOX = [125, 69, 30, 13]
 RECIPE_STEPS = ("切肉丝", "切青椒", "腌肉", "热锅", "炒肉丝", "炒青椒", "调味")
+CONTENT = "show me a recipe of huiguorou in chinese"
+PARAGRAPHS = ["回锅肉", "五花肉切片，煸炒出油。"]
+# The first line forces wrapping beside Orbit. At full width this column
+# exceeds the area budget even with compact padding.
+CARD_LINES = ("五花肉蒜苗豆瓣酱姜片料酒豆豉甜面酱酱油葱段白糖花椒少许食用油准备好备用",
+              "洗净五花肉。", "加葱姜煮熟。", "放凉后切片。", "蒜苗切段。", "热锅放入肉片。",
+              "炒出油后放入豆瓣酱。", "炒出红油。", "加甜面酱和少许糖。", "放入蒜苗。", "翻炒均匀出锅。")
+FALSE_CLAIM = "I successfully displayed the recipe on the whiteboard."
+GIVE_UP = "I gave up trying to fit this card."
+LONG_LINE = "回锅肉"*18  # 54 Chinese characters, 162 UTF-8 bytes
+EXHAUSTED = ("inspect", "oversized", "oversized", "oversized", "oversized", "recover")
+CONTENT_STEPS = {
+    "oversized": EXHAUSTED,
+    "invalid": EXHAUSTED,
+    "no_apply": ("inspect", "claim", "recover"),
+    "card": ("inspect", "long_line", "oversized", "give_up", "corrected", "confirm"),
+}
 ORBIT = "Where is Orbit?"
 PLAN = "open Orbit"
 TOOLBAR = "change the layout"
@@ -60,6 +78,144 @@ TOOLBAR_REPLIES = {
     "left": "I moved the toolbar to the left.",
     "reject": "The layout request was rejected. Nothing changed.",
 }
+
+
+class ContentHandler(checks.ContextHandler):
+    """A failed drawing may request content once, with all tools withdrawn."""
+    @staticmethod
+    def column(lines):
+        children = [dict(type="title", text=PARAGRAPHS[0]), *(dict(type="text", text=s) for s in lines)]
+        return dict(type="column", children=children)
+
+    @staticmethod
+    def check_feedback(receipt, attempt, issue, available):
+        feedback = receipt["feedback"]
+        require(receipt["status"] == "rejected" and feedback["committed"] is False and feedback["attempt"] == attempt
+                and feedback["retries_left"] == 4-attempt and feedback["issue"] == issue
+                and "draft-line" not in str(receipt) and LONG_LINE not in str(receipt),
+                "Wrong rejection feedback, retry budget or leaked draft")
+        if issue == "invalid_request":
+            require(receipt["error"] == issue and receipt["field"] == "text" and receipt["op_index"] == 0,
+                    "Missing text field diagnostic on the first creation")
+        else:
+            fit = receipt["draft_fit"]
+            require(receipt["issue"] == issue and receipt["action"] and fit["fits"] is False
+                    and fit["available_vu"] == available and fit["excess_h"] == fit["measured_vu"][1]-available[1] > 0,
+                    "Missing size diagnostic or correction hint")
+
+    def decide(self, prompt, projection):
+        require(prompt == CONTENT and projection["board"]["revision"] == 0,
+                "Unexpected recipe prompt or starting scene")
+        fit = projection["board"]["fit"]
+        # Orbit leaves a 38 VU wide stationary slot to the right. Width
+        # and height must describe the same usable rectangle.
+        require(fit["stationary_vu"] == [38, 56] and fit["nodes_left"] == 24 and fit["marks_left"] == 1024
+                and fit["area_left"] >= 38*56 and fit["text_bytes"] == 160 and fit["body_rows"] > 0
+                and 0 < fit["title_cjk"] <= fit["body_cjk_per_row"] < len(CARD_LINES[0]),
+                "Decision missing measured space or Chinese line budgets")
+        self.server.fixture.content_fit = fit
+        return {"action": "canvas", "goal": "default"}
+
+    def execute(self, prompt, tools, request, ctx):
+        test = self.server.fixture
+        case = test.content_case
+        step = len(test.events) - test.content_start
+        stages = CONTENT_STEPS[case]
+        require(prompt == CONTENT and step < len(stages), "Repeated recipe request")
+        stage = stages[step]
+        messages = request["messages"]
+        system = messages[0]["content"]
+        names = {entry["function"]["name"] for entry in request.get("tools", [])}
+        phase = "final" if stage in ("recover", "confirm") else "initial" if not step else "tool"
+        require(ctx["phase"] == phase and ctx["coverage"] == "board" and
+                "task" not in ctx and "layout" not in ctx, "Wrong recipe phase or scope")
+        board = ctx["board"]
+        rows = {w.get("title"): w for w in board["windows"]}
+        committed = stage == "confirm"
+        require(board["frame_ready"] and board["complete"] and board["revision"] == int(committed)
+                and len(rows) == len(board["windows"]) == 1 + int(committed)
+                and rows["Orbit"]["bounds"] == test.orbit_bounds and rows["Orbit"]["protected"],
+                "Unexpected recipe scene or Orbit moved")
+        if phase != "final":
+            require(board.get("fit") == test.content_fit, "Capacity changed before any recipe commit")
+        require(all(line not in system for line in CARD_LINES) and GIVE_UP not in str(messages),
+                "Draft text entered the system context or the discarded answer was replayed")
+        require(system.count("[AIOS revise]") == int(stage == "corrected"),
+                "Missing or repeated background correction after the premature answer")
+        require(system.count("[AIOS text recovery]") == int(stage == "recover") and
+                ("response_format" in request) == (stage == "recover"),
+                "Missing or repeated structured text recovery")
+        call = None
+        if stage == "recover":
+            reason = "no_apply" if case == "no_apply" else "size_limit"
+            require(request["response_format"] == {"type": "json_object"} and not request.get("tools")
+                    and not tools and reason in system and messages[1:] == [{"role": "user", "content": CONTENT}]
+                    and all(value not in system for value in (CONTENT, FALSE_CLAIM, "draft-line", "[AIOS knowledge]")),
+                    "Text recovery exposed tools, old messages or a discarded draft")
+            answer = FALSE_CLAIM if case == "invalid" else json.dumps({"paragraphs": PARAGRAPHS}, ensure_ascii=False)
+        elif stage == "inspect":
+            require(not tools and "canvas_inspect" in names, "Missing initial recipe inspection")
+            schema = next(t["function"]["parameters"] for t in request["tools"]
+                          if t["function"]["name"] == "canvas_inspect")
+            require("draft" in schema["properties"] and "draft" not in schema.get("required", []),
+                    "Read-only draft measurement was not advertised as optional")
+            call = "canvas_inspect", {"draft": self.column(CARD_LINES)} if case == "card" else {}
+        else:
+            attempts = sum(s in ("long_line", "oversized", "corrected") for s in stages[:step])
+            require([t["tool_call_id"] for t in tools] == ["call_canvas_inspect"] + ["call_canvas_apply"]*attempts,
+                    "Missing recipe receipt or repeated tool")
+            inspected = json.loads(tools[0]["content"])
+            require(inspected["status"] == "ok" and inspected["scene_rev"] == 0 and not inspected["ai_nodes"]
+                    and inspected["layout"] == "fit" and inspected["options"]
+                    and all(slot["revision"] == 0 for slot in inspected["options"])
+                    and all(inspected[k] == test.content_fit[k] for k in ("nodes_left", "area_left", "marks_left")),
+                    "Default inspection lost placement options, changed the scene or misstated the budget")
+            if case == "card":
+                fit = inspected["draft_fit"]
+                require(fit["fits"] is True and fit["available_vu"] == test.content_fit["stationary_vu"]
+                        and len(fit["measured_vu"]) == 2 and fit["excess_h"] == 0
+                        and all(0 < n <= limit for n, limit in zip(fit["measured_vu"], fit["available_vu"]))
+                        and len(fit["child_heights_vu"]) == 1+len(CARD_LINES) and fit["child_heights_vu"][1] == 6
+                        and all(line not in str(inspected) for line in (PARAGRAPHS[0], *CARD_LINES)),
+                        "Incorrect draft wrapping, dimensions or echoed text")
+            else:
+                require("draft_fit" not in inspected, "Draft measurement returned without a draft")
+            if attempts and not committed:
+                require("canvas_apply" in names and names <= {"canvas_inspect", "canvas_discover", "canvas_apply"},
+                        "Correction lost the write opportunity or regained unrelated tools")
+                issue = "invalid_request" if case == "card" and attempts == 1 else "size_limit"
+                self.check_feedback(json.loads(tools[-1]["content"]), attempts, issue, test.content_fit["stationary_vu"])
+            if stage == "claim":
+                answer = FALSE_CLAIM
+            elif stage == "give_up":
+                answer = GIVE_UP
+            elif stage == "confirm":
+                receipt = json.loads(tools[-1]["content"])
+                card = rows[PARAGRAPHS[0]]
+                require(not names and receipt["status"] == "committed" and receipt["scene_rev"] == 1
+                        and card["role"] == "content" and not card.get("obscured")
+                        and card["bounds"][2:] == inspected["draft_fit"]["measured_vu"],
+                        "Missing committed card or another write opportunity")
+                test.card_bounds = card["bounds"]
+                answer = "菜谱已显示。"
+            else:
+                require("canvas_apply" in names, "Recipe composition unavailable")
+                # Each revision is distinct. Even 17 short rows exceed 56 VU.
+                if stage == "oversized":
+                    lines = [f"draft-line {n}" for n in range(20-attempts)]
+                else:
+                    lines = [LONG_LINE] if stage == "long_line" else CARD_LINES
+                node = self.column(lines)
+                call = "canvas_apply", dict(base_rev=inspected["scene_rev"], viewport_rev=inspected["viewport_rev"],
+                                            catalog_rev=inspected["catalog_rev"], ops=[dict(kind="create", node=node)])
+        test.events.append(stage)
+        self.headers_for(200, "text/event-stream")
+        if call:
+            self.call(*call)
+            self.event({}, "tool_calls")
+        else:
+            self.event({"content": answer}, "stop")
+        self.wfile.write(b"data: [DONE]\n\n")
 
 
 class BoardHandler(checks.ContextHandler):
@@ -917,6 +1073,17 @@ def window_pixels(monitor, rgb, bounds):
     return b"".join(rgb[(row*monitor.width + x)*3:(row*monitor.width + x+w)*3] for row in range(y, y+h))
 
 
+def scene_summary(scene):
+    # Larger serial replies retain type counts and up to three root boxes.
+    if scene.get("truncated"):
+        counts = scene["public_types"]
+        bounds = scene["root_bounds"]
+    else:
+        counts = Counter(node["type"] for node in scene["ai_nodes"])
+        bounds = [node["bounds"] for node in scene["ai_nodes"] if node["parent"] == 0]
+    return counts, {tuple(b[k] for k in ("x", "y", "w", "h")) for b in bounds}
+
+
 def keyboard_dismiss(run, monitor, fixture, question, covered=None):
     start = len(fixture.events)
     monitor.key("slash")
@@ -1101,20 +1268,10 @@ def check_dismiss_clocks(console, monitor, fixture):
     run("ai status", "last_requests=4", "last_tools=3", "last_applies=1", "last_commits=1",
         "last_apply=committed", "presentation=shown evidence=verified matched=2")
     created = inspect_canvas(run)
-    # Larger serial inspections replace ai_nodes with counts and up to three root boxes.
-    def summary(scene):
-        if scene.get("truncated"):
-            count = sum(scene["public_types"].values())
-            bounds = scene["root_bounds"]
-        else:
-            count = len(scene["ai_nodes"])
-            bounds = [n["bounds"] for n in scene["ai_nodes"] if n["parent"] == 0]
-        return count, {tuple(b[k] for k in ("x", "y", "w", "h")) for b in bounds}
-
-    old_count, old_boxes = summary(after)
-    count, current_boxes = summary(created)
+    old_types, old_boxes = scene_summary(after)
+    types, current_boxes = scene_summary(created)
     boxes = current_boxes - old_boxes
-    require(created["scene_rev"] == fixture.create_revision + 1 and count == old_count + 6 and
+    require(created["scene_rev"] == fixture.create_revision + 1 and sum(types.values()) == sum(old_types.values()) + 6 and
             old_boxes < current_boxes and
             len(boxes) == 2 and boxes == fixture.created_boxes and created["browser"] == after["browser"]
             and titles(frame(monitor))[0] == visible[0], "Partial creation or changed recipe and Orbit")
@@ -1258,9 +1415,79 @@ def check_clock(console, monitor, fixture):
             "Unexpected clock provider traffic")
 
 
-def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False):
+def check_content(console, monitor, fixture):
+    run = console.command
+    run("ai on", "Cloud on:")
+    run("ai context default", "Default context policy restored.")
+    before = inspect_canvas(run)
+    require(before["scene_rev"] == 0 and not before["ai_nodes"] and
+            before["browser"] == dict(state="visible", bounds=[2, 12, 117, 72], protected=True),
+            "Expected an empty WA canvas next to Orbit")
+    fixture.orbit_bounds = before["browser"]["bounds"]
+    monitor.move(16, 16)
+    for case, steps in CONTENT_STEPS.items():
+        fixture.content_case = case
+        fixture.content_start = len(fixture.events)
+        response = run("ask " + CONTENT, "[canvas_inspect ok]")
+        require(not fixture.errors and tuple(fixture.events[fixture.content_start:]) == steps,
+                "Unexpected text recovery sequence")
+        require(all(token.encode() not in response for token in (FALSE_CLAIM, GIVE_UP, LONG_LINE, "paragraphs", "draft-line")),
+                "Untrusted success, discarded answer, raw JSON or draft reached the user")
+        commits = int(case == "card")
+        rejected = steps.count("oversized") + steps.count("long_line")
+        attempts = commits + rejected
+        require(response.count(b"[canvas_apply rejected]") == rejected
+                and response.count(b"[size_limit]") == steps.count("oversized")
+                and response.count(b"[invalid_request]") == steps.count("long_line")
+                and response.count(b"[canvas_apply committed]") == commits, "Unexpected drawing or retry")
+        status = run("ai status", "action=canvas", "decisions=1", f"last_requests={1+len(steps)}",
+                     f"last_tools={1+attempts}", f"last_applies={attempts}", f"last_commits={commits}",
+                     f"preflights={int(case == 'card')}", "first_apply=rejected" if attempts else "first_apply=none",
+                     f"blocked_applies={rejected}", f"feedback_rounds={min(3, rejected)}")
+        after = inspect_canvas(run)
+        if not commits:
+            reason = b"size_limit" if rejected else b"no_apply"
+            require(after == before and b"presentation=not_submitted" in status and b"evidence=" + reason in status,
+                    "Failed content request changed the scene or lost its reason")
+            if case == "invalid":
+                require(b"text_recovery=failed" in status and b"local_receipt=1" in status,
+                        "Ordinary prose was accepted as structured content")
+            else:
+                require(b"text_recovery=shown" in status and b"local_receipt=0" in status
+                        and all(response.count(line.encode()) == 1 for line in PARAGRAPHS),
+                        "Valid cloud paragraphs lost or duplicated after a failed drawing")
+            continue
+        types, roots = scene_summary(after)
+        require(b"presentation=shown evidence=verified" in status and b"text_recovery=shown" not in status
+                and after["scene_rev"] == 1 and after["browser"] == before["browser"]
+                and types == {"column": 1, "text": 1+len(CARD_LINES)}, "Missing narrow card or changed Orbit")
+        x, y, w, h = fixture.card_bounds
+        require(roots == {tuple(fixture.card_bounds)} and x >= fixture.orbit_bounds[0]+fixture.orbit_bounds[2]
+                and x+w <= 160 and y+h <= 100, "Wrong card bounds or overlap with Orbit")
+        # At 8 px/VU two wrapped 16 px lines have 24 px centre spacing.
+        # Count visible text bands, bridging short gaps inside the glyphs.
+        pixels = window_pixels(monitor, frame(monitor), fixture.card_bounds)
+        stride = w*8*3
+        bands = []
+        previous = -10
+        for row in range(h*8):
+            ink = sum(channel < 190 for channel in pixels[row*stride:(row+1)*stride:3])
+            if ink < 5:
+                continue
+            if row-previous > 5:
+                bands.append(0)
+            bands[-1] += ink
+            previous = row
+        require(len(bands) == len(CARD_LINES)+2 and min(bands) > 24,
+                "Missing heading, wrapped ingredient line or distinct recipe steps")
+    run("ai orbit status", "actions=0", "document=0", "shown_document=0")
+    run("ai off", "Key and history cleared.")
+    run("ai status", "cloud=off key=missing")
+
+
+def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False, content=False):
     with tempfile.TemporaryDirectory(dir="build") as tmp, Fixture(Path(tmp)) as fixture:
-        fixture.http.RequestHandlerClass = BoardHandler
+        fixture.http.RequestHandlerClass = ContentHandler if content else BoardHandler
         fixture.clock_case = clock
         fixture.dismiss = dismiss
         fixture.edit = edit
@@ -1270,7 +1497,7 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False):
         initrd = checks.cloud.test_initrd(Path(tmp), fixture.ca)
         with guest(arch, "WA", initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
             console = Console(serial, fixture)
-            if clock or dismiss or edit or recipe:
+            if clock or dismiss or edit or recipe or content:
                 console.wait(0, b"Protocol ready 1280x800 uid=1000", b"AIOS: eth0 ready ip=",
                              checks.cloud.PROMPT, timeout=40)
                 console.command(f"ai endpoint https://10.0.2.2:{fixture.port}", "Endpoint changed.")
@@ -1278,7 +1505,9 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False):
                 checks.exercise(console, fixture)
             console.wait(console.send("ai key"), b"API key (hidden, session only): ")
             console.wait(console.send(fixture.key), b"Key loaded for ", b"AIOS > ")
-            if recipe:
+            if content:
+                check_content(console, monitor, fixture)
+            elif recipe:
                 check_recipe(console, monitor, fixture)
             elif edit:
                 check_edits(console, monitor, fixture)
@@ -1288,11 +1517,14 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False):
                 check_clock(console, monitor, fixture)
             else:
                 board(console, monitor, fixture)
-            decisions = 10 if recipe else 6 if edit else 7 if dismiss else 1 if clock else 30
+            decisions = (len(CONTENT_STEPS) if content else 10 if recipe else 6 if edit else 7 if dismiss
+                         else 1 if clock else 30)
             require(fixture.pending is None and len(fixture.decisions) == decisions and
                     len(fixture.snapshots) == decisions + len(fixture.events),
                     "Skipped or repeated decision or execution request")
-    if recipe:
+    if content:
+        print("PASS", arch, "WA mock HTTPS, draft fit, bounded revisions, structured text recovery and narrow Chinese card")
+    elif recipe:
         print("PASS", arch, "WA mock HTTPS, multilingual dismissal, invalid decision, local switch and keyboard")
     elif edit:
         print("PASS", arch, "WA mock HTTPS, Orbit deselection, dragged text and clock edits, stale alias, batch and removal")
@@ -1304,7 +1536,9 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False):
         print("PASS", arch, "WA mock HTTPS, 30 decisions and 35 execution requests, dismissal and relayout")
 
 
-def test(arch, clock_only=False, dismiss_only=False, edit_only=False, recipe_only=False):
+def test(arch, clock_only=False, dismiss_only=False, edit_only=False, recipe_only=False, content_only=False):
+    if content_only:
+        return run_guest(arch, content=True)
     if recipe_only:
         return run_guest(arch, recipe=True)
     if edit_only:
@@ -1316,6 +1550,7 @@ def test(arch, clock_only=False, dismiss_only=False, edit_only=False, recipe_onl
         run_guest(arch, dismiss=True)
         run_guest(arch, edit=True)
         run_guest(arch, recipe=True)
+        run_guest(arch, content=True)
     for case in CLOCK_STEPS:
         run_guest(arch, clock=case)
 
@@ -1328,9 +1563,10 @@ if __name__ == "__main__":
     group.add_argument("--dismiss-only", action="store_true", help="Run only batch clock dismissal and creation")
     group.add_argument("--edit-only", action="store_true", help="Run only in-place editing and short text removal")
     group.add_argument("--recipe-only", action="store_true", help="Run only the interactive recipe removal test")
+    group.add_argument("--content-only", action="store_true", help="Run only draft, revision and text recovery tests")
     args = parser.parse_args()
     openssl = vm.PROJECT / ".cache/win/debug/mingw64/bin"
     if (openssl / "openssl.exe").is_file():
         os.environ["PATH"] = str(openssl) + os.pathsep + os.environ["PATH"]
     for target in vm.ARCHES if args.arch == "all" else (args.arch,):
-        test(target, args.clock_only, args.dismiss_only, args.edit_only, args.recipe_only)
+        test(target, args.clock_only, args.dismiss_only, args.edit_only, args.recipe_only, args.content_only)

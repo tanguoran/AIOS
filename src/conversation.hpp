@@ -136,5 +136,7 @@ private:
     void finish(const std::string&);
     const char* dispatchCalls();
     bool review();
+    bool recoverContent();
+    bool canRevise();
 };
 } // namespace ai

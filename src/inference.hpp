@@ -55,6 +55,7 @@ public:
 
 bool validEndpoint(const std::string&);
 bool validModel(const std::string&);
+bool deepSeekThinking(const Config&);
 // Unauthenticated GET /models. HTTP 401 also confirms the verified TLS path.
 Result probe(const Config&, const std::atomic_bool& cancel);
 

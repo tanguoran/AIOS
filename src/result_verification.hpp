@@ -202,6 +202,21 @@ struct ResultVerification {
         }else if(refused&&commits)decide("partial",lastRefusal);
         else decide(reuse?"reused":"shown","verified");
     }
+    // A failure to lay out new written content can still yield a cloud
+    // answer. A denied operation, stale state or pending approval cannot.
+    std::string contentNotice() const {
+        if(commits||existing.root)return {};
+        if(!attempts)return "未收到画布操作";
+        if(lastRefusal=="size_limit")return "卡片尺寸超限";
+        if(lastRefusal=="area_limit"||lastRefusal=="continuous_space"||lastRefusal=="layout_unsatisfied")
+            return "画布空间不足";
+        if(lastRefusal=="node_limit")return "组件数量超限";
+        if(lastRefusal=="invalid_request")return "卡片格式有误";
+        if(lastRefusal=="missing_glyph")return "部分文字无法显示";
+        if(lastRefusal=="text_clipped"||lastRefusal=="text_overlap"||lastRefusal=="text_overflow"||
+           lastRefusal=="text_contrast"||lastRefusal=="label_obscured")return "文字排版未通过检查";
+        return {};
+    }
     std::string feedback() const {
         if(outcome=="pending")return commits?"画布更新已提交，正在确认显示。":"正在确认原有视图。";
         if(outcome=="unconfirmed")return commits?"更新已提交，暂时无法确认显示。":"暂时无法确认原有视图。";
@@ -223,6 +238,7 @@ struct ResultVerification {
                 return "方位示意不够清晰，本次未提交，原有画面已保留。";
             if(reason=="text_overlap"||reason=="label_obscured"||reason=="text_clipped")
                 return "文字有遮挡或超出边界，本次未提交，原有画面已保留。";
+            if(auto notice=contentNotice();!notice.empty())return notice+"，本次画布更新未提交。";
             return "本次画布更新未提交，原有画面已保留。";
         }
         if(outcome=="shown"||outcome=="reused"){

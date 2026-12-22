@@ -70,7 +70,7 @@ class Prefabs {
     }
     // Reserve the expansion marker and alpha-renamed local identifiers. Check
     // even unbound slots, so a nested child cannot forge a private boundary.
-    static bool clean(const J& j, unsigned depth = 0) {
+    static bool clean(const J& j, unsigned depth = 0, const char** field = nullptr) {
         if (depth > 48 || j.is_discarded() || j.is_binary()) return false;
         if (j.is_number()) return finite(j);
         if (j.is_string()) {
@@ -81,8 +81,11 @@ class Prefabs {
             for (const auto& p : j.items()) {
                 if (p.key().size() > 80 || !aios::valid_text(p.key()) ||
                     p.key() == "_prefab" || p.key().compare(0, 3, "_pf") == 0 ||
-                    (p.key() == "target" && str(j, "target").compare(0, 3, "_pf") == 0) ||
-                    !clean(p.value(), depth + 1)) return false;
+                    (p.key() == "target" && str(j, "target").compare(0, 3, "_pf") == 0)) return false;
+                if(!clean(p.value(), depth + 1, field)){
+                    if(field&&p.key()=="text"&&p.value().is_string())*field="text";
+                    return false;
+                }
             }
         }
         return true;
@@ -506,9 +509,9 @@ public:
     // Task-local only. No model-facing method can register another provider.
     bool define(const J& defs, S& error) { return add("local", defs, error); }
     bool used(const S& ref) const { return instantiated.count(ref) != 0; }
-    bool expand(J& node, S& error) const {
+    bool expand(J& node, S& error, const char** field=nullptr) const {
         error.clear();
-        if (!clean(node)) return fail(error);
+        if (!clean(node,0,field)) return fail(error);
         auto candidate = node;
         Expansion pass{entries, error};
         if (!pass.expand(candidate)) return false;

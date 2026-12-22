@@ -234,7 +234,8 @@ struct Planner {
 
     // Maximum stationary height for each outer width, on the placement grid.
     // Keep this private geometry independent of the slots shared with a model.
-    std::array<int,maxWidth+1> stationaryHeights()const{
+    using Heights=std::array<int,maxWidth+1>;
+    Heights stationaryHeights()const{
         const int budget=std::min(maxFootprint,remaining());
         std::array<int,maxWidth+1> height{};
         for(int y=top;y+4<=end;y+=step)for(int x=gridX;x+8<=right;x+=step){
@@ -256,13 +257,28 @@ struct Planner {
         return height;
     }
 
-    int narrowerWidth(Box b)const{
-        if(!legalSize(b))return 0;
+    // A single witnessed envelope. Independent maxima for width and height
+    // could describe a rectangle that doesn't exist on the board.
+    Box stationarySlot()const{
+        Box best{};
+        if(nodes>=24)return best;
         const auto heights=stationaryHeights();
-        int width=b.w-1;
-        while(width>=8&&heights[width]<b.h)--width;
-        // Avoid squeezing a wide composition into a sliver.
-        return width>=8&&width*2>=b.w?width:0;
+        for(int w=8;w<=maxWidth;++w){
+            const int h=heights[w];
+            if(w*h>best.w*best.h)best={0,0,w,h};
+        }
+        return best;
+    }
+
+    // The first measurement may itself be over budget. Use it as a hint,
+    // never as permission to bypass the size and placement checks on retry.
+    static int narrowerWidth(const Heights& heights,int original,int previous,int measuredHeight){
+        if(previous<=8||measuredHeight<4)return 0;
+        const int wanted=std::min(measuredHeight,maxHeight);
+        // Use the initial width for the floor even after several wraps.
+        for(int w=std::min(previous-1,maxWidth);w>=8&&w*2>=original;--w)
+            if(heights[w]>=wanted)return w;
+        return 0;
     }
 
     std::vector<Placement> options()const{

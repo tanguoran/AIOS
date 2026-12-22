@@ -161,6 +161,97 @@ void checkNarrowLayout(demo::UI& ui) {
     check({2,12,137,72},0);  // Leave a very thin strip unused.
 }
 
+void checkNarrowText(demo::UI& ui){
+    using namespace ai::layout;
+    // At 2 VU per glyph the long line fits a full-width compact column.
+    // Its wrapped height changes the feasible width on a crowded board.
+    const string line="五花肉蒜苗豆瓣酱姜片料酒豆豉甜面酱酱油葱段白糖花椒少许食用油准备好备用";
+    assert(ui.textWidthVU(line,2)==70);
+    Json children=Json::array({{{"type","title"},{"text","回锅肉"}},{{"type","text"},{"text",line}}});
+    for(auto text:{"清洗五花肉切大块备用","锅中凉水放肉和姜片葱段","肉煮到筷子能轻松穿透",
+                   "捞出晾凉切成薄片","蒜苗切段分开根和叶","热锅放肉片煸炒出油","将肥肉煸出灯盏窝",
+                   "锅边放豆瓣酱炒出红油","放入甜面酱豆豉和白糖","先放蒜苗根再放叶","翻炒均匀即可装盘"})
+        children.push_back({{"type","text"},{"text",text}});
+    auto check=[&](std::vector<cp::Box> exclusions,int expectedHeight){
+        demo::Workbench s;
+        ai::Assistance a;
+        a.layout.direct=true;
+        a.layout.exclusions=exclusions;
+        a.layout.shareGeometry=false;
+        a.active=[](){return true;};
+        const int budget=Planner(s,a).remaining();
+        int proofs=0,measurements=0;
+        std::vector<int> narrow;
+        a.measure=[&](cp::Node& node,int pass,int width){
+            ++measurements;
+            auto result=ai::assist::layout(node,ui,{0,6,160,94},false,pass,width);
+            if(pass==1){
+                if(width!=maxWidth)narrow.push_back(width);
+                else if(children.size()==13){
+                    assert(result=="assist_budget"&&node.box.w==72&&node.box.h==53);
+                }else{
+                    assert(result.empty()&&node.box.w==72&&node.box.h==45&&72*45>budget);
+                }
+            }
+            return result;
+        };
+        a.proof=[&](const auto& candidate,const auto& roots,const auto& adapted){
+            ++proofs;
+            assert(!s.view.revision&&roots.size()==1&&roots==adapted);
+            return ui.proof(candidate,roots,false,adapted);
+        };
+        const auto mode=Presentation::Compose;
+        auto info=ai::execute(s,"canvas_inspect",Json::object(),{},mode,&a);
+        assert(!info.contains("options")&&!info.contains("occupied"));
+        Json node={{"type","column"},{"gap",1},{"children",children}};
+        if(expectedHeight==56){
+            Json probe={{"draft",node}};
+            auto hidden=ai::execute(s,"canvas_inspect",probe,{},mode,&a);
+            assert(hidden.at("draft_fit").at("error")=="measurement_unavailable");
+            a.layout.shareGeometry=true;
+            const auto next=s.next;
+            auto measure=[&](){
+                auto receipt=ai::execute(s,"canvas_inspect",probe,{},mode,&a);
+                assert(receipt.at("status")=="ok"&&receipt.dump().find("五花肉")==string::npos);
+                assert(!s.view.revision&&s.next==next&&!proofs&&!a.corrections&&!a.created);
+                return receipt.at("draft_fit");
+            };
+            auto fit=measure();
+            assert(fit.at("fits")==true&&fit.at("available_vu")==Json::array({38,56}));
+            assert(fit.at("measured_vu")==Json::array({38,56})&&fit.at("child_heights_vu")[1]==6);
+            probe["draft"]["children"].push_back({{"type","text"},{"text","多出一行"}});
+            auto tooLarge=measure();
+            assert(tooLarge.at("fits")==false&&tooLarge.at("excess_h")==4);
+            probe["draft"]["children"][1]["text"]="换\n行";
+            assert(measure().at("field")=="text");
+            a.layout.shareGeometry=false;
+            measurements=0;
+            narrow.clear();
+        }
+        Json op={{"kind","create"},{"node",node}};
+        Json args={{"base_rev",0},{"viewport_rev",1},{"catalog_rev",1},{"ops",Json::array({op})}};
+        auto reply=ai::execute(s,"canvas_apply",args,{},mode,&a);
+        assert(measurements<=15&&!narrow.empty()&&!reply.contains("bounds")&&a.shiftedRoots.empty());
+        if(!expectedHeight){
+            assert(reply.at("status")!="committed"&&!s.view.revision&&!proofs&&s.aiRoots.empty());
+            return;
+        }
+        assert(reply.at("status")=="committed"&&reply.at("layout_pass")==1&&proofs==1);
+        assert(s.view.revision==1&&s.aiRoots.size()==1&&narrow.back()==38);
+        if(children.size()==11)assert(narrow.size()==2&&narrow.front()==41);
+        const auto& root=s.view.root.children.front();
+        auto box=root.bounds;
+        assert(onGrid(box)&&box.w==38&&box.h==expectedHeight&&box.w*box.h<=budget);
+        for(auto b:exclusions)assert(!close(box,b));
+        assert(root.children.size()==children.size()&&root.children[1].bounds.h==6);
+        for(size_t i=0;i<children.size();++i)assert(root.children[i].text==children[i].at("text"));
+    };
+    check({{2,12,117,72},ui.answerPreview()},56); // Original area exceeds the per-view ceiling.
+    children.erase(children.end()-2,children.end());
+    check({{0,6,100,94},{100,68,60,32}},48); // 41 VU wraps, 38 VU fits the remaining area.
+    check({{0,6,100,94},{100,66,60,34}},0);  // No fitting width within the allowed range.
+}
+
 void checkContent(demo::UI& ui){
     cp::Request req;
     req.request=1;req.version="0.2";
@@ -375,6 +466,7 @@ void checkMetrics(double unit,const char* atlas) {
     demo::UI ui(int(160*unit),int(100*unit));
     assert(ui.openType(atlas) && ui.unit==unit);
     checkNarrowLayout(ui);
+    checkNarrowText(ui);
     checkContent(ui);
     checkManualEdits(ui);
     // Sum independent atlas advances before rounding to whole VU. Mixed scripts
@@ -583,6 +675,23 @@ void checkPlacement(){
 
 void checkRootBatch(){
     using namespace ai::layout;
+    {
+        Fixture f;
+        const auto before=f.s.view.revision;
+        auto reject=[&](Json child,const char* field){
+            Json node={{"type","column"},{"children",Json::array({child})}};
+            auto r=f.apply({{"kind","create"},{"node",node}});
+            assert(r.at("error")=="invalid_request"&&r.at("op_index")==0&&r.at("field")==field);
+            assert(!r.contains("text")&&r.dump().find("不回传")==std::string::npos);
+            assert(f.s.view.revision==before);
+        };
+        std::string oversized;
+        for(int i=0;i<18;++i)oversized+="不回传";
+        reject({{"type","text"},{"text",oversized}},"text");
+        reject({{"type","text"},{"text","不回传\n下一行"}},"text");
+        reject({{"type","text"},{"text","不回传"},{"style","body"}},"style");
+        reject({{"type","column"},{"text","不回传"}},"container");
+    }
     Json ops=Json::array();
     for(int i=0;i<8;++i)
         ops.push_back({{"kind","create"},{"node",{{"type","text"},{"name","part"+std::to_string(i)},{"text","body"}}}});

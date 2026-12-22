@@ -80,6 +80,10 @@ public:
         return true;
     }
 
+    bool newContent()const{
+        return primary&&!explicitEdit&&!reuse&&target==Target::Default;
+    }
+
     ResultGoal goal()const{
         using demo::TimeDisplay;
         ResultGoal g;
@@ -123,6 +127,20 @@ public:
         if(explicitEdit)p+=" Patch the requested nodes in place, including manually placed views. "
                           "Do not substitute a new window. If the target is ambiguous, ask which one.";
         if(requiresNew)p+=" Create a separate view and preserve the original.";
+        if(newContent())p+=
+            " For written material, use a single flow column. Plain text steps are valid. "
+            "Example operation in ops (replace every string with real content): "
+            R"({"kind":"create","node":{"type":"column","children":[{"type":"title","text":"Subject"},{"type":"text","text":"First detail"},{"type":"text","text":"Second detail"}]}}. )"
+            "Every text field must be a single nonempty line of at most 160 UTF-8 bytes (53 Chinese "
+            "characters). Put each step in a separate text child. Omit style for ordinary text. "
+            "Use the latest board.fit: stationary_vu is one available outer [width,height], not the "
+            "global maximum. body_rows is the budget BELOW a one-line title. title_cjk and "
+            "body_cjk_per_row estimate Chinese characters per line. Count wrapped lines. "
+            "For multi-line content, plan the whole card and call canvas_inspect with draft set to "
+            "your proposed column node BEFORE writing. Check draft_fit and reuse a fitting node in "
+            "canvas_apply with the returned revisions. If it overflows, shorten and remeasure the "
+            "wording, preserve essentials and include any extra detail in the reply. Use the requested language "
+            "for both the card and the reply. After inspection, submit the actual content with canvas_apply.";
         const auto g=goal();
         if(g.schematic)p+=" Draw an approximate schematic with at least three distinct non-red orientation "
             "marks spread across the graphic. Keep the subject label visible and use its wording from "

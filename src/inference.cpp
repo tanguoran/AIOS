@@ -457,6 +457,24 @@ Result probe(const Config& cfg, const std::atomic_bool& cancel) {
     return perform(cfg, {}, nullptr, cancel);
 }
 
+bool deepSeekThinking(const Config& cfg) {
+    if (cfg.model != "deepseek-flash" && cfg.model != "deepseek-v4-pro") return false;
+    View base = cfg.endpoint;
+    if (!base.empty() && base.back() == '/') base.remove_suffix(1);
+    return base == "https://api.deepseek.com" || base == "https://api.deepseek.com/v1";
+}
+
+static Json payloadFor(const Config& cfg, const Request& req) {
+    Json payload = {{"model", cfg.model}, {"messages", req.messages}, {"stream", true}};
+    if (deepSeekThinking(cfg)) {
+        payload["thinking"] = {{"type", "enabled"}};
+        payload["reasoning_effort"] = "high";
+    }
+    if (!req.tools.empty()) payload["tools"] = req.tools;
+    if (req.jsonMode) payload["response_format"] = {{"type", "json_object"}};
+    return payload;
+}
+
 Result CloudAPIBackend::generate(const Config& cfg, const Request& req, const OnText& text,
                                  const std::atomic_bool& cancel) {
     if (cancel.load()) return {{}, "cancelled"};
@@ -465,10 +483,7 @@ Result CloudAPIBackend::generate(const Config& cfg, const Request& req, const On
     if (!req.messages.is_array() || req.messages.empty() || !req.tools.is_array()
         || !validInput(req.messages, budget) || !validInput(req.tools, budget))
         return {{}, "invalid_request"};
-    Json payload = {{"model", cfg.model}, {"messages", req.messages}, {"stream", true}};
-    if (!req.tools.empty()) payload["tools"] = req.tools;
-    if (req.jsonMode) payload["response_format"] = {{"type", "json_object"}};
-    auto body = payload.dump(-1, ' ', false, Json::error_handler_t::replace);
+    auto body = payloadFor(cfg, req).dump(-1, ' ', false, Json::error_handler_t::replace);
     if (body.size() > maxBody) return {{}, "limit"};
     Stream stream(text, req.testDropDone);
     auto result = perform(cfg, body, &stream, cancel);

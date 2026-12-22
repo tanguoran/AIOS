@@ -876,7 +876,7 @@ void UI::cloudControls() {
     surface(sheet);
     add(sheet,"sheet");
     label(localReceipt?"状态":working?"正在回答":"回答",X(46),Y(start+5),2.26,ink,0,true);
-    label(localReceipt?"系统回执":enabled?"云端模型":"模型未连接",X(54),Y(start+5),1.8,muted);
+    label(localReceipt?"系统回执":enabled?"云端模型"+answerNotice:"模型未连接",X(54),Y(start+5),1.8,muted);
     Rect close=physical({110,start+2,6,6});
     icon("dismiss",close.cx(),close.cy(),dim);
     add(close,"close-chat");

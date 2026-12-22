@@ -81,6 +81,10 @@ Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密�
 
 每一题先请求模型作出决策。需要更多信息时，模型可用 `retrieve` 检索已显示的控件类型与数量、工具用法、获准的任务回执。用 `ai status` 查看 `action`、`decisions`、`retrievals`、`docs` 和 `corrected`。查看 `last_commits` 判断是否写入，`last_requests` 包含决策、执行和收尾。只读检查可以有工具调用并保持零写入。
 
+官方 DeepSeek Flash 入口在决策、工具和最终答复中显式开启[高强度思考](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)。`ai status` 中的 `thinking=enabled reasoning_effort=high` 表示客户端请求的设置。自定义服务保留自己的默认配置。推理内容只用于本题工具链，不展示、不写入诊断和后续对话。
+
+允许共享白板时，模型选择动作和执行自动排版前可读到 `board.fit`。其中 `stationary_vu` 表示不移动已有窗口时能容纳的具体宽高组合，`body_rows` 和 `body_cjk_per_row` 估计普通单列卡片的行数和每行汉字数。模型可用 `canvas_inspect` 的 `draft` 提交候选节点只读试排，检查各子项高度和超出的 VU 数。真正写入仍须通过权限、当前版本、排版、试绘与显示核验。
+
 默认无需按 K。普通问答每轮请求都从最近成功显示的帧生成 `board.windows`，列出窗口的公开静态标题、类型、位置、尺寸，以及选中、手动摆放、固定和遮挡等状态。坐标原点在白板左上角，单位为 VU。A/B 和 WA/WB 中，Core 允许发现的 Orbit 外框独立计入清单，即使尚未加载网页或安装工具栏。C/W 自主窗口保持私有。清单不包含网址、网页、截图、输入草稿、卡片正文或动态数值。专用浏览器布局请求使用窗口几何，不带其他窗口的标题。
 
 默认自适应会话中，模型先用窗口引用选定编辑范围，再用 `canvas_inspect` 取得当前帧节点的临时编号。只有带 `edit_target` 的窗口能在该次提交中改动。未固定的原生 AI 窗口可以跨任务编辑。拖动后 `position_locked` 保留摆放位置，`editable` 表示仍可原地修改文字、样式或图形。串口调试命令 `ai canvas inspect` 不带本轮授权，手动摆放的窗口仍会列在 `occupied` 中。画面尚未写出、窗口私有或摘要超过预算时，清单标记为不完整。只有画面已核实、清单完整且没有可见窗口时，模型才有依据说白板为空。
@@ -114,6 +118,14 @@ Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密�
 | `last_refusal=missing_live_time` 或 `missing_hands` | 某次试绘缺少有效的实时输出。对照最后一次提交和显示结果，确认同轮改稿是否成功。 |
 | `last_issue=args_json`、`resumed=1` | 某次模型调用的参数格式不合法。检查 `last_applies`、`last_commits` 和 `presentation`，区分恢复成功与未提交。 |
 | `last_commits=1`、`presentation=shown`、`local_receipt=1` | 画面已显示，模型收尾未完成。保留原成果，系统不会重放提交。 |
+| `last_commits=0`、`presentation=not_submitted`、`text_recovery=shown` | 新卡片未提交，云端以纯文字提供正文。查看 `evidence` 区分尺寸、空间、格式或未发出操作。 |
+| `text_recovery=failed` | 无工具收尾也未返回可验证格式。保留画布和失败状态，禁止自动重放写入。 |
+| `preflights=2`、`first_apply=committed`、`blocked_applies=0` | 模型在写入前试排两次，首次正式提交通过。 |
+| `first_apply=rejected`、`feedback_rounds=2`、`last_commits=1` | 系统两次把可修正的错误反馈给模型，改稿后成功提交。 |
+
+画布改稿在本题后台完成，首次尝试后最多再改三次。每次均依据原有授权和当前白板重新核对。只读试排不占用正式提交次数。已提交、已取消、权限撤销和需要用户确认的调整不会自动重试。
+
+用 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/context_test.py all --content-only` 验证中文卡片、窄列换行、只读试排、画布未提交时的云端回答与虚假成功拦截。该命令使用独立临时盘和模拟 HTTPS。
 
 只测这两条故障路径可在源码目录运行 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/context_test.py all --clock-only`。两种架构均使用临时 WA 虚拟机和本机模拟 HTTPS 服务。测试会核对未发布的占位内容、参数格式恢复、时钟区域连续走时、Orbit 外框与导航次数。完整的 `context_test.py all` 也包含这组检查。
 

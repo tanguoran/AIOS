@@ -1,5 +1,6 @@
 // Compile this translation unit alone to exercise the private SSE decoder offline.
 #include "../src/inference.cpp"
+#include "../src/context_engine.hpp"
 #include "../src/turn_recovery.hpp"
 
 #include <cassert>
@@ -155,6 +156,94 @@ void fragments() {
     assert(interrupted.finish(false).is_null());
 }
 
+void thinkingPayload() {
+    ai::Config cfg;
+    ai::Request req;
+    req.messages.push_back({{"role", "user"}, {"content", "test"}});
+    req.testDropDone = true;
+    const Json enabled = {{"type", "enabled"}};
+    for (const auto* model : {"deepseek-flash", "deepseek-v4-pro"}) {
+        cfg.model = model;
+        for (const auto* suffix : {"", "/", "/v1", "/v1/"}) {
+            cfg.endpoint = std::string("https://api.deepseek.com") + suffix;
+            assert(ai::deepSeekThinking(cfg));
+            for (bool json : {false, true}) {
+                req.jsonMode = json;
+                const auto body = ai::payloadFor(cfg, req);
+                assert(body.at("model") == model && body.at("stream") == true);
+                assert(body.at("thinking") == enabled && body.at("reasoning_effort") == "high");
+                assert(body.at("messages") == req.messages && !body.contains("tools"));
+                assert(body.contains("response_format") == json && !body.contains("testDropDone"));
+                if (json) assert(body.at("response_format").at("type") == "json_object");
+            }
+        }
+    }
+    req.jsonMode = false;
+    auto generic = [&] {
+        assert(!ai::deepSeekThinking(cfg));
+        const Json expected = {{"model", cfg.model}, {"messages", req.messages}, {"stream", true}};
+        assert(ai::payloadFor(cfg, req) == expected);
+    };
+    for (const auto* base : {"https://10.0.2.2:9443", "https://api.deepseek.com.example.org",
+                             "https://example.org/v1", "https://api.deepseek.com/custom",
+                             "https://api.deepseek.com:9443", "http://api.deepseek.com"}) {
+        cfg.endpoint = base;
+        generic();
+    }
+    cfg.endpoint = "https://api.deepseek.com";
+    for (const auto* model : {"deepseek-chat", "deepseek-flash-other", "vendor/deepseek-flash"}) {
+        cfg.model = model;
+        generic();
+    }
+}
+
+void thinkingToolTurns() {
+    ai::Config cfg;
+    ai::Request req;
+    ai::ContextEngine context;
+    assert(context.begin("test", 1, 1));
+    req.messages.push_back({{"role", "system"}, {"content", "test rule"}});
+    req.messages.push_back({{"role", "user"}, {"content", "test"}});
+    req.tools.push_back({{"type", "function"}, {"function", {{"name", "canvas_inspect"}}}});
+    assert(context.allowMessages(req.messages, 2));
+    std::atomic_bool cancel{false};
+    std::string visible;
+    ai::OnText show = [&](const auto& text) { visible += text; };
+    auto receive = [&](const std::string& wire) {
+        ai::Stream stream(show);
+        for (char c : wire) assert(stream.feed({&c, 1}, cancel));
+        ai::Result result;
+        stream.complete(result, false);
+        assert(result.error.empty() && result.detail.empty());
+        return result.message;
+    };
+    for (const auto* id : {"first", "second"}) {
+        const Json call = {{"index", 0}, {"id", id}, {"type", "function"},
+                           {"function", {{"name", "canvas_inspect"}, {"arguments", "{}"}}}};
+        auto message = receive(event({{"reasoning_content", "private-"}})
+            + event({{"reasoning_content", id}, {"tool_calls", Json::array({call})}}, "tool_calls") + done);
+        assert(visible.empty());
+        req.messages.push_back(message);
+        req.messages.push_back({{"role", "tool"}, {"tool_call_id", id}, {"content", "{}"}});
+        assert(context.allowMessages(req.messages, 3));
+        auto body = ai::payloadFor(cfg, req);
+        assert(body.at("tools") == req.tools && body.at("reasoning_effort") == "high");
+        assert(body.at("messages") == req.messages);
+        assert(body.at("messages").at(2).at("reasoning_content") == "private-first");
+        assert(body.at("messages").at(req.messages.size()-2).at("reasoning_content") ==
+               std::string("private-") + id);
+    }
+    auto answer = receive(event({{"reasoning_content", "private-final"}})
+        + event({{"content", "Done."}}, "stop") + done);
+    assert(!answer.contains("reasoning_content") && answer.at("content") == visible && visible == "Done.");
+    context.finish(4);
+    assert(context.begin("test", 2, 5));
+    assert(context.history(6).empty() && !context.allowMessages(req.messages, 6));
+    req.messages.erase(req.messages.begin()+2, req.messages.end());
+    assert(context.allowMessages(req.messages, 6));
+    assert(ai::payloadFor(cfg, req).dump().find("private-") == std::string::npos);
+}
+
 void tools() {
     Json a = {{"id", "call_"}, {"index", 0}, {"type", "function"},
               {"function", {{"name", "sys"}, {"arguments", "{\"x\":"}}}};
@@ -253,6 +342,29 @@ void invalid() {
     rejected(reasoning + reasoning, "reasoning_limit");
 }
 
+void revisionBudget() {
+    ai::TurnRecovery r;
+    Json malformed={{"error","invalid_request"}};
+    Json size={{"error","quality_check"},{"issue","size_limit"}};
+    for(unsigned attempt=1;attempt<=ai::maxCanvasAttempts;++attempt){
+        r.receipt("canvas_apply","rejected");
+        assert(r.mayRevise(attempt%2?malformed:size)==(attempt<ai::maxCanvasAttempts));
+        for(auto code:{"protected","approval_required","stale_scene","interaction_changed","cancelled"})
+            assert(!r.mayRevise({{"error",code}}));
+    }
+    assert(r.firstApply=="rejected"&&r.applies==4&&!r.commits);
+    r={};
+    r.receipt("canvas_apply","committed");
+    r.receipt("canvas_apply","rejected");
+    assert(r.firstApply=="committed"&&!r.mayRevise(size));
+    r={};
+    r.receipt("canvas_apply","suppressed");
+    assert(!r.mayRevise(size));
+    r.resumed=true;
+    r.receipt("canvas_apply","rejected");
+    assert(!r.mayRevise(size));
+}
+
 void config() {
     for (auto s : {"https://api.deepseek.com", "https://example.org/v1/",
                    "https://10.0.2.2:9443", "https://[::1]:443/openai/v1"})
@@ -287,10 +399,13 @@ int main() {
     wireBudgets();
     config();
     fragments();
+    thinkingPayload();
+    thinkingToolTurns();
     tools();
     argumentBudgets();
     dropTerminalMarker();
     receiptPolicy();
+    revisionBudget();
     drawingRecovery();
     invalid();
     std::puts("Inference: config, cancellation, SSE fragments, tool budgets, diagnostics and [DONE] loss passed.");
