@@ -44,7 +44,7 @@ struct UI : canvas::Raster {
     bool layoutPending=false;
     std::vector<cp::Shift> previewMoves;
     std::vector<cp::Box> previewAdds;
-    Id lastControlOwner=0;
+    Id lastControlOwner=0,selectedView=0;
     int page=0;
     Alarm alarm, pending;
     std::vector<Hit> hits;

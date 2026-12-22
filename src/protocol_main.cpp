@@ -323,7 +323,7 @@ void Session::release() {
                 if(ui.cloud)chat.point(owner);
                 std::fprintf(stderr,"CP move %s %d,%d\n",name.c_str(),target.x,target.y);
             }
-        }
+        }else if(ui.cloud&&held.contains(ui.mx,ui.my))chat.point(owner);
     }else if(!held.action.empty()&&held.action!="drag"&&held.action!="slider"&&held.contains(ui.mx,ui.my)){
         auto current=ui.hit(ui.mx,ui.my);
         if(current.owner==held.owner&&current.action==held.action){
@@ -351,6 +351,7 @@ void Session::paint(canvas::Display& display) {
     spareHits.swap(ui.hits);
     sparePixels.swap(ui.pixels);
     ui.layoutPending=chat.previewAvailable();
+    ui.selectedView=chat.selectedView();
     ui.draw();
     if(!display.present(ui.pixels.data())){
 #ifdef AIOS_ORBIT
@@ -443,6 +444,9 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         }else if(input&&held.action.empty()&&app.input(ui,e,redraw)){
             // An event has only one recipient. Never replay a browser key
             // through the single-key Canvas shortcuts.
+            // Orbit consumes these events before Canvas hit testing. A
+            // later "remove it" must not target the previous native card.
+            if(ui.cloud&&(e.type==Input::Down||e.type==Input::Wheel))chat.point(0);
         }else if(input&&(e.type==Input::KeyUp||e.type==Input::KeyRepeat)){
             redraw=e.type==Input::KeyRepeat&&(e.value==KEY_LEFT||e.value==KEY_RIGHT);
             if(redraw)keyboard(e.value);
@@ -470,6 +474,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                 if(e.type==Input::Down) {
                     ui.focus.clear();ui.slider={};
                     held=ui.hit(e.x,e.y);sx=e.x;sy=e.y;
+                    if(positioned&&ui.cloud&&ui.panel==Panel::None&&held.action.empty())chat.point(0);
                     // A focus click may precede the first tablet position.
                     // Do not drag a window from the synthetic initial centre.
                     if(!positioned&&held.action=="drag")held={};

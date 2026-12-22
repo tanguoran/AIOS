@@ -45,6 +45,19 @@ int main(){
         names.add(11,"memo and Clock");
         assert(names.resolve()!="\1");
     }
+    for(auto text:{"remove that hi","remove that hi。","remove this Hi card","close the 'hi' widget",
+                   "dismiss \"hi\"","请把那个 hi 移除","移除这张「hi」卡片"}){
+        const auto rule=boardRemoval(text);
+        assert(!rule.selected&&rule.matches("hi","content")&&rule.accepts(1)&&!rule.accepts(2));
+        assert(!rule.matches("high","content")&&!rule.matches("Clock","clock"));
+    }
+    for(auto text:{"do not remove that hi","remove that hi?","remove that hi and Clock","remove that Orbit",
+                   "不要移除那个hi","how to remove this hi"}){
+        const auto rule=boardRemoval(text);
+        assert(!rule.selected&&!rule.matches("hi","content"));
+    }
+    for(auto text:{"remove it","remove this one","close the selected card","移除它","关掉选中的窗口"})
+        assert(boardRemoval(text).selected);
     for(auto text:{"remove all clocks","remove the clocks","close every clock window",
                    "please remove all clock widgets from the whiteboard.","dismiss clocks",
                    "移除所有时钟","请把白板上的时钟都移除","删除全部的时钟组件","关掉所有钟表"}){
@@ -129,13 +142,17 @@ int main(){
     LayoutPolicy rights;
     rights.anchor=42;
     rights.editable={42};
+    rights.restrictEdits=true;
+    rights.rendered={42,43};
     Json data={{"relation","compare"}};
     assert(plan.suggest(data,rights)&&rights.relation=="compare"&&data.empty());
     data["relation"]="move_other_tasks";
     assert(!plan.suggest(data,rights)&&rights.movable.empty());
     ViewAliases refs(3);
     Json receipt=Json::parse(R"({"occupied":[{}],"ai_nodes":[{"id":42,"parent":0},{"id":43,"parent":42},{"id":77,"parent":0},{"id":78,"parent":77}]})");
-    refs.project(receipt,rights);
+    receipt["ai_nodes"].insert(receipt["ai_nodes"].begin()+2,Json{{"id",44},{"parent",42}});
+    refs.project(receipt,rights,{{43,1},{44,2},{78,3}});
+    assert(!receipt["ai_nodes"][0].contains("mention")&&receipt["ai_nodes"][1].at("mention")==1);
     assert(receipt.at("ai_nodes_scope")=="editable_only");
     assert(!receipt.contains("occupied")&&receipt.at("ai_nodes").size()==2);
     auto target=receipt.at("ai_nodes")[1].at("id");

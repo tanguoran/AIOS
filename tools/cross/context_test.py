@@ -29,6 +29,12 @@ PARALLEL_IDS = ("close_clock_one", "close_clock_two")
 TWO_CLOCKS = "show me two clocks"
 CREATE_IDS = ("create_clock_one", "create_clock_two")
 CREATE_STEPS = ("inspect-pair", "create-pair", "pair-final")
+REMOVE_IT = "remove it"
+EDIT_QUESTIONS = ("change hi to yo and make it bold", "rename Clock to JST Clock",
+                  "change yo to hi and rename JST Clock to Clock", "remove that hi")
+EDIT_TITLES = ("Clock", "Clock", "JST Clock", "Clock", "Clock")
+EDIT_CARD = [68, 90, 8, 9]
+EDIT_CLOCK = [125, 21, 27, 18]
 ORBIT = "Where is Orbit?"
 PLAN = "open Orbit"
 TOOLBAR = "change the layout"
@@ -52,6 +58,135 @@ class BoardHandler(checks.ContextHandler):
                       function=dict(name=name, arguments=json.dumps(arguments[i])))
                  for i, call_id in enumerate(ids)]
         self.event({"role": "assistant", "tool_calls": calls}, "tool_calls")
+
+    def edit(self, prompt, tools, request, ctx):
+        test = self.server.fixture
+        board = ctx["board"]
+        if prompt == REMOVE_IT:
+            windows = board["windows"]
+            scope = board["dismiss_scope"]
+            require(not tools and ctx["phase"] == "initial" and board["revision"] == test.edit_revision,
+                    "Stale pointer context")
+            require(len(windows) == 3 and {w["role"]: w["bounds"] for w in windows} ==
+                    {"browser": test.orbit_bounds, "clock": EDIT_CLOCK, "content": EDIT_CARD},
+                    "Missing windows after focus change")
+            if not test.events:
+                require(not request.get("tools") and scope["ambiguous"] and not scope["matched"] and
+                        "dismiss_targets" not in board and not any(
+                            w.get("selected") or w.get("dismissible") or "dismiss_ref" in w for w in windows),
+                        "Orbit click left a native selection or dismissal grant")
+                answer = "Which window?"
+            else:
+                card = next(w for w in windows if w["role"] == "content")
+                require(test.events == [REMOVE_IT] and scope["matched"] == 1 and not scope["ambiguous"] and
+                        card["selected"] and card["dismissible"] and board["dismiss_targets"] == [card["dismiss_ref"]]
+                        and [t["function"]["name"] for t in request["tools"]] == ["canvas_dismiss"],
+                        "A click did not grant dismissal of the selected card alone")
+                # A grant is not a command. Leave the card for subsequent edit tests.
+                answer = "No change."
+            test.events.append(REMOVE_IT)
+            self.headers_for(200, "text/event-stream")
+            self.event({"content": answer}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
+        question, step = test.edit_question, len(tools)
+        dismiss = question == 3
+        calls = (2, 2, 3, 1)[question]
+        final = step == calls
+        require(prompt == EDIT_QUESTIONS[question] and step <= calls and ctx["coverage"] == "board"
+                and "layout" not in ctx and "task" not in ctx and
+                ctx["phase"] == ("initial" if not step else "final" if final else "tool"),
+                "Unexpected edit scope or phase")
+        rows = {tuple(w["bounds"]): w for w in board["windows"]}
+        orbit = rows[tuple(test.orbit_bounds)]
+        clock = rows[tuple(EDIT_CLOCK)]
+        card = rows.get(tuple(EDIT_CARD))
+        require(board["revision"] == test.edit_revision + int(final) and
+                len(rows) == len(board["windows"]) == 3 - int(dismiss and final) and
+                orbit["title"] == "Orbit" and orbit["protected"] and not orbit.get("editable") and
+                clock["role"] == "clock" and clock["title"] == EDIT_TITLES[question + int(final)]
+                and clock["editable"] and not clock.get("protected"),
+                "Stale edit context, changed Orbit, moved or replaced clock")
+        if not (dismiss and final):
+            require(card and not card.get("obscured") and card["manual"] and
+                    card["position_locked"] and card["editable"] and
+                    not card.get("protected") and "title" not in card and card["role"] == "content",
+                    "Dragged private text was exposed or made read-only")
+            if not final and question != 1:
+                require(card.get("mention") == 1, "Missing private text match")
+        names = {entry["function"]["name"] for entry in request.get("tools", [])}
+        if final:
+            receipt = json.loads(tools[-1]["content"])
+            require(not names and receipt["status"] == "committed" and "dismiss_targets" not in board,
+                    "Missing edit commit or extra permissions")
+            if dismiss:
+                require(not card and board["dismissal"] == "verified" and board["dismissed_count"] == 1,
+                        "Wrong window closed or unverified dismissal")
+            else:
+                require(receipt["scene_rev"] == board["revision"], "Wrong edit revision")
+        elif dismiss:
+            require(names == {"canvas_dismiss"} and card.get("dismissible") and
+                    board["dismiss_targets"] == [card["dismiss_ref"]] and
+                    not clock.get("dismissible") and not orbit.get("dismissible"),
+                    "Bad scope for removal of a short text view")
+        else:
+            require({"canvas_inspect", "canvas_apply"} <= names and
+                    not ({"canvas_dismiss", "orbit_layout"} & names), "Wrong edit tools")
+            if step:
+                inspect = json.loads(tools[0]["content"])
+                require(tools[0]["tool_call_id"] == "call_canvas_inspect" and
+                        inspect["status"] == "ok" and inspect["scene_rev"] == test.edit_revision and
+                        inspect["ai_nodes_scope"] == "editable_only" and "occupied" not in inspect,
+                        "Wrong edit inspection")
+                nodes = inspect["ai_nodes"]
+                roots = {tuple(n["bounds"][k] for k in ("x", "y", "w", "h")): n
+                         for n in nodes if not n["parent"]}
+                note = roots[tuple(EDIT_CARD)]
+                face = roots[tuple(EDIT_CLOCK)]
+                ids = {n["id"] for n in nodes}
+                require(len(nodes) == len(ids) == 4 and len(roots) == 2 and
+                        all("text" not in n for n in nodes) and note["type"] == "text" and
+                        note["manual"] and note["text_source"] == "literal" and
+                        (question == 0 or note.get("style") == "strong"),
+                        "Missing editable root, lost style or leaked body")
+                children = [n for n in nodes if n["parent"] == face["id"]]
+                titles = [n for n in children if n.get("style") == "heading"]
+                require(len(titles) == 1 and titles[0]["text_source"] == "literal" and
+                        any(n["text_source"] == "timeA.hms" for n in children),
+                        "Missing editable heading or clock source")
+                title = titles[0]["id"]
+                if step == 1:
+                    require(test.edit_ids.isdisjoint(ids), "Reused an edit alias from an earlier turn")
+                    test.edit_ids.update(ids)
+                    if question == 1:
+                        test.previous_title = title
+                ops = []
+                if question != 1:
+                    ops.append(dict(kind="patch", target=note["id"],
+                                    set=dict(text="yo", style="strong") if not question else dict(text="hi")))
+                if question:
+                    # Inject a stale final reference. Neither edit may commit.
+                    target = test.previous_title if question == 2 and step == 1 else title
+                    ops.append(dict(kind="patch", target=target, set=dict(text=EDIT_TITLES[question+1])))
+                if step == 2:
+                    rejected = json.loads(tools[-1]["content"])
+                    require(rejected["status"] == "rejected" and rejected["error"] == "invalid_or_stale_target",
+                            "Expired alias was not rejected")
+                args = {k: inspect[k] for k in ("viewport_rev", "catalog_rev")}
+                args.update(base_rev=inspect["scene_rev"], ops=ops)
+        test.events.append((question, step))
+        self.headers_for(200, "text/event-stream")
+        if final:
+            self.event({"content": "Closed." if dismiss else "Edited."}, "stop")
+        else:
+            if dismiss:
+                self.call("canvas_dismiss", {"targets": board["dismiss_targets"]})
+            elif not step:
+                self.call("canvas_inspect", {})
+            else:
+                self.call("canvas_apply", args)
+            self.event({}, "tool_calls")
+        self.wfile.write(b"data: [DONE]\n\n")
 
     def create_clocks(self, tools, request, ctx):
         test = self.server.fixture
@@ -128,7 +263,9 @@ class BoardHandler(checks.ContextHandler):
             require(all(rows[t]["role"] == "clock" and rows[t]["bounds"] == test.clock_boxes[t]
                         for t in clocks), "Wrong clock classification or placement")
             if step != "parallel":
-                require(rows["Clock"]["manual"] and rows["Clock"]["protected"], "Missing manual placement")
+                require(rows["Clock"]["manual"] and rows["Clock"]["position_locked"] and
+                        rows["Clock"]["editable"] and not rows["Clock"].get("protected"),
+                        "Missing manual placement or edit capability")
 
         functions = {t["function"]["name"]: t["function"] for t in request.get("tools", [])}
         granted = step in ("forged", "reverse", "parallel")
@@ -316,7 +453,7 @@ class BoardHandler(checks.ContextHandler):
 
     def respond(self, prompt, tools, request):
         if prompt not in (QUESTION, INVENTORY, DISMISS, DENY, ORBIT, PLAN, TOOLBAR, CLOCK,
-                          DISMISS_CLOCKS, KEEP_CLOCKS, TWO_CLOCKS):
+                          DISMISS_CLOCKS, KEEP_CLOCKS, TWO_CLOCKS, REMOVE_IT, *EDIT_QUESTIONS):
             return super().respond(prompt, tools, request)
         test = self.server.fixture
         messages = request["messages"]
@@ -332,6 +469,8 @@ class BoardHandler(checks.ContextHandler):
                 "Raw board content leaked")
         board = ctx["board"]
         require(board["complete"] and board["frame_ready"], "Unconfirmed window list")
+        if test.edit:
+            return self.edit(prompt, tools, request, ctx)
         if test.dismiss:
             if prompt == TWO_CLOCKS:
                 return self.create_clocks(tools, request, ctx)
@@ -366,7 +505,8 @@ class BoardHandler(checks.ContextHandler):
             require(board["orbit"] == "hidden", "Missing hidden browser state")
         if "MEMO" in windows:
             memo = windows["MEMO"]
-            require(memo["bounds"] == [131, 60, 27, 24] and memo["manual"] and memo["protected"]
+            require(memo["bounds"] == [131, 60, 27, 24] and memo["manual"] and memo["position_locked"]
+                    and memo["editable"] and not memo.get("protected")
                     and memo["role"] == "content" and windows["Clock"]["bounds"] == [128, 21, 27, 12],
                     "Incorrect placement after dragging")
         names = {t["function"]["name"] for t in request.get("tools", [])}
@@ -382,7 +522,8 @@ class BoardHandler(checks.ContextHandler):
                     "Wrong or stale target")
             view = views[0]
             require(view["mention"] == 1 and view["role"] == "content" and view["manual"]
-                    and not view["editable"] and not view.get("selected"), "Wrong visibility or rights")
+                    and view["protected"] and view["editable"] and not view.get("selected"),
+                    "Wrong visibility or rights")
         else:
             require(ctx["coverage"] == "board" and "layout" not in ctx, "Turn grant carried over")
         test.events.append("board")
@@ -411,7 +552,10 @@ class BoardHandler(checks.ContextHandler):
         else:
             if tools:
                 receipt = json.loads(tools[-1]["content"])
-                require(receipt["ai_nodes"] == [] and "occupied" not in receipt, "Unexpected edit access")
+                roots = [n for n in receipt["ai_nodes"] if not n["parent"]]
+                require(len(roots) == 3 and sum(bool(n.get("manual")) for n in roots) == 2 and
+                        "occupied" not in receipt and "private-body" not in tools[-1]["content"],
+                        "Missing editable nodes or exposed non-public text")
                 require(receipt["ai_nodes_scope"] == "editable_only", "Unqualified node list")
             self.event({"content": "OK."}, "stop")
         self.wfile.write(b"data: [DONE]\n\n")
@@ -512,6 +656,110 @@ def drag_window(console, monitor, x, y, dx, dy):
     monitor.move(x+dx*8, y+dy*8)
     monitor.button(False)
     console.wait(offset, b"CP move view-")
+
+
+def check_edits(console, monitor, fixture):
+    run = console.command
+    run("ai on", "Cloud on:")
+    run("ai context default", "Default context policy restored.")
+    fixture.orbit_bounds = [2, 12, 117, 72]
+    fixture.edit_ids = set()
+    clock = dict(type="window", x=125, y=21, w=27, h=18, children=[
+        dict(type="title", x=2, y=2, w=23, h=5, text="Clock"),
+        dict(type="text", x=2, y=9, w=23, h=5, bindings={"text": "timeA.hms"})])
+    note = dict(type="text", x=122, y=75, w=8, h=9, text="hi")
+
+    def pixels(rgb, bounds):
+        x, y, w, h = (v*8 for v in bounds)
+        return b"".join(rgb[(row*monitor.width + x)*3:(row*monitor.width + x+w)*3]
+                        for row in range(y, y+h))
+
+    blank = pixels(frame(monitor), EDIT_CARD)
+    install_windows(console, monitor, [clock, note], [])
+    drag_window(console, monitor, note["x"], note["y"], EDIT_CARD[0]-note["x"], EDIT_CARD[1]-note["y"])
+    monitor.move(16, 16)
+    scene = inspect_canvas(run)
+    rgb = frame(monitor)
+    previous = pixels(rgb, EDIT_CARD)
+    heading = pixels(rgb, [127, 23, 23, 5])
+    require(scene["scene_rev"] == 2 and previous != blank, "Setup or drag failed")
+
+    # Clicking the blank browser surface changes focus without moving Orbit.
+    # Submit over serial so no additional pointer event can clear a stale selection.
+    selected = run("ai context status", "selected=").split(b"selected=")[1].split()[0]
+    require(selected.isdigit() and int(selected), "Dragging the note did not select it")
+    run("ai layout list", f"{int(selected)}@{EDIT_CARD[0]},{EDIT_CARD[1]}(manual)")
+    monitor.click(45*8, 40*8)
+    run("ai context status", "selected=0")
+    fixture.edit_revision = scene["scene_rev"]
+    run("ask " + REMOVE_IT, "Which window?", "AI done. tools=0")
+    run("ai status", "last_requests=1", "last_tools=0", "last_commits=0")
+    after = inspect_canvas(run)
+    rgb = frame(monitor)
+    require(fixture.events == [REMOVE_IT] and after["scene_rev"] == scene["scene_rev"] and
+            after["browser"] == scene["browser"] and pixels(rgb, EDIT_CARD) == previous and
+            pixels(rgb, [127, 23, 23, 5]) == heading, "Ambiguous dismissal changed the board")
+    monitor.click((EDIT_CARD[0]+4)*8, (EDIT_CARD[1]+4)*8)
+    monitor.move(16, 16)  # Keep the software pointer outside the pixel sample.
+    run("ai context status", "selected=" + selected.decode())
+    run("ask " + REMOVE_IT, "No change.", "AI done. tools=0")
+    run("ai status", "last_requests=1", "last_tools=0", "last_commits=0")
+    require(fixture.events == [REMOVE_IT, REMOVE_IT], "Unexpected selection request count")
+    require(inspect_canvas(run)["scene_rev"] == scene["scene_rev"], "Dismissal ran without a model call")
+    require(pixels(frame(monitor), EDIT_CARD) == previous, "Selection changed the contents of the card")
+    monitor.click(136*8, 60*8)
+
+    for i, question in enumerate(EDIT_QUESTIONS):
+        fixture.edit_question = i
+        fixture.edit_revision = scene["scene_rev"]
+        start = len(fixture.events)
+        if i == 3:
+            # Place the last request through the UI. The expanded draft
+            # covers the note, but must not obscure it in the submitted frame.
+            monitor.key("slash")
+            for char in question:
+                monitor.key("spc" if char == " " else char)
+            require(pixels(frame(monitor), EDIT_CARD) != previous, "Input bar did not cover the note")
+            monitor.key("ret")
+            end = time.monotonic() + 20
+            while len(fixture.events) != start + 2 or b"turn=active" in run("ai status"):
+                require(not fixture.errors and time.monotonic() < end,
+                        "Keyboard dismissal failed " + repr(fixture.errors))
+                time.sleep(.1)
+            run("ai status", "last_requests=2", "last_tools=1", "last_commits=1",
+                "last_outcome=done", "local_receipt=0", "dismissed_count=1 dismissal=verified")
+        else:
+            attempts = 1 + int(i == 2)
+            response = run("ask " + question, "[canvas_inspect ok]", "[canvas_apply committed]",
+                           "Edited.", f"AI done. tools={1+attempts}", "presentation=shown evidence=verified")
+            require(response.count(b"[canvas_apply rejected]") == attempts-1 and
+                    response.count(b"[canvas_apply committed]") == 1, "Repeated or partial edit")
+            run("ai status", f"last_requests={2+attempts}", f"last_applies={attempts}", "last_commits=1",
+                f"presentation=shown evidence=verified matched={1+int(i == 2)}")
+        require(fixture.events[start:] == [(i, n) for n in range((3, 3, 4, 2)[i])],
+                "Wrong edit tool sequence")
+        after = inspect_canvas(run)
+        require(after["scene_rev"] == scene["scene_rev"] + 1 and after["browser"] == scene["browser"],
+                "Edit was split or moved Orbit")
+        rgb = frame(monitor)
+        card = pixels(rgb, EDIT_CARD)
+        title = pixels(rgb, [127, 23, 23, 5])
+        require((card != previous) == (i != 1) and (card == blank) == (i == 3) and
+                (title != heading) == (i in (1, 2)), "Wrong card or heading pixels after edit")
+        previous, heading, scene = card, title, after
+
+    # Renaming a clock must preserve the live binding.
+    digits = pixels(rgb, [127, 30, 23, 5])
+    end = time.monotonic() + 6
+    while pixels(frame(monitor), [127, 30, 23, 5]) == digits:
+        require(time.monotonic() < end, "Clock stopped ticking after edits")
+        time.sleep(.25)
+    status = run("ai orbit status").decode().split()
+    require({"layout=none", "bound=0", "actions=0", "document=0", "shown_document=0"} <= set(status),
+            "Native edit changed Orbit")
+    run("ai off", "Key and history cleared.")
+    run("ai status", "cloud=off key=missing")
+    require(not fixture.errors and len(fixture.events) == 14, "Unexpected edit traffic")
 
 
 def check_dismiss_clocks(console, monitor, fixture):
@@ -746,18 +994,19 @@ def check_clock(console, monitor, fixture):
             "Unexpected clock provider traffic")
 
 
-def run_guest(arch, clock=None, *, dismiss=False):
+def run_guest(arch, clock=None, *, dismiss=False, edit=False):
     with tempfile.TemporaryDirectory(dir="build") as tmp, Fixture(Path(tmp)) as fixture:
         fixture.http.RequestHandlerClass = BoardHandler
         fixture.clock_case = clock
         fixture.dismiss = dismiss
+        fixture.edit = edit
         fixture.snapshots = set()
         fixture.release = threading.Event()
         checks.cloud.canvas.ROOTFS = vm.verify(arch, orbit=True) / "rootfs.cpio.gz"
         initrd = checks.cloud.test_initrd(Path(tmp), fixture.ca)
         with guest(arch, "WA", initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
             console = Console(serial, fixture)
-            if clock or dismiss:
+            if clock or dismiss or edit:
                 console.wait(0, b"Protocol ready 1280x800 uid=1000", b"AIOS: eth0 ready ip=",
                              checks.cloud.PROMPT, timeout=40)
                 console.command(f"ai endpoint https://10.0.2.2:{fixture.port}", "Endpoint changed.")
@@ -765,13 +1014,17 @@ def run_guest(arch, clock=None, *, dismiss=False):
                 checks.exercise(console, fixture)
             console.wait(console.send("ai key"), b"API key (hidden, session only): ")
             console.wait(console.send(fixture.key), b"Key loaded for ", b"AIOS > ")
-            if dismiss:
+            if edit:
+                check_edits(console, monitor, fixture)
+            elif dismiss:
                 check_dismiss_clocks(console, monitor, fixture)
             elif clock:
                 check_clock(console, monitor, fixture)
             else:
                 board(console, monitor, fixture)
-    if dismiss:
+    if edit:
+        print("PASS", arch, "WA mock HTTPS, Orbit deselection, dragged text and clock edits, stale alias, batch and removal")
+    elif dismiss:
         print("PASS", arch, "WA mock HTTPS, atomic clock dismissal and creation, recipe and Orbit preserved")
     elif clock:
         print("PASS", arch, "WA mock HTTPS,", clock, "recovery, live clock ticks, no replay or navigation")
@@ -779,12 +1032,15 @@ def run_guest(arch, clock=None, *, dismiss=False):
         print("PASS", arch, "WA HTTPS, 18 board and 7 toolbar requests, verified dismissal and relayout")
 
 
-def test(arch, clock_only=False, dismiss_only=False):
+def test(arch, clock_only=False, dismiss_only=False, edit_only=False):
+    if edit_only:
+        return run_guest(arch, edit=True)
     if dismiss_only:
         return run_guest(arch, dismiss=True)
     if not clock_only:
         run_guest(arch)
         run_guest(arch, dismiss=True)
+        run_guest(arch, edit=True)
     for case in CLOCK_STEPS:
         run_guest(arch, clock=case)
 
@@ -795,9 +1051,10 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--clock-only", action="store_true", help="Run only the isolated clock regressions")
     group.add_argument("--dismiss-only", action="store_true", help="Run only batch clock dismissal and creation")
+    group.add_argument("--edit-only", action="store_true", help="Run only in-place editing and short text removal")
     args = parser.parse_args()
     openssl = vm.PROJECT / ".cache/win/debug/mingw64/bin"
     if (openssl / "openssl.exe").is_file():
         os.environ["PATH"] = str(openssl) + os.pathsep + os.environ["PATH"]
     for target in vm.ARCHES if args.arch == "all" else (args.arch,):
-        test(target, args.clock_only, args.dismiss_only)
+        test(target, args.clock_only, args.dismiss_only, args.edit_only)

@@ -44,6 +44,13 @@ struct Node {
     double minimum=0,maximum=100,step=1;
     // Local provenance. Live controls use the separate interaction epoch.
     Id generation=0, contentRevision=0;
+    // Assigned once at creation. Typography cannot turn a body field
+    // into a public window title in a later provider request.
+    bool publicTitle=false;
+    bool headingStyle() const {return style=="heading"||style=="headline"||style=="title";}
+    bool isHeading() const {
+        return publicTitle&&headingStyle()&&data.empty()&&!bindings.count("text");
+    }
 };
 struct Shift {
     Id root=0;
@@ -92,8 +99,10 @@ public:
     Snapshot inspect() const {return scene_;}
     Id revision() const {return scene_.revision;}
     Receipt apply(const Request& request, Id nowMs=0);
-    // Trusted layout planner only. Shifts are not protocol operations.
-    Receipt applyLayout(const Request& request,const std::vector<Shift>& shifts);
+    // Trusted planner only. Neither shifts nor one-shot content grants
+    // for manually placed roots are fields in the model's request.
+    Receipt applyLayout(const Request& request,const std::vector<Shift>& shifts,
+                        const std::vector<Id>& manualEdits={});
     bool markManual(Id root);
     bool manual(Id root) const {return manual_.count(root)!=0;}
     void turn(Id current); // invalidate earlier turns
@@ -106,7 +115,7 @@ public:
     bool resize(Box area);
     bool localEvent(Id target,double value); // trusted input only, no scene revision
 private:
-    Receipt commit(const Request&,const std::vector<Shift>&,Id);
+    Receipt commit(const Request&,const std::vector<Shift>&,Id,const std::vector<Id>*);
     Catalog catalog_;
     Snapshot scene_;
     Id turn_=1, busy_=0, next_=1, high_=0;

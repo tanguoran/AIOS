@@ -179,22 +179,37 @@ bool contains(const Node& root, Id id) {
     return false;
 }
 
-bool writable(const Workbench& s, Id id) {
+// A displayed manual root can be edited in place only under an explicit
+// turn grant. Ordinary protocol inspection and automatic layout keep it reserved.
+bool editable(const Workbench& s,const Node& root,const LayoutPolicy* policy){
+    if(!owned(s,root.id)||root.pinned||root.internal)return false;
+    if(!policy||!policy->restrictEdits)return !s.runtime.manual(root.id);
+    return policy->shareGeometry&&root.visible&&root.prefab.empty()&&!layout::has(policy->frozen,root.id)&&
+           layout::has(policy->editable,root.id);
+}
+
+bool writable(const Workbench& s,Id id,const LayoutPolicy* policy=nullptr) {
     auto n=s.view.get(id);
     if(!n||n->internal)return false;
     for (const auto& root : s.view.root.children) {
-        if (owned(s, root.id) && !root.pinned && !s.runtime.manual(root.id) && contains(root, id)) return true;
+        if (editable(s,root,policy)&&contains(root,id)) return true;
     }
     return false;
 }
 
 // No labels, object values, alarm settings, action names or text from other tasks.
-void describe(Json& out, const Node& n, Id parent) {
+void describe(Json& out,const Node& n,Id parent,bool adaptive) {
     if(n.internal)return;
     out.push_back({{"id", n.id}, {"parent", parent}, {"type", n.prefab.empty()?n.type:"prefab"}, {"bounds", box(n.bounds)}});
     if(!n.prefab.empty()){out.back()["ref"]=n.prefab;return;}
+    if(adaptive&&n.type=="text"){
+        if(allowed(styles,n.style))out.back()["style"]=n.style;
+        auto source=n.bindings.find("text");
+        out.back()["text_source"]=source==n.bindings.end()?"literal":
+            source->second=="timeA.hms"?"timeA.hms":"bound";
+    }
     if(!n.marks.empty())out.back()["mark_count"]=n.marks.size();
-    for (const auto& child : n.children) describe(out, child, n.id);
+    for (const auto& child : n.children) describe(out,child,n.id,adaptive);
 }
 
 enum class Drawing { Normal, ClockOnly, None };
@@ -205,7 +220,7 @@ Drawing drawingScope(const Workbench& s, Presentation mode) {
     return s.runtime.suppressed() ? Drawing::None : Drawing::Normal;
 }
 
-Json inspect(const Workbench& s, Drawing scope) {
+Json inspect(const Workbench& s,Drawing scope,const LayoutPolicy* policy) {
     auto out = response(s, "ok");
     out["quiet"] = s.quiet;
     out["dismissed"] = s.dismissed;
@@ -216,8 +231,11 @@ Json inspect(const Workbench& s, Drawing scope) {
     out["occupied"] = Json::array();
     for (const auto& n : s.view.root.children) {
         if (!n.visible) continue;
-        if (owned(s, n.id) && !n.pinned && !s.runtime.manual(n.id)) {
-            describe(out["ai_nodes"], n, 0);
+        if(editable(s,n,policy)){
+            auto& nodes=out["ai_nodes"];
+            const auto index=nodes.size();
+            describe(nodes,n,0,policy!=nullptr);
+            if(s.runtime.manual(n.id))nodes[index]["manual"]=true;
         } else {
             string kind = "reserved";
             if (n.name == "clock" || n.name == "explorer")
@@ -327,7 +345,8 @@ bool rebind(const Workbench& s,const Json& src,cp::Op& op){
     return true;
 }
 
-bool parseOp(const Workbench& s, const Json& src, cp::Op& op, unsigned& count,bool extended=false) {
+bool parseOp(const Workbench& s,const Json& src,cp::Op& op,unsigned& count,bool extended,
+             const LayoutPolicy* policy) {
     if (!line(src, "kind", op.kind, 12, true) ||
         !number(src, "target", op.target, 0, maxId, op.kind != "create")) return false;
     if (op.kind == "create") {
@@ -340,7 +359,8 @@ bool parseOp(const Workbench& s, const Json& src, cp::Op& op, unsigned& count,bo
     }
     // The trusted protocol can still explicitly close a manually arranged
     // view. Adaptive calls additionally pass through permitted() below.
-    if (!writable(s, op.target)&&!(op.kind=="remove"&&owned(s,op.target)&&s.runtime.manual(op.target)))
+    if (!writable(s,op.target,op.kind=="patch"?policy:nullptr)&&
+        !(op.kind=="remove"&&owned(s,op.target)&&s.runtime.manual(op.target)))
         return false;
     if (op.kind == "remove") return only(src, {"kind", "target"});
     if (op.kind == "move") {
@@ -392,12 +412,40 @@ bool geometryOnly(const cp::Op& op) {
            }));
 }
 
+bool contentPatch(const cp::Op& op){
+    return op.kind=="patch"&&!op.fields.empty()&&std::all_of(op.fields.begin(),op.fields.end(),
+        [](const auto& f){return f=="text"||f=="style"||f=="marks";});
+}
+
+// A flow label was measured for its old text. A replacement can use spare
+// width within the same column without displacing siblings or the window.
+bool fillColumnLabels(const Workbench& s,cp::Request& trial){
+    bool changed=false;
+    auto visit=[&](auto&& self,const Node& n)->void{
+        if(!n.visible||n.internal||!n.prefab.empty())return;
+        for(const auto& child:n.children){
+            if(child.type!="text"){self(self,child);continue;}
+            if(n.type!="column"||n.box.w<=0||!child.visible||child.internal||!child.prefab.empty()||
+               child.box.w<=0||child.box.w>=n.bounds.w-2*n.pad-child.box.x)continue;
+            for(auto& op:trial.ops)if(op.target==child.id){
+                op.fields.push_back("w");
+                op.node.box.w=-1;
+                changed=true;
+                break;
+            }
+        }
+    };
+    for(const auto& root:s.view.root.children)
+        if(layout::has(s.adaptedRoots,root.id))visit(visit,root);
+    return changed;
+}
+
 bool permitted(const Workbench& s,const Assistance& a,const cp::Op& op) {
     const auto& p=a.layout;
     for(const auto& n:s.view.root.children){
         if(!contains(n,op.target)&&!contains(n,op.parent))continue;
-        if(n.pinned||s.runtime.manual(n.id)||layout::has(p.frozen,n.id)||
-           (p.restrictEdits&&!layout::has(p.editable,n.id)))return false;
+        if(!editable(s,n,&p)||layout::has(p.frozen,n.id))return false;
+        if(s.runtime.manual(n.id)&&!contentPatch(op))return false;
         if(op.target!=n.id)continue;
         if(op.kind=="remove"&&!layout::has(p.removable,n.id))return false;
         if(geometryOnly(op)&&(!p.explicitGeometry||a.reflowed||!p.direct||!layout::has(p.movable,n.id)||
@@ -449,7 +497,7 @@ void captureInverse(const Workbench& s,LayoutHistory& h,const std::vector<Id>& s
 bool substantive(const Node& n){
     if(!n.visible)return false;
     if(!n.prefab.empty()||!n.marks.empty()||!n.eventTarget.empty())return true;
-    if(n.type=="text"&&n.style!="heading"&&n.style!="headline")return true;
+    if(n.type=="text"&&!n.isHeading())return true;
     return std::any_of(n.children.begin(),n.children.end(),substantive);
 }
 
@@ -564,7 +612,7 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
     for (auto& item : ops) {
         if(extended&&item.contains("node")&&!catalog->expand(item.at("node"),problem))
             return error(problem.c_str());
-        if (!parseOp(s,item,req.ops.emplace_back(),count,extended)){
+        if (!parseOp(s,item,req.ops.emplace_back(),count,extended,a?&a->layout:nullptr)){
             auto result=error("invalid_request");result["op_index"]=req.ops.size()-1;return result;
         }
         auto& op=req.ops.back();
@@ -583,6 +631,12 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
         }
     }
     for(auto& alias:aliases)if(!catalog->used(alias.get<string>()))return error("invalid_request");
+    std::vector<Id> manualEdits;
+    if(a)for(const auto& root:s.view.root.children){
+        if(s.runtime.manual(root.id)&&editable(s,root,&a->layout)&&
+           std::any_of(req.ops.begin(),req.ops.end(),[&](const auto& op){return contains(root,op.target);}))
+            manualEdits.push_back(root.id);
+    }
     req.request = s.next++;
     const size_t fresh=std::count_if(req.ops.begin(),req.ops.end(),[](const cp::Op& op){
         return op.kind=="create"&&op.target==0;
@@ -656,6 +710,10 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
         }
         variants.push_back({std::move(trial),std::move(placement),pass});
     }
+    if(a&&!a->precise&&std::all_of(req.ops.begin(),req.ops.end(),contentPatch)){
+        auto fit=req;
+        if(fillColumnLabels(s,fit))variants.push_back({std::move(fit),{},1});
+    }
     // A compact candidate that leaves every old root alone always wins over
     // a normal-size candidate requiring a shift. Test at most two frames.
     std::stable_sort(variants.begin(),variants.end(),[](const Variant& x,const Variant& y){
@@ -671,12 +729,13 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
     unsigned proofs=0;
     for(auto& variant:variants){
         if(proofs>=2)break;
+        if(!automatic&&variant.pass&&problem!="text_clipped")break;
         auto& trial=variant.request;
         auto& shifts=variant.placement.shifts;
         if(a&&(!a->active()||!current(s,req,catalogVersion,a->inputEpoch)))
             return error("interaction_changed");
         auto candidate=s.runtime;
-        auto receipt=candidate.applyLayout(trial,shifts);
+        auto receipt=a?candidate.applyLayout(trial,shifts,manualEdits):candidate.apply(trial);
         if(receipt.status=="rejected")return error(receipt.error.c_str());
         if(receipt.status!="committed")return a&&receipt.status=="suppressed"?
             suppressed(s,"protected"):response(s,receipt.status);
@@ -684,6 +743,7 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
         std::vector<Id> roots,adapted,changed,additions;
         std::vector<cp::Shift> geometry;
         int area=0;
+        bool layoutChanged=false;
         count=0;
         for(const auto& n:scene.root.children){
             auto* old=s.view.get(n.id);
@@ -692,12 +752,21 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
                 suppressed(s,"node_limit"):correction(*a,"node_limit")):error("limit_exceeded");
             const auto b=n.bounds;
             if(b.y<top||b.y+b.h>bottom||b.w<8||b.h<4)return error("layout_unsatisfied");
-            const bool repositioned=!old||!layout::same(b,old->bounds);
+            const bool repositioned=!old||!old->visible||!layout::same(b,old->bounds);
+            layoutChanged|=repositioned;
             if(a&&repositioned&&std::any_of(a->layout.exclusions.begin(),a->layout.exclusions.end(),
                [&](Box exclusion){return layout::close(b,exclusion);}))return suppressed(s,"protected");
-            for(const auto& other:scene.root.children)
-                if(other.id!=n.id&&other.visible&&layout::close(b,other.bounds,a&&repositioned?2:0))
-                    return a?suppressed(s,"protected"):response(s,"suppressed");
+            for(const auto& other:scene.root.children){
+                if(other.id==n.id||!other.visible||!layout::close(b,other.bounds,a&&repositioned?2:0))
+                    continue;
+                // A user can stack windows. In-place edits must not undo or
+                // veto that choice. Both original outer boxes must be intact.
+                if(a&&!repositioned){
+                    auto* prior=s.view.get(other.id);
+                    if(prior&&prior->visible&&layout::same(other.bounds,prior->bounds))continue;
+                }
+                return a?suppressed(s,"protected"):response(s,"suppressed");
+            }
             roots.push_back(n.id);
             bool autoSized=old?std::find(s.adaptedRoots.begin(),s.adaptedRoots.end(),n.id)!=s.adaptedRoots.end():
                                a&&!a->precise;
@@ -723,7 +792,9 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
                 return correction(*a,"size_limit");
         }
         if(a){
-            if(area>std::max(planner.used,planner.capacity)){problem="area_limit";continue;}
+            // The planner counts overlapping windows once. An unchanged
+            // layout consumes no additional area, even if the box sum is larger.
+            if(layoutChanged&&area>std::max(planner.used,planner.capacity)){problem="area_limit";continue;}
             if(args.contains("series")&&(changed.size()!=1||
                !proportional(args.at("series"),*scene.get(changed.front()))))
                 return correction(*a,"series_scale_or_sum");
@@ -937,24 +1008,34 @@ Json parseArguments(const string& bytes,size_t limit){
     return result;
 }
 
-// Parallel calls have no dependency ordering. They can form a single ops
-// list only when they share one transaction header and create new roots.
-// The normal validator still checks the combined size, nodes and geometry.
-Json combineCreations(const Json& calls){
+// Parallel calls have no dependency ordering. Accept one transaction header
+// with either root creations or disjoint content writes. Validation of the
+// combined size, targets, permissions and rendering still happens once.
+Json combineOperations(const Json& calls){
     Json header,ops=Json::array();
+    std::set<std::pair<Id,string>> writes;
     for(const auto& call:calls){
         const auto& function=call.at("function");
         if(function.at("name")!="canvas_apply")return {};
         auto args=parseArguments(function.at("arguments").get_ref<const string&>());
         if(!args.contains("ops")||!args.at("ops").is_array()||args.at("ops").empty())return {};
         for(auto& op:args.at("ops")){
-            if(ops.size()>=maxOps||!op.contains("kind")||op.at("kind")!="create"||
-               op.contains("parent")||op.contains("target"))return {};
+            if(ops.size()>=maxOps||!op.contains("kind")||op.contains("parent")||
+               (!ops.empty()&&ops.front().at("kind")!=op.at("kind")))return {};
+            if(op.at("kind")=="create"){
+                if(op.contains("target"))return {};
+            }else if(op.at("kind")=="patch"){
+                Id target;
+                if(!number(op,"target",target,1,maxId,true)||!op.contains("set")||
+                   !only(op.at("set"),{"text","style","marks"})||op.at("set").empty())return {};
+                for(auto it=op.at("set").begin();it!=op.at("set").end();++it)
+                    if(!writes.emplace(target,it.key()).second)return {};
+            }else return {};
             ops.push_back(std::move(op));
         }
         args.erase("ops");
         if(header.is_null())header=std::move(args);
-        else if(args!=header)return {};
+        else if(args.dump()!=header.dump())return {};
     }
     if(ops.empty())return {};
     header["ops"]=std::move(ops);
@@ -1147,7 +1228,12 @@ string adaptivePrompt(const Intent& p){
         "Submit one COMPLETE transaction including state, controls and bindings. "
         "Name a window with a short, public type title heading. Keep private content in body text. "
         "Never submit just a title. Use create with ONLY kind and node (no parent or id), "
-        "or patch target ID with set. For multiple independent new windows put one create per window "
+        "or patch target ID with set. For edits match board bounds to canvas_inspect.ai_nodes, then use "
+        "the exact text or graphic node ID. Manual placement protects position and still allows listed "
+        "content patches. Use kind=patch and set with text or style for literal text. For bound text "
+        "preserve its source, edit only style or the separate title. Text styles include heading, strong, "
+        "note, value and subtle. Put all requested patches together in ops, keep the window bounds. "
+        "For multiple independent new windows put one create per window "
         "in a single canvas_apply ops array, up to 8 ops and 24 nodes total. No mixed edits or "
         "separate calls for a batch. Omit placement for automatic packing. Keep related parts in one window. "
         "Prefer a column of short text, graphic or control nodes with an optional row for peer controls. "
@@ -1227,7 +1313,10 @@ Json execute(Workbench& s, const string& name, const Json& args, const string& j
     }
     const auto scope = drawingScope(s, mode);
     if(name=="canvas_inspect"){
-        auto out=inspect(s,scope);
+        if(assistance&&assistance->layout.restrictEdits&&
+           (s.runtime.captured()||s.turn!=s.runtime.currentTurn()||s.interactionSerial!=assistance->inputEpoch))
+            return error("interaction_changed");
+        auto out=inspect(s,scope,assistance?&assistance->layout:nullptr);
         if(assistance)out.erase("explorer_index");
         if(assistance&&scope==Drawing::Normal){
             assistance->inspected=true;
@@ -1246,7 +1335,7 @@ Json execute(Workbench& s, const string& name, const Json& args, const string& j
                 out["max_vu"]={maxWidth,maxHeight};
                 out["max_area_vu2"]=maxFootprint;
             }
-            if(assistance->layout.shareGeometry&&writable(s,assistance->focus))
+            if(assistance->layout.shareGeometry&&writable(s,assistance->focus,&assistance->layout))
                 out["recent_root"]=assistance->focus;
         }
         return out;

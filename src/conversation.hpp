@@ -35,6 +35,7 @@ public:
     // Use when the UI rejects a question before handing it to command().
     void discardPermission(){share=false;context.discard();}
     void point(cp::Id owner);
+    cp::Id selectedView()const{return selection;}
 #ifdef AIOS_ORBIT
     void surfaceChanged();
 #endif
@@ -65,7 +66,7 @@ private:
     std::string contextCommand(const std::string&,long long);
     std::string layoutCommand(const std::string&,long long);
     Json boardState() const;
-    std::map<cp::Id,size_t> namedWindows;
+    std::map<cp::Id,size_t> namedWindows,namedNodes;
     BoardDismissal dismissal;
     bool dismissalVerified() const;
     Json dismissViews(const Json& calls);

@@ -185,6 +185,7 @@ void captions(){
     auto root=node(7,"window",{15,18,36,35});
     auto title=node(8,"text",{17,20,31,6});
     title.style="heading";
+    title.publicTitle=true;
     title.text="Project Notes";
     auto body=node(9,"text",{17,30,30,6});
     body.text="Private body";
@@ -358,6 +359,123 @@ void removeViews(){
     assert(s.view.get(keep)&&s.next==next+1&&!s.dismissed&&!s.runtime.suppressed());
 }
 
+void manualContent(){
+    demo::UI ui(1280,800);
+    ui.cloud=true;
+    auto& s=ui.model;
+    cp::Request create;
+    create.version="0.2";
+    create.request=s.next++;
+    auto& card=create.ops.emplace_back();
+    card.kind="create";
+    card.node.type="column";
+    card.node.box={12,15,26,23};
+    card.node.pad=2;
+    auto& title=card.node.children.emplace_back();
+    title.type="text"; title.text="Clock"; title.style="heading"; title.box={0,0,10,5};
+    auto& value=card.node.children.emplace_back();
+    value.type="text"; value.bindings["text"]="timeA.hms"; value.box={0,0,-1,6};
+    auto& plot=card.node.children.emplace_back();
+    plot.type="graphic"; plot.box={0,0,20,6};
+    cp::Mark dot;
+    dot.type="point"; dot.x=4; dot.y=3; dot.r=1; dot.fill="blue";
+    plot.marks.push_back(dot);
+    auto& privateLabel=card.node.children.emplace_back();
+    privateLabel.type="text"; privateLabel.internal=true; privateLabel.box={0,0,10,2};
+    auto& note=create.ops.emplace_back();
+    note.kind="create";
+    note.node.type="text"; note.node.text="hi"; note.node.box={65,15,14,8};
+    assert(s.runtime.apply(create).status=="committed");
+    s.view=s.runtime.inspect();
+    const auto clock=s.view.root.children[0].id,hi=s.view.root.children[1].id;
+    s.aiRoots=s.adaptedRoots={clock,hi};
+    assert(s.move(clock,12,42)&&s.move(hi,65,42));
+    present(ui,true);
+    const auto before=s.view;
+    const auto& children=before.get(clock)->children;
+    const auto& frame=ui.frame().views.at(clock);
+    assert(frame.hms&&!frame.red&&frame.captionText(before)=="Clock");
+    assert(children[0].publicTitle&&!children[1].publicTitle&&!before.get(hi)->publicTitle);
+    assert(frame.rendered==std::vector<cp::Id>({clock,children[0].id,children[1].id,children[2].id}));
+
+    cp::Request edit;
+    edit.assist=true; edit.version="0.2"; edit.base=before.revision;
+    auto& rename=edit.ops.emplace_back();
+    rename.kind="patch"; rename.target=children[0].id;
+    rename.fields={"text","w"}; rename.node.text="Tokyo Clock"; rename.node.box.w=-1;
+    auto& color=edit.ops.emplace_back();
+    color.kind="patch"; color.target=children[2].id; color.fields={"marks"};
+    dot.fill="red"; color.node.marks={dot};
+    auto& word=edit.ops.emplace_back();
+    word.kind="patch"; word.target=hi; word.fields={"text","style"};
+    word.node.text="OK"; word.node.style="strong";
+    const std::vector<cp::Id> allow{clock,hi};
+    auto reject=[&](cp::Request r,const std::vector<cp::Id>& ids){
+        r.request=s.next++;
+        auto receipt=s.runtime.applyLayout(r,{},ids);
+        assert(receipt.status=="rejected"&&s.runtime.revision()==edit.base);
+        assert(s.runtime.inspect().get(children[0].id)->text==s.view.get(children[0].id)->text);
+    };
+    reject(edit,{});
+    reject(edit,{clock}); // The last target lacks a grant. Nothing is published.
+    reject(edit,{clock,clock,hi});
+    for(auto id:{children[1].id,children[3].id}){
+        auto copy=edit;
+        copy.ops.back().target=id;
+        reject(copy,allow); // Bound text and private descendants are not writable.
+    }
+    for(auto kind:{"remove","move","patch"}){
+        auto copy=edit;
+        auto& op=copy.ops.back();
+        op={}; op.kind=kind; op.target=hi;
+        if(op.kind=="move"){op.node.box.x=65; op.node.box.y=42;}
+        if(op.kind=="patch"){op.fields={"w","text"};op.node.box.w=-1;op.node.text="NO";}
+        reject(copy,allow);
+    }
+    s.runtime.busy(hi);
+    reject(edit,allow);
+    s.runtime.busy(0);
+    auto pinned=s.runtime;
+    assert(pinned.pin(hi,true));
+    auto stale=edit;
+    stale.request=s.next++;
+    assert(pinned.applyLayout(stale,{},allow).error=="stale_scene");
+    stale.base=pinned.revision(); stale.request=s.next++;
+    assert(pinned.applyLayout(stale,{},allow).error=="denied");
+    assert(pinned.inspect().get(hi)->text=="hi");
+
+    edit.request=s.next++;
+    assert(s.runtime.applyLayout(edit,{},allow).status=="committed");
+    assert(s.runtime.applyLayout(edit,{},allow).replay);
+    assert(s.runtime.applyLayout(edit,{}).error=="id_conflict");
+    s.view=s.runtime.inspect();
+    assert(s.view.revision==before.revision+1&&s.view.get(hi)->text=="OK");
+    assert(s.view.get(children[0].id)->bounds.w==22);
+    for(auto id:allow){
+        auto a=before.get(id),b=s.view.get(id);
+        assert(s.runtime.manual(id)&&a->generation==b->generation&&b->contentRevision==s.view.revision);
+        assert(a->bounds.x==b->bounds.x&&a->bounds.y==b->bounds.y&&
+               a->bounds.w==b->bounds.w&&a->bounds.h==b->bounds.h);
+    }
+    assert(ui.proof(s.runtime,{clock},false,s.adaptedRoots).empty());
+    present(ui,true);
+    const auto& shown=ui.frame().views.at(clock);
+    assert(shown.id.matches(*s.view.get(clock))&&shown.hms&&shown.red&&shown.captionText(s.view)=="Tokyo Clock");
+    edit.base=s.view.revision;
+    reject(edit,{}); // No surviving grant after success.
+
+    cp::Request restyle;
+    restyle.version="0.2"; restyle.assist=true; restyle.request=s.next++; restyle.base=s.view.revision;
+    auto& style=restyle.ops.emplace_back();
+    style.kind="patch"; style.fields={"style"}; style.target=hi; style.node.style="heading";
+    assert(s.runtime.applyLayout(restyle,{},{hi}).status=="committed");
+    s.view=s.runtime.inspect();
+    present(ui,true);
+    // Changing a font cannot upgrade private text to a public title.
+    assert(!s.view.get(hi)->publicTitle&&!s.view.get(hi)->isHeading());
+    assert(ui.frame().views.at(hi).body&&ui.frame().views.at(hi).captionRank<3);
+}
+
 void graphics(){
     demo::UI ui(1280,800);
     ui.cloud=true;
@@ -410,6 +528,7 @@ int main(){
     captions();
     removeView();
     removeViews();
+    manualContent();
     graphics();
-    std::puts("PASS result evidence, rejection, frame failure, identity, visibility, controls, reuse and atomic dismissal");
+    std::puts("PASS result evidence, rejection, frame failure, identity, visibility, controls, reuse, manual edits and atomic dismissal");
 }

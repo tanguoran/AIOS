@@ -576,8 +576,11 @@ bool Conversation::launch(){
 #ifdef AIOS_ORBIT
     waitingForControls=orbitLayout&&recovery.commits&&!orbit::layoutPresented();
 #endif
-    if(!probing&&!compat&&!request.jsonMode&&mode==Presentation::Compose&&
-       context.canvasAllowed()&&(waitingForControls||!boardReady())){
+    // Submitting from the orb closes the composer before its old hit map
+    // is replaced. Wait for the clean frame, including for text questions.
+    const bool closingInput=(ui.frame().typing&&!ui.typing)||(ui.frame().sheet&&!ui.reading);
+    if(!probing&&!compat&&!request.jsonMode&&context.canvasAllowed()&&
+       (closingInput||(mode==Presentation::Compose&&(waitingForControls||!boardReady())))){
         const auto now=ms();
         if(!awaitFrameUntil)awaitFrameUntil=now+500;
         if(now<awaitFrameUntil){ui.working=true;return true;}
@@ -905,7 +908,7 @@ const char* Conversation::dispatchCalls(){
     const bool parallel=!compat&&std::count_if(operations.begin(),operations.end(),[](const Json& item){
         return item.at("function").at("name")=="canvas_apply";
     })>1;
-    auto combined=parallel?combineCreations(operations):Json{};
+    auto combined=parallel?combineOperations(operations):Json{};
     if(parallel&&!combined.is_object())return "AI error: invalid_tool_arguments";
     string batch;
     if(!proposal)request.messages.push_back(result.message);
@@ -993,7 +996,7 @@ const char* Conversation::dispatchCalls(){
                 assistance.created>1?assistance.confirmedRoots:std::vector<cp::Id>{});
         }
         if(!compat&&(tag=="canvas_apply"||tag=="canvas_inspect")){
-            aliases.project(reply,assistance.layout);
+            aliases.project(reply,assistance.layout,namedNodes);
             if(!context.shared()){
                 // Keep only the legacy public inspect contract. New cross-task
                 // budgets and geometry stay local until explicitly granted.

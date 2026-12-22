@@ -23,6 +23,7 @@ struct VisibleView {
     ViewIdentity id;
     bool clear=false,body=false,control=false,marker=false,red=false;
     // Sources reached while painting this root, after visibility and clipping.
+    std::vector<cp::Id> rendered;
     bool hms=false,pairedHands=false;
     std::map<std::pair<int,int>,unsigned> rotationAxes;
     void rotation(const cp::Mark& m,const std::string& source,double unit,int x,int y){
@@ -53,7 +54,7 @@ struct VisibleView {
         if(n.internal||!n.prefab.empty()||!n.data.empty()||n.bindings.count("text"))return;
         const auto& text=mark?n.marks[mark-1].text:n.text;
         if(text.empty()||text.size()>64)return;
-        const unsigned rank=n.style=="heading"||n.style=="headline"||n.style=="title"?3:
+        const unsigned rank=n.publicTitle?3:
                             n.style=="label"||n.style=="strong"?2:1;
         if(rank==1&&(std::count(text.begin(),text.end(),' ')>3||n.style=="value"||n.style=="result"))return;
         if(rank>captionRank){
@@ -75,7 +76,7 @@ struct VisibleView {
 
 struct FrameEvidence {
     cp::Id serial=0,revision=0,viewport=0,interaction=0,hits=0;
-    bool ready=false,sheet=false;
+    bool ready=false,sheet=false,typing=false;
     std::map<cp::Id,VisibleView> views;
 };
 

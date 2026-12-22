@@ -529,6 +529,7 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
     clip=clipTo(clip,r);
     if(observing&&(clip.w!=r.w||clip.h!=r.h))observing->clear=false;
     if(clip.w<=0||clip.h<=0){clip=previous;return;}
+    if(observing&&!n.internal)observing->rendered.push_back(n.id);
     bool over=r.contains(mx,my);
     int x=r.x,y=r.cy();
     if(n.style=="sunken")box(r,0xf3f7fc,px(1.8));
@@ -536,7 +537,7 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
     // without any of the data, artwork or controls that must be visible.
     if(checks&&checks->decorationOnly&&
        (n.type=="graphic"||!n.eventTarget.empty()||
-        (n.type=="text"&&n.style!="heading"&&n.style!="headline"))){
+        (n.type=="text"&&!n.isHeading()))){
         clip=previous;
         return;
     }
@@ -586,13 +587,17 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
             x+=px(1.75);
         }
         auto s=n.style;
-        if(observing&&!t.empty()&&s!="heading"&&s!="headline"&&s!="title"){
+        if(observing&&!t.empty()&&!n.isHeading()){
             observing->body=true;
             observing->hms|=localTime&&n.data.empty();
             if(textPort==n.bindings.end()&&n.data.empty())observing->labels.emplace_back(n.id,0);
         }
         if(localTime){
-            label(t,r.cx(),y,std::min(3.,n.bounds.h*.78),ink,1,true);
+            // Style changes must affect the bound digits too. Keep the
+            // default clock reading stable and centred between ticks.
+            const auto size=s.empty()||s=="label"?3.:adaptiveTextSize(s,t);
+            const bool subdued=s=="note"||s=="subtle";
+            label(t,r.cx(),y,std::min(size,n.bounds.h*.78),s=="value"?blue:subdued?dim:ink,1,!subdued);
         }else if(assistant&&n.data.empty()&&textPort==n.bindings.end()){
             const bool strong=s=="heading"||s=="headline"||s=="strong"||s=="value"||s=="result";
             const double size=adaptiveTextSize(s,t);
@@ -708,6 +713,8 @@ void UI::toolbar() {
     if(drag.owner)
         statusText(50,42,"网格吸附   "+to_string(drag.target.x)+", "+to_string(drag.target.y)+
                    " VU   ·   Esc 取消",blue);
+    else if(!working&&!offer&&model.notice.empty()&&selectedView&&model.view.get(selectedView))
+        statusText(50,42,"已选中窗口",blue);
     else statusText(50,offer?24:42,model.notice,ink);
     if(enabled&&!working&&!typing&&panel==Panel::None)
         action(93,13,"上下文   K","context",false);
@@ -1035,6 +1042,7 @@ void UI::draw() {
     draftFrame.viewport=model.view.viewport;
     draftFrame.interaction=model.interactionSerial;
     draftFrame.sheet=reading;
+    draftFrame.typing=typing;
     liveSeconds=false;
     if(slider.revision!=model.view.revision||panel!=Panel::None)slider={};
     const cp::Node* active=nullptr;

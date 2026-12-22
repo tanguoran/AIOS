@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 #include <functional>
+#include <set>
 #include <string>
 
 namespace ai {
@@ -17,6 +18,7 @@ struct LayoutPolicy {
     cp::Id anchor=0;
     std::string relation="independent";
     std::vector<cp::Id> movable, previewable, frozen, editable, removable;
+    std::set<cp::Id> rendered;
     std::vector<cp::Box> exclusions;
 };
 struct LayoutRecord;
@@ -49,7 +51,7 @@ std::string finishLayout(demo::Workbench&,LayoutHistory&,bool accept);
 std::string undoLayout(demo::Workbench&,LayoutHistory&);
 Json tools(Presentation mode=Presentation::Automatic);
 Json parseArguments(const std::string& bytes, size_t limit=maxToolArguments);
-Json combineCreations(const Json& calls);
+Json combineOperations(const Json& calls);
 Presentation presentation(const demo::Workbench&, std::string question);
 struct Intent {
     bool textOnly=false, review=false, precise=false, effect=false;
