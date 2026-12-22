@@ -12,6 +12,7 @@
 #include <charconv>
 #include <chrono>
 #include <string_view>
+#include <utility>
 
 namespace ai {
 namespace {
@@ -33,7 +34,6 @@ struct Summary {
         if(n.internal||!n.visible||!n.prefab.empty())return;
         graphic|=!n.marks.empty();
         control|=n.type=="button"||n.type=="switch"||n.type=="slider";
-        for(const auto& binding:n.bindings)clock|=binding.second.rfind("timeA.",0)==0;
         for(const auto& child:n.children)scan(child);
     }
     const char* role()const{
@@ -77,11 +77,15 @@ std::vector<BoardItem> boardItems(const demo::UI& ui){
                 (source.captionRank==3||(label==&root&&root.style=="label"));
             item.clear=found->second.clear;
             item.summary.scan(root);
+            item.summary.clock=source.hms||source.pairedHands;
             // A timestamp in an otherwise named window is not its identity.
-            if(item.summary.clock&&!item.caption.empty()){
+            if(item.summary.clock&&item.caption.empty()){
+                item.summary.clock=source.labels.empty()&&!item.summary.control;
+            }else if(item.summary.clock){
                 BoardMentions title(item.caption);
                 title.add(root.id,"Clock");
                 title.add(root.id,"时钟");
+                title.add(root.id,"钟表");
                 title.resolve();
                 item.summary.clock=!title.order.empty();
             }
@@ -160,30 +164,34 @@ bool Conversation::beginQuestion(long long now,string* presentationCues){
     const auto& s=ui.model;
     context.sync(s.aiRoots);
     dismissal={};
-    dismissedRoot=0;
+    bool group=false;
     namedWindows.clear();
     BoardMentions names(current);
     if(!compat&&!request.jsonMode){
         if(!boardReady())return false;
-        // Matching grants at most one turn-bound capability. Only a model
-        // tool call can consume it. Neither a caption nor a reply can act.
-        BoardMentions target(boardRemoval(current));
+        // Freeze the scope before projecting the bounded window list. Only
+        // the model can consume this grant, and only for the complete set.
+        const auto removal=boardRemoval(current);
+        group=removal.quantity!=BoardRemoval::One;
         for(const auto& item:boardItems(ui))if(includes(s.aiRoots,item.root.id)){
             names.add(item.root.id,item.caption);
-            if(item.heading)target.add(item.root.id,item.caption);
+            if(!removal.matches(item.heading?item.caption:string{},item.summary.role()))continue;
+            ++dismissal.matched;
+            if(item.root.pinned){++dismissal.pinned;continue;}
+            auto ref="d"+std::to_string(turn)+"_"+std::to_string(dismissal.targets.size()+1);
+            dismissal.targets.emplace(ref,ViewIdentity::from(item.root));
         }
         // Do not let a title such as "Diagram" manufacture a drawing
         // requirement when the user only asked about the existing window.
         auto masked=names.resolve();
         if(presentationCues&&!names.order.empty())*presentationCues=std::move(masked);
         namedWindows=std::move(names.order);
-        if(target.resolve()=="\1"&&target.order.size()==1&&namedWindows.size()==1&&
-           namedWindows.count(target.order.begin()->first)){
-            auto* node=s.view.get(target.order.begin()->first);
-            if(node&&!node->pinned)dismissal=ViewIdentity::from(*node);
-        }
+        dismissal.requested=group||dismissal.matched>0;
+        dismissal.ambiguous=dismissal.matched&&!removal.accepts(dismissal.matched);
+        if(dismissal.ambiguous||dismissal.targets.size()>s.runtime.discover().maxOps||
+           dismissal.references().dump().size()>ContextEngine::budget/2) dismissal.targets.clear();
     }
-    return context.begin(current,turn,now,0,namedWindows);
+    return context.begin(current,turn,now,0,namedWindows,group);
 }
 
 Json Conversation::boardState()const{
@@ -194,10 +202,14 @@ Json Conversation::boardState()const{
     const auto& s=ui.model;
     const auto& frame=ui.frame();
     state["revision"]=frame.revision;
-    if(dismissedRoot){
-        const bool absent=!s.view.get(dismissedRoot)&&!frame.views.count(dismissedRoot)&&
-            std::none_of(ui.hits.begin(),ui.hits.end(),[&](const demo::Hit& h){return h.owner==dismissedRoot;});
-        state["dismissal"]=absent?"verified":"unconfirmed";
+    if(!dismissal.removed.empty()){
+        state["dismissal"]=dismissalVerified()?"verified":"unconfirmed";
+        state["dismissed_count"]=dismissal.removed.size();
+        if(dismissal.pinned)state["skipped_pinned"]=dismissal.pinned;
+    }else if(dismissal.requested){
+        state["dismiss_scope"]={{"matched",dismissal.matched},{"pinned",dismissal.pinned},
+                                {"ambiguous",dismissal.ambiguous}};
+        if(!dismissal.targets.empty())state["dismiss_targets"]=dismissal.references();
     }
 #ifdef AIOS_ORBIT
     if(ui.appHost){
@@ -234,40 +246,64 @@ Json Conversation::boardState()const{
         if(root.pinned)view["pinned"]=true;
         if(root.pinned||s.runtime.manual(root.id))view["protected"]=true;
         if(!item.clear)view["obscured"]=true;
-        if(dismissal.matches(root)&&!root.pinned&&!planning.reuse&&mode==Presentation::Compose&&context.canvasAllowed()){
+        auto grant=std::find_if(dismissal.targets.begin(),dismissal.targets.end(),
+            [&](const auto& entry){return entry.second.matches(root);});
+        if(grant!=dismissal.targets.end()&&!root.pinned){
             view["dismissible"]=true;
+            view["dismiss_ref"]=grant->first;
             windows.insert(windows.begin(),view);
-        }else if(!dismissal.root&&(focused||match!=namedWindows.end())){
+        }else if(dismissal.targets.empty()&&(focused||match!=namedWindows.end())){
             windows.insert(windows.begin(),view);
         }else windows.push_back(std::move(view));
     }
     return state;
 }
 
-Json Conversation::dismissView(const Json& args){
+bool Conversation::dismissalVerified()const{
+    if(dismissal.removed.empty()||!boardReady())return false;
+    for(auto id:dismissal.removed){
+        if(ui.model.view.get(id)||ui.frame().views.count(id)||
+           std::any_of(ui.hits.begin(),ui.hits.end(),[&](const demo::Hit& h){return h.owner==id;}))
+            return false;
+    }
+    return true;
+}
+
+Json Conversation::dismissViews(const Json& calls){
     auto& s=ui.model;
-    const auto grant=dismissal;
-    dismissal={};
-    const auto id=grant.root;
-    const auto* root=s.view.get(id);
-    const auto& views=ui.frame().views;
-    const auto shown=views.find(id);
-    if(!args.empty()||!id||!root||!grant.matches(*root)||root->pinned||
-       !context.canvasAllowed()||context.validate(snapshot(false))!=ContextEngine::Validity::Current||
+    auto arguments=Json::array();
+    for(const auto& call:calls)
+        arguments.push_back(parseArguments(call.at("function").at("arguments").get_ref<const string&>()));
+    const bool complete=dismissal.accepts(arguments);
+    const auto grants=std::exchange(dismissal.targets,{});
+    const Json rejected={{"status","rejected"},{"error","invalid_or_stale_target"}};
+    if(!complete||!context.canvasAllowed()||context.validate(snapshot(false))!=ContextEngine::Validity::Current||
        !assistance.active()||!boardReady()||s.view.revision!=startRevision||
-       s.interactionSerial!=assistance.inputEpoch||shown==views.end()||!shown->second.placed||
-       !shown->second.id.matches(*root)||!s.removeView(id))
-        return {{"status","rejected"},{"error","invalid_or_stale_target"}};
-    dismissedRoot=id;
+       s.interactionSerial!=assistance.inputEpoch)return rejected;
+    std::vector<Id> ids;
+    const auto& views=ui.frame().views;
+    for(const auto& entry:grants){
+        const auto& grant=entry.second;
+        const auto* root=s.view.get(grant.root);
+        const auto shown=views.find(grant.root);
+        if(!root||!grant.matches(*root)||root->pinned||shown==views.end()||
+           !shown->second.placed||!shown->second.id.matches(*root))return rejected;
+        ids.push_back(grant.root);
+    }
+    if(!s.removeViews(ids))return rejected;
+    dismissal.removed=std::move(ids);
     layouts={};
-    if(selection==id)selection=0;
     ++attentionEpoch;
-    context.dismissed(id);
+    for(auto id:dismissal.removed){
+        if(selection==id)selection=0;
+        context.dismissed(id);
+        if(assistance.focus==id)assistance.focus=0;
+        if(ui.lastControlOwner==id)ui.lastControlOwner=0;
+        for(const auto& h:ui.hits)if(h.owner==id&&h.action==ui.focus)ui.focus.clear();
+    }
     context.sync(s.aiRoots);
-    if(assistance.focus==id)assistance.focus=0;
-    if(ui.lastControlOwner==id)ui.lastControlOwner=0;
-    for(const auto& h:ui.hits)if(h.owner==id&&h.action==ui.focus)ui.focus.clear();
-    return {{"status","committed"},{"next","Check board.dismissal in the latest frame before reporting success."}};
+    return {{"status","committed"},{"count",dismissal.removed.size()},
+            {"next","Check board.dismissal in the latest frame before reporting success."}};
 }
 string Conversation::contextCommand(const string& cmd,long long now){
     if(cmd=="status"||cmd=="explain"){
@@ -459,7 +495,7 @@ bool Conversation::prepareRequest(long long now){
     context.sync(s.aiRoots);
     if(!context.covered()||!context.allowMessages(request.messages,now))return false;
     if(compat)return true;
-    bool visual=mode==Presentation::Compose&&!request.jsonMode;
+    bool visual=mode==Presentation::Compose&&!request.jsonMode&&!dismissal.requested;
 #ifdef AIOS_ORBIT
     if(orbitLayout)visual=false;
 #endif
@@ -499,6 +535,10 @@ void Conversation::retireContext(long long now){
         auto outcome=presentationOutcome();
         cp::Id root=outcome=="reused"?planning.reuse:
                     (outcome=="shown"||outcome=="presented")?assistance.focus:0;
+        if(dismissal.requested&&recovery.applies){
+            root=0;
+            outcome=!recovery.commits?"rejected":dismissalVerified()?"shown":"unconfirmed";
+        }
 #ifdef AIOS_ORBIT
         // A toolbar receipt can never make a selected native view the
         // result of this task or confer ownership of it.
@@ -511,10 +551,12 @@ void Conversation::retireContext(long long now){
             previewQuestion=current;
         }
         else if(!result.error.empty()&&outcome=="text")outcome="failed";
-        context.record(outcome,recovery.applies,recovery.commits,now,root,ui.model.view.revision);
+        context.record(outcome,recovery.applies,recovery.commits,now,root,ui.model.view.revision,
+                       assistance.created>1?assistance.confirmedRoots:std::vector<Id>{});
         if(root)previousInput=ui.model.interactionSerial;
     }else if(cancel)dropPreview();
     context.finish(now);
+    dismissal={};
     namedWindows.clear();
     aliases=ViewAliases{};
     if(startAttention==attentionEpoch)selection=0;

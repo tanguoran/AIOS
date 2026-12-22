@@ -256,7 +256,7 @@ public:
         }
     }
     bool begin(const Text& question,Id number,Time now,Id selected=0,
-               const std::map<Id,std::size_t>& named={}) {
+               const std::map<Id,std::size_t>& named={},bool group=false) {
         if (turn) finish(now);
         if (!number || question.empty() || question.size()>maxQuestion || !aios::valid_text(question)) {
             discard();
@@ -278,7 +278,11 @@ public:
         // same caption cannot be disambiguated by an old pointer selection.
         if (!named.empty() && !named.count(focus)) focus=0;
         taskId=focus ? 0 : resumeId;
-        if (ordinals.size()!=named.size()) {
+        if (group) {
+            // A group may span several tasks. Never inherit the last
+            // pointed window's history or a task-wide sharing grant.
+            focus=taskId=0;
+        } else if (ordinals.size()!=named.size()) {
             uncertain=true;
             focus=taskId=0;
         } else if (focus) {
@@ -445,7 +449,8 @@ public:
 
     // Only local receipts may update task evidence. A weak link to another
     // task does not become ownership merely because a view was reused.
-    void record(const Text& status,unsigned applies,unsigned commits,Time now,Id root=0,Id generation=0) {
+    void record(const Text& status,unsigned applies,unsigned commits,Time now,Id root=0,Id generation=0,
+                const std::vector<Id>& created={}) {
         if (!covered() || now<started || commits>applies ||
             !oneOf(status,{"committed","shown","presented","reused","pending","unverified",
                 "suppressed","rejected","denied","unavailable","blocked","failed","waiting",
@@ -454,13 +459,17 @@ public:
         auto& t=tasks.at(taskId);
         ++t.revision;
         if (root && commits && oneOf(status,{"committed","shown","presented"})) {
-            bool another=false;
-            for (const auto& entry : tasks)
-                if (entry.first!=taskId && entry.second.roots.count(root)) another=true;
-            if (!another) t.roots[root]=generation ? generation : root;
+            auto claim=[&](Id id){
+                for (const auto& entry : tasks)
+                    if (entry.first!=taskId && entry.second.roots.count(id)) return;
+                if (id) t.roots[id]=generation ? generation : id;
+            };
+            claim(root);
+            for (auto id:created) claim(id);
             if (!focus) focus=root;
             if (status=="committed") t.shownQuestion.clear();
-            if (owns(root) && (status=="shown" || status=="presented")) {
+            // A single-root reuse check cannot prove a whole batch is present.
+            if (created.size()<=1 && owns(root) && (status=="shown" || status=="presented")) {
                 t.shownRoot=root;
                 t.shownRevision=generation;
                 t.shownQuestion=submitted;

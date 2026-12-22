@@ -257,6 +257,11 @@ void removeView(){
     assert(!s.removeView(id("hidden"))&&!s.removeView(id("bound")));
     const auto child=s.view.get(memo)->children.front().id;
     assert(!s.removeView(child));
+    // A bad last item must not dismiss preceding valid views.
+    const auto next=s.next;
+    for(auto invalid:{cp::Id{0},memo,child,id("system"),fixed,id("hidden"),id("bound")})
+        assert(!s.removeViews({memo,other,invalid}));
+    assert(s.next==next&&s.runtime.revision()==s.view.revision&&s.view.get(memo)&&s.view.get(other));
     assert(s.move(other,62,50)&&s.move(memo,22,50));
     assert(!s.removeView(memo)); // The new placement has not reached the display.
     present(ui,false);
@@ -287,6 +292,70 @@ void removeView(){
     assert(!ui.frame().views.count(memo)&&ui.frame().views.at(other).placed);
     for(const auto& hit:ui.hits)assert(hit.owner!=memo);
     assert(!s.removeView(memo)&&!s.dismissed&&!s.runtime.suppressed());
+}
+
+void removeViews(){
+    demo::UI ui(1280,800);
+    ui.cloud=true;
+    auto& s=ui.model;
+    auto catalog=s.runtime.discover();
+    catalog.maxOps=2;
+    s.runtime=cp::Runtime(catalog);
+    for(int i=0;i<3;++i){
+        cp::Request req;
+        req.version="0.2";
+        req.request=s.next++;
+        req.base=s.runtime.revision();
+        auto& op=req.ops.emplace_back();
+        op.kind="create";
+        op.node.type="window";
+        op.node.box={12+42*i,18,36,15};
+        auto& body=op.node.children.emplace_back();
+        body.type="text";
+        body.box={2,4,32,6};
+        if(i==1)body.text="Keep me";
+        else body.bindings["text"]="timeA.hms";
+        assert(s.runtime.apply(req).status=="committed");
+    }
+    s.view=s.runtime.inspect();
+    for(const auto& root:s.view.root.children)s.aiRoots.push_back(root.id);
+    s.adaptedRoots=s.aiRoots;
+    const auto first=s.aiRoots[0],keep=s.aiRoots[1],last=s.aiRoots[2];
+    const std::vector<cp::Id> clocks{last,first};
+    present(ui,true);
+    assert(!s.removeViews({})&&!s.removeViews(s.aiRoots)&&s.next==4); // Never split at maxOps.
+    assert(s.move(first,12,42)&&s.move(keep,54,42));
+    assert(!s.removeViews(clocks));
+    present(ui,false);
+    assert(!s.removeViews(clocks));
+    present(ui,true);
+    assert(ui.frame().views.at(first).hms&&ui.frame().views.at(last).hms);
+    const auto before=s.view;
+    const auto interaction=s.interactionSerial,next=s.next;
+    s.runtime.busy(keep);
+    assert(!s.removeViews(clocks));
+    s.runtime.busy(0);
+    for(int stale=0;stale<4;++stale){
+        auto copy=s;
+        if(stale==0)assert(copy.runtime.resize({0,0,159,100}));
+        if(stale==1)assert(copy.runtime.pin(keep,true));
+        if(stale==2)copy.runtime.turn(copy.turn+1);
+        if(stale==3)++copy.interactionSerial;
+        assert(!copy.removeViews(clocks)&&copy.next==next);
+    }
+    assert(s.next==next&&s.runtime.revision()==before.revision&&s.interactionSerial==interaction);
+    assert(s.removeViews(clocks));
+    assert(s.next==next+1&&s.view.revision==before.revision+1&&s.interactionSerial==interaction+1);
+    assert(s.aiRoots==std::vector<cp::Id>{keep}&&s.adaptedRoots==s.aiRoots);
+    assert(s.runtime.manual(keep)&&ai::ViewIdentity::from(*before.get(keep)).matches(*s.view.get(keep)));
+    present(ui,true);
+    for(auto id:clocks){
+        assert(!s.view.get(id)&&!s.view.get(before.get(id)->children.at(0).id));
+        assert(!s.runtime.manual(id)&&!ui.frame().views.count(id));
+        for(const auto& hit:ui.hits)assert(hit.owner!=id);
+    }
+    assert(ui.frame().views.at(keep).placed&&!s.removeViews({keep,first})&&!s.removeViews(clocks));
+    assert(s.view.get(keep)&&s.next==next+1&&!s.dismissed&&!s.runtime.suppressed());
 }
 
 void graphics(){
@@ -340,6 +409,7 @@ int main(){
     liveEvidence();
     captions();
     removeView();
+    removeViews();
     graphics();
-    std::puts("PASS result evidence, rejection, frame failure, identity, visibility, controls and reuse");
+    std::puts("PASS result evidence, rejection, frame failure, identity, visibility, controls, reuse and atomic dismissal");
 }

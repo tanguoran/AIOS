@@ -55,9 +55,29 @@ public:
     std::map<cp::Id,size_t> order;
 };
 
+// A user can name a whole class of views, or several instances of one
+// public title. The model consumes that set once and cannot supply IDs.
+struct BoardRemoval {
+    enum Quantity { One, All, Both };
+    std::string name;
+    Quantity quantity=One;
+    bool matches(const std::string& heading,const std::string& role)const{
+        if(name.empty())return false;
+        if(role=="clock"&&(name=="clock"||name=="时钟"||name=="钟表"))return true;
+        if(heading.empty())return false;
+        BoardMentions target(name);
+        target.add(1,heading);
+        if(quantity!=One)target.add(1,heading+"s");
+        return target.resolve()=="\1";
+    }
+    bool accepts(size_t count)const{
+        return count&&(quantity==All||count==(quantity==Both?2u:1u));
+    }
+};
+
 // Parse the raw imperative before matching a title. A caption supplied by a
 // model must never hide a negation, an application name or a second command.
-inline std::string boardRemoval(std::string text){
+inline BoardRemoval boardRemoval(std::string text){
     using Word=std::string_view;
     for(char& c:text)if(c>='A'&&c<='Z')c+='a'-'A';
     Word q=text;
@@ -77,16 +97,35 @@ inline std::string boardRemoval(std::string text){
     };
     trim();
     strip({".","。","!","！"},true);
-    strip({"please ","请","帮我"});
-    if(strip({"remove ","close ","delete "})){
-        strip({"the "});
-        strip({" from the whiteboard"," from the canvas"," from the board"},true);
-        strip({" widget"," window"," card"," tile"," container"},true);
+    strip({"please ","请"});
+    strip({"帮我"});
+    auto quantity=BoardRemoval::One;
+    if(strip({"remove ","close ","delete ","dismiss ","clear ","get rid of "})){
+        strip({", please"," please"},true);
+        strip({" from the whiteboard"," from the canvas"," from the board"," on the whiteboard",
+               " on the canvas"," on the board"," from whiteboard"," from canvas"},true);
+        if(strip({"all ","every "}))quantity=BoardRemoval::All;
+        else if(strip({"both ","the two ","these two "}))quantity=BoardRemoval::Both;
+        strip({"of the ","the "});
+        if(strip({" widgets"," windows"," cards"," tiles"," containers"},true)){
+            if(quantity==BoardRemoval::One)quantity=BoardRemoval::All;
+        }else strip({" widget"," window"," card"," tile"," container"},true);
+        // Plurals of known classes are meaningful even without "all".
+        // Preserve arbitrary titles verbatim instead of stemming names.
+        if(q=="clocks"){
+            q.remove_suffix(1);
+            if(quantity==BoardRemoval::One)quantity=BoardRemoval::All;
+        }
     }else{
         const bool after=strip({"把","将"});
-        if(!strip({"移除","移走","删除","关闭","去掉","删掉"},after))return {};
-        if(after)strip({"从白板上","从画布上"},true);
+        if(!strip({"移除","移走","删除","关闭","去掉","删掉","清除","关掉"},after))return {};
+        if(after){
+            if(strip({"全部","都"},true))quantity=BoardRemoval::All;
+            strip({"从白板上","从画布上"},true);
+        }
         strip({"白板上的","画布上的","白板上","画布上"});
+        if(strip({"所有的","全部的","所有","全部","每个"}))quantity=BoardRemoval::All;
+        else if(strip({"这两个","这俩","两个","这两只"}))quantity=BoardRemoval::Both;
         strip({"小组件","组件","窗口","容器","卡片","控件"},true);
     }
     if(q.empty()||q.size()>64||q.find_first_of(".,!?/:;|&+")!=q.npos)return {};
@@ -103,7 +142,7 @@ inline std::string boardRemoval(std::string text){
         if(pos==rest.npos)break;
         rest.remove_prefix(pos+1);
     }
-    return std::string(q);
+    return {std::string(q),quantity};
 }
 
 } // namespace ai

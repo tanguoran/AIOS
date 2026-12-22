@@ -7,6 +7,7 @@
 #include "turn_recovery.hpp"
 #include "context_engine.hpp"
 #include "presentation_plan.hpp"
+#include "board_dismissal.hpp"
 
 #include <mutex>
 #include <pthread.h>
@@ -65,9 +66,9 @@ private:
     std::string layoutCommand(const std::string&,long long);
     Json boardState() const;
     std::map<cp::Id,size_t> namedWindows;
-    ViewIdentity dismissal;
-    cp::Id dismissedRoot=0;
-    Json dismissView(const Json& args);
+    BoardDismissal dismissal;
+    bool dismissalVerified() const;
+    Json dismissViews(const Json& calls);
     bool boardReady() const;
     bool beginQuestion(long long, std::string* presentationCues=nullptr);
 #ifdef AIOS_ORBIT

@@ -584,10 +584,13 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
     }
     for(auto& alias:aliases)if(!catalog->used(alias.get<string>()))return error("invalid_request");
     req.request = s.next++;
-    const auto fresh=std::count_if(req.ops.begin(),req.ops.end(),[](const cp::Op& op){
+    const size_t fresh=std::count_if(req.ops.begin(),req.ops.end(),[](const cp::Op& op){
         return op.kind=="create"&&op.target==0;
     });
-    if(a&&(fresh+a->created>1||a->corrections>=2))return response(s,"suppressed");
+    // Multiple fresh roots are one creation transaction. They cannot be
+    // mixed with edits to another view or split across calls in a turn.
+    if(a&&((fresh&&a->created)||(fresh>1&&fresh!=req.ops.size())||a->corrections>=2))
+        return response(s,"suppressed");
     const bool automatic=a&&!a->precise&&fresh;
     const Assistance defaults;
     const layout::Planner planner(s,a?*a:defaults);
@@ -607,47 +610,47 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
     };
     std::vector<Variant> variants;
     constexpr int passes=3;
-    std::array<Box,passes> unplaced{};
-    std::array<int,maxWidth+1> heights{};
+    std::array<bool,passes> unplaced{};
     for(int attempt=0;attempt<(automatic?2*passes:1);++attempt){
         const int pass=attempt%passes;
         const bool retry=attempt>=passes;
-        int width=maxWidth;
         if(retry){
-            // Only when every natural layout missed, remeasure from the
-            // original design in the widest gap that can fit its height.
-            if(attempt==passes){
-                if(!variants.empty())break;
-                heights=planner.stationaryHeights();
-            }
-            const auto b=unplaced[pass];
-            if(!b.w)continue;
-            width=b.w-1;
-            while(width>=8&&heights[width]<b.h)--width;
-            // Avoid squeezing a wide composition into a sliver.
-            if(width<8||width*2<b.w)continue;
+            if(attempt==passes&&!variants.empty())break;
+            if(!unplaced[pass])continue;
         }
         auto trial=req;
         layout::Placement placement;
         if(a){
             if(!a->active||!a->active()||!current(s,req,catalogVersion,a->inputEpoch))
                 return error("interaction_changed");
-            for(auto& op:trial.ops)if(op.kind=="create"&&!op.target){
-                if(!a->measure)return error("measurement_unavailable");
-                problem=a->measure(op.node,pass,width);
-                if(problem=="assist_budget")problem="size_limit";
-                if(!problem.empty()||a->precise)continue;
-                auto& b=op.node.box;
-                if(!planner.legalSize(b))problem="size_limit";
-                else if(b.w*b.h>planner.remaining())problem="area_limit";
-                else {
-                    placement=planner.find(b.w,b.h,preference,!retry&&trial.ops.size()==1);
-                    if(placement)b=placement.box;
-                    else {
-                        if(!retry)unplaced[pass]=b;
-                        problem="continuous_space";
+            if(fresh&&!a->measure)return error("measurement_unavailable");
+            auto available=planner;
+            auto place=[&](Node& node,int width)->string{
+                auto issue=a->measure(node,pass,width);
+                if(issue=="assist_budget")return "size_limit";
+                if(!issue.empty()||a->precise)return issue;
+                auto& b=node.box;
+                if(!available.legalSize(b))return "size_limit";
+                if(b.w*b.h>available.remaining())return "area_limit";
+                placement=available.find(b.w,b.h,preference,!retry&&trial.ops.size()==1);
+                if(!placement)return "continuous_space";
+                b=placement.box;
+                return {};
+            };
+            for(size_t i=0;i<trial.ops.size();++i){
+                auto& op=trial.ops[i];
+                if(op.kind!="create"||op.target)continue;
+                problem=place(op.node,maxWidth);
+                if(problem=="continuous_space"){
+                    if(!retry)unplaced[pass]=true;
+                    else if(int width=available.narrowerWidth(op.node.box)){
+                        // Use original marks and the gap left by earlier roots.
+                        op.node=req.ops[i].node;
+                        problem=place(op.node,width);
                     }
                 }
+                if(!problem.empty())break;
+                if(automatic&&fresh>1)available.reserve(op.node.box);
             }
             if(!problem.empty())continue;
         }
@@ -770,7 +773,8 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
         if(a&&!changed.empty()){
             out["quality"]="proof_passed";
             out["layout_pass"]=variant.pass;
-            if(a->layout.shareGeometry){
+            if(additions.size()>1)out["created_roots"]=additions.size();
+            else if(a->layout.shareGeometry){
                 out["bounds"]=box(s.view.get(changed.front())->bounds);
                 if(!shifts.empty())out["shifted"]=shifts.size();
             }
@@ -933,6 +937,30 @@ Json parseArguments(const string& bytes,size_t limit){
     return result;
 }
 
+// Parallel calls have no dependency ordering. They can form a single ops
+// list only when they share one transaction header and create new roots.
+// The normal validator still checks the combined size, nodes and geometry.
+Json combineCreations(const Json& calls){
+    Json header,ops=Json::array();
+    for(const auto& call:calls){
+        const auto& function=call.at("function");
+        if(function.at("name")!="canvas_apply")return {};
+        auto args=parseArguments(function.at("arguments").get_ref<const string&>());
+        if(!args.contains("ops")||!args.at("ops").is_array()||args.at("ops").empty())return {};
+        for(auto& op:args.at("ops")){
+            if(ops.size()>=maxOps||!op.contains("kind")||op.at("kind")!="create"||
+               op.contains("parent")||op.contains("target"))return {};
+            ops.push_back(std::move(op));
+        }
+        args.erase("ops");
+        if(header.is_null())header=std::move(args);
+        else if(args!=header)return {};
+    }
+    if(ops.empty())return {};
+    header["ops"]=std::move(ops);
+    return header;
+}
+
 Json tools(Presentation mode) {
     auto args = object({
         {"base_rev", integerSchema(0, maxId)}, {"viewport_rev", integerSchema(1, maxId)},
@@ -954,7 +982,7 @@ Json tools(Presentation mode) {
     }, {"base_rev", "viewport_rev"});
     const bool custom=mode==Presentation::Compose;
     if(custom){
-        for(const char* feature:{"content_fit","local_proof","series","relative_layout","local_reflow"})
+        for(const char* feature:{"content_fit","local_proof","series","relative_layout","local_reflow","batch_create"})
             args["properties"]["requires"]["items"]["enum"].push_back(feature);
         args["properties"]["placement"]=choice({"slot1","slot2","slot3"});
         args["properties"]["series"]=object({
@@ -1116,10 +1144,12 @@ string adaptivePrompt(const Intent& p){
         "If the user wants to guess first, do not spoil the answer in prose or in initially visible content. "
         "For drawing, use canvas_inspect then canvas_apply with base_rev=scene_rev, viewport_rev, catalog_rev and ops. "
         "Use canvas_discover for available types or prefab references when needed. No presets. "
-        "Create one COMPLETE composition in one transaction including state, controls and bindings. "
+        "Submit one COMPLETE transaction including state, controls and bindings. "
         "Name a window with a short, public type title heading. Keep private content in body text. "
-        "Never submit just a title. Use one create op with ONLY kind and node (no parent or id), "
-        "or patch target ID with set. "
+        "Never submit just a title. Use create with ONLY kind and node (no parent or id), "
+        "or patch target ID with set. For multiple independent new windows put one create per window "
+        "in a single canvas_apply ops array, up to 8 ops and 24 nodes total. No mixed edits or "
+        "separate calls for a batch. Omit placement for automatic packing. Keep related parts in one window. "
         "Prefer a column of short text, graphic or control nodes with an optional row for peer controls. "
         "window/group support arbitrary relative positions. Use type title, text, label, rule, "
         "graphic, button, switch, slider, row, column, group or prefab. Local definitions use name and tree, "
@@ -1189,6 +1219,7 @@ Json execute(Workbench& s, const string& name, const Json& args, const string& j
             out["features"].push_back("series");
             out["features"].push_back("relative_layout");
             out["features"].push_back("local_reflow");
+            out["features"].push_back("batch_create");
             out["layout"]={{"inset",2},{"gap",1},{"row_height",4},{"slider_height",6},
                            {"body_size",2},{"heading_size",2.55},{"prefab_size","fixed"}};
         }
@@ -1236,7 +1267,7 @@ Json execute(Workbench& s, const string& name, const Json& args, const string& j
             for(auto& f:args.at("requires"))
                 if(!f.is_string()||(!v2::member(v2::features,f.get<string>())&&
                    !(assistance&&(f=="content_fit"||f=="local_proof"||f=="series"||
-                                  f=="relative_layout"||f=="local_reflow"))))
+                                  f=="relative_layout"||f=="local_reflow"||f=="batch_create"))))
                     return error("unsupported_feature");
         }
     }

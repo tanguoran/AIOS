@@ -20,6 +20,15 @@ QUESTION = "Describe the placement of Memo."
 INVENTORY = "what is on whiteboard"
 DISMISS = "remove memo"
 DENY = "do not remove memo"
+DISMISS_CLOCKS = "remove all clocks"
+KEEP_CLOCKS = "do not remove all clocks"
+RECIPE = "麻婆豆腐做法"
+DISMISS_STEPS = ("deny", "inventory", "forged", "rejected", "reverse", "closed", "empty",
+                 "parallel", "parallel-final")
+PARALLEL_IDS = ("close_clock_one", "close_clock_two")
+TWO_CLOCKS = "show me two clocks"
+CREATE_IDS = ("create_clock_one", "create_clock_two")
+CREATE_STEPS = ("inspect-pair", "create-pair", "pair-final")
 ORBIT = "Where is Orbit?"
 PLAN = "open Orbit"
 TOOLBAR = "change the layout"
@@ -38,6 +47,138 @@ TOOLBAR_REPLIES = {
 
 
 class BoardHandler(checks.ContextHandler):
+    def parallel(self, name, ids, arguments):
+        calls = [dict(index=i, id=call_id, type="function",
+                      function=dict(name=name, arguments=json.dumps(arguments[i])))
+                 for i, call_id in enumerate(ids)]
+        self.event({"role": "assistant", "tool_calls": calls}, "tool_calls")
+
+    def create_clocks(self, tools, request, ctx):
+        test = self.server.fixture
+        step = len(test.events) - len(DISMISS_STEPS)
+        require(0 <= step < 3 and ctx["phase"] == ("initial", "tool", "final")[step]
+                and ctx["coverage"] == "board" and "layout" not in ctx and "task" not in ctx,
+                "Unexpected parallel creation phase or scope")
+        board = ctx["board"]
+        final = step == 2
+        titles = ("Clock", "JST Clock")
+        rows = {w.get("title"): w for w in board["windows"]}
+        require(board["revision"] == test.create_revision + int(final) and
+                len(rows) == len(board["windows"]) and set(rows) == {"Orbit", RECIPE, *(titles if final else ())}
+                and rows["Orbit"]["bounds"] == test.orbit_bounds and rows["Orbit"]["protected"]
+                and rows[RECIPE]["bounds"] == [125, 9, 27, 24] and rows[RECIPE]["role"] == "content"
+                and "dismiss_targets" not in board and "dismissal" not in board,
+                "Wrong creation frame, stale dismissal or changed recipe and Orbit")
+        names = {t["function"]["name"] for t in request.get("tools", [])}
+        require("canvas_dismiss" not in names and "orbit_layout" not in names and
+                len(tools) == (0, 1, 3)[step], "Unexpected tools for parallel creation")
+        if step:
+            inspect = json.loads(tools[0]["content"])
+            require(tools[0]["tool_call_id"] == "call_canvas_inspect" and inspect["status"] == "ok"
+                    and inspect["scene_rev"] == test.create_revision, "Missing original inspection")
+        if final:
+            require(not names and {r["tool_call_id"] for r in tools[1:]} == set(CREATE_IDS),
+                    "Missing parallel creation receipt or unexpected retry")
+            for tool in tools[1:]:
+                receipt = json.loads(tool["content"])
+                require(receipt["status"] == "committed" and receipt["created_roots"] == 2 and
+                        receipt["scene_rev"] == board["revision"], "Inconsistent creation receipts")
+            require(all(rows[t]["role"] == "clock" and not rows[t].get("obscured") for t in titles),
+                    "Missing or obscured clocks after parallel creation")
+            test.created_boxes = {tuple(rows[t]["bounds"]) for t in titles}
+        else:
+            require(("canvas_apply" if step else "canvas_inspect") in names, "Missing creation opportunity")
+        test.events.append(CREATE_STEPS[step])
+        self.headers_for(200, "text/event-stream")
+        if not step:
+            self.call("canvas_inspect", {})
+            self.event({}, "tool_calls")
+        elif not final:
+            def create(title):
+                node = dict(type="column", children=[dict(type="title", text=title),
+                            dict(type="text", bindings={"text": "timeA.hms"})])
+                return dict(base_rev=inspect["scene_rev"], viewport_rev=inspect["viewport_rev"],
+                            catalog_rev=inspect["catalog_rev"], ops=[dict(kind="create", node=node)])
+            self.parallel("canvas_apply", CREATE_IDS, [create(t) for t in titles])
+        else:
+            self.event({"content": "Two clocks ready."}, "stop")
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def dismiss_clocks(self, prompt, tools, request, ctx):
+        test = self.server.fixture
+        board = ctx["board"]
+        require(len(test.events) < len(DISMISS_STEPS), "Unexpected additional dismissal request")
+        step = DISMISS_STEPS[len(test.events)]
+        expected = {"deny": KEEP_CLOCKS, "inventory": INVENTORY}.get(step, DISMISS_CLOCKS)
+        require(prompt == expected, "Unexpected dismissal question")
+        final = step in ("rejected", "closed", "parallel-final")
+        removed = step in ("closed", "empty", "parallel-final")
+        require(ctx["coverage"] == "board" and "layout" not in ctx and "task" not in ctx and
+                ctx["phase"] == ("final" if final else "initial") and bool(tools) == final,
+                "Wrong dismissal scope or phase")
+        rows = {w.get("title"): w for w in board["windows"]}
+        clocks = set(test.clock_boxes)
+        titles = {"Orbit", RECIPE} | (set() if removed else clocks)
+        require(set(rows) == titles and len(rows) == len(board["windows"]) and
+                board["revision"] == test.dismiss_revision + int(removed) and
+                rows["Orbit"]["bounds"] == test.orbit_bounds and rows["Orbit"]["protected"] and
+                rows[RECIPE]["role"] == "content" and rows[RECIPE]["bounds"] == [125, 9, 27, 24],
+                "Partial removal, stale revision or changed non-clock windows")
+        if not removed:
+            require(all(rows[t]["role"] == "clock" and rows[t]["bounds"] == test.clock_boxes[t]
+                        for t in clocks), "Wrong clock classification or placement")
+            if step != "parallel":
+                require(rows["Clock"]["manual"] and rows["Clock"]["protected"], "Missing manual placement")
+
+        functions = {t["function"]["name"]: t["function"] for t in request.get("tools", [])}
+        granted = step in ("forged", "reverse", "parallel")
+        allowed = clocks if granted else set()
+        require(("canvas_dismiss" in functions) == granted and
+                {t for t, row in rows.items() if row.get("dismissible")} == allowed and
+                {t for t, row in rows.items() if "dismiss_ref" in row} == allowed,
+                "Wrong batch dismissal grant")
+        if granted:
+            schema = functions["canvas_dismiss"]["parameters"]
+            require(set(schema["properties"]) == {"targets"} and schema["required"] == ["targets"]
+                    and schema["properties"]["targets"]["type"] == "array"
+                    and schema["additionalProperties"] is False, "Missing explicit batch target contract")
+            refs = board["dismiss_targets"]
+            require(isinstance(refs, list) and len(refs) == 2 and all(isinstance(r, str) and r for r in refs)
+                    and len(set(refs)) == 2 and set(refs) == {rows[t]["dismiss_ref"] for t in clocks},
+                    "Missing or duplicated per-window references")
+            require(test.seen_refs.isdisjoint(refs), "Reused a previous turn's dismissal grant")
+            test.seen_refs.update(refs)
+            targets = [refs[0], refs[1] + "9"] if step == "forged" else refs[::-1]
+        else:
+            require("dismiss_targets" not in board, "Dismissal targets leaked beyond their grant")
+        if final:
+            ids = PARALLEL_IDS if step == "parallel-final" else ("call_canvas_dismiss",)
+            require(not functions and len(tools) == len(ids) and {t["tool_call_id"] for t in tools} == set(ids),
+                    "Missing or duplicated dismissal receipt")
+            for tool in tools:
+                receipt = json.loads(tool["content"])
+                require(receipt["status"] == ("committed" if removed else "rejected") and
+                        (step != "parallel-final" or receipt["count"] == 2), "Incorrect batch receipt")
+        if final and removed:
+            require(board["dismissal"] == "verified" and board["dismissed_count"] == 2,
+                    "No verified two-clock removal")
+        else:
+            require("dismissal" not in board and "dismissed_count" not in board,
+                    "Unexpected or replayed dismissal evidence")
+
+        test.events.append(step)
+        self.headers_for(200, "text/event-stream")
+        if step == "parallel":
+            self.parallel("canvas_dismiss", PARALLEL_IDS, [{"targets": [ref]} for ref in targets])
+        elif granted or prompt == KEEP_CLOCKS:
+            # A provider ignoring the negation must fail before dispatch.
+            self.call("canvas_dismiss", {"targets": targets if granted else ["d0_1", "d0_2"]})
+            self.event({}, "tool_calls")
+        else:
+            text = ("Both clocks closed." if removed else "Nothing was closed.") if final else "No change."
+            self.event({"content": text}, "stop")
+        self.wfile.write(b"data: [DONE]\n\n")
+
     def clock(self, tools, request, ctx):
         """A malformed sample and its repair are one turn, never a real model test."""
         test = self.server.fixture
@@ -174,7 +315,8 @@ class BoardHandler(checks.ContextHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
     def respond(self, prompt, tools, request):
-        if prompt not in (QUESTION, INVENTORY, DISMISS, DENY, ORBIT, PLAN, TOOLBAR, CLOCK):
+        if prompt not in (QUESTION, INVENTORY, DISMISS, DENY, ORBIT, PLAN, TOOLBAR, CLOCK,
+                          DISMISS_CLOCKS, KEEP_CLOCKS, TWO_CLOCKS):
             return super().respond(prompt, tools, request)
         test = self.server.fixture
         messages = request["messages"]
@@ -190,6 +332,10 @@ class BoardHandler(checks.ContextHandler):
                 "Raw board content leaked")
         board = ctx["board"]
         require(board["complete"] and board["frame_ready"], "Unconfirmed window list")
+        if test.dismiss:
+            if prompt == TWO_CLOCKS:
+                return self.create_clocks(tools, request, ctx)
+            return self.dismiss_clocks(prompt, tools, request, ctx)
         if prompt == CLOCK:
             return self.clock(tools, request, ctx)
         phase = "initial" if not tools else "final" if prompt in (DISMISS, TOOLBAR) else "tool"
@@ -344,6 +490,131 @@ def check_toolbar(console, monitor, fixture):
                 require(visible == (side == edge), "Wrong address bar pixels for " + case)
 
 
+def install_windows(console, monitor, cards, move, base=0):
+    """Install synthetic starting state, then drag selected windows by tablet."""
+    run = console.command
+    data = json.dumps(dict(base_rev=base, viewport_rev=1, catalog_rev=1,
+                           ops=[dict(kind="create", node=c) for c in cards]),
+                      separators=(",", ":")).encode()
+    run(f"ai canvas begin {len(data)}", "CP ready")
+    for pos in range(0, len(data), 96):
+        run("ai canvas chunk " + data[pos:pos+96].hex(), "CP chunk")
+    run("ai canvas apply", '"status":"committed"')
+    for card in move:
+        drag_window(console, monitor, card["x"], card["y"], 6, 12)
+
+
+def drag_window(console, monitor, x, y, dx, dy):
+    x, y = (x+4)*8, (y+3)*8
+    offset = console.serial.offset()
+    monitor.move(x, y)
+    monitor.button(True)
+    monitor.move(x+dx*8, y+dy*8)
+    monitor.button(False)
+    console.wait(offset, b"CP move view-")
+
+
+def check_dismiss_clocks(console, monitor, fixture):
+    run = console.command
+    run("ai on", "Cloud on:")
+    run("ai context default", "Default context policy restored.")
+    fixture.orbit_bounds = [2, 12, 117, 72]
+    fixture.seen_refs = set()
+
+    def card(title, x, y):
+        # An incidental timestamp in the recipe must not make it a clock.
+        children = [dict(type="title", x=2, y=2, w=23, h=5, text=title)]
+        if title == RECIPE:
+            children.append(dict(type="text", x=2, y=9, w=23, h=5, text="private-body"))
+        children.append(dict(type="text", x=2, y=16 if title == RECIPE else 9, w=23, h=5,
+                             bindings={"text": "timeA.hms"}))
+        return dict(type="window", x=x, y=y, w=27, h=24 if title == RECIPE else 18, children=children)
+
+    def titles(rgb):
+        boxes = [[125, 9, 27, 24], *fixture.clock_boxes.values()]
+        return [b"".join(rgb[(row*monitor.width + (x+3)*8)*3:(row*monitor.width + (x+24)*8)*3]
+                         for row in range((y+2)*8, (y+7)*8)) for x, y, _, _ in boxes]
+
+    blank = frame(monitor)
+    cards = [card(RECIPE, 125, 9), card("JST Clock", 125, 36), card("Clock", 122, 57)]
+    install_windows(console, monitor, cards, cards[-1:])
+    fixture.clock_boxes = {"JST Clock": [125, 36, 27, 18], "Clock": [128, 69, 27, 18]}
+    monitor.move(16, 16)
+    before = inspect_canvas(run)
+    fixture.dismiss_revision = before["scene_rev"]
+    run("ask " + KEEP_CLOCKS, "AI error: unexpected_tools")
+    run("ask " + INVENTORY, "No change.", "AI done. tools=0")
+    require(inspect_canvas(run) == before, "Negation or inventory changed the scene")
+    visible = titles(frame(monitor))
+    require(all(a != b for a, b in zip(titles(blank), visible)), "Missing initial window pixels")
+    run("ask " + DISMISS_CLOCKS, "[canvas_dismiss rejected]", "Nothing was closed.", "AI done. tools=1")
+    run("ai status", "last_requests=2", "last_tools=1", "last_commits=0")
+    require(inspect_canvas(run) == before and titles(frame(monitor)) == visible, "Rejected batch changed the scene")
+
+    # Both windows must still accept pointer capture after the forged last target.
+    for box, dx in zip(fixture.clock_boxes.values(), (3, -3)):
+        drag_window(console, monitor, box[0], box[1], dx, 0)
+        box[0] += dx
+    monitor.move(16, 16)
+    before = inspect_canvas(run)
+    require(before["scene_rev"] == fixture.dismiss_revision + 2, "Lost hit targets after rejection")
+
+    def close_pair(scene, calls):
+        fixture.dismiss_revision = scene["scene_rev"]
+        reply = run("ask " + DISMISS_CLOCKS, "[canvas_dismiss committed]", "Both clocks closed.",
+                    f"AI done. tools={calls}")
+        require(reply.count(b"[canvas_dismiss committed]") == 1, "Repeated batch execution")
+        run("ai status", "last_requests=2", f"last_tools={calls}", "last_applies=1", "last_commits=1")
+        after = inspect_canvas(run)
+        require(after["scene_rev"] == fixture.dismiss_revision + 1 and after["browser"] == scene["browser"]
+                and titles(frame(monitor)) == [visible[0], *titles(blank)[1:]], "Partial dismissal or changed recipe")
+        return after
+
+    after = close_pair(before, 1)
+    run("ask " + DISMISS_CLOCKS, "No change.", "AI done. tools=0")
+    require(inspect_canvas(run) == after, "Repeated dismissal changed the board")
+
+    # A new pair and two separate provider calls still require one local transaction.
+    install_windows(console, monitor, cards[1:], [], base=after["scene_rev"])
+    fixture.clock_boxes = {t["children"][0]["text"]: [t[k] for k in ("x", "y", "w", "h")] for t in cards[1:]}
+    fresh = inspect_canvas(run)
+    require(fresh["scene_rev"] == after["scene_rev"] + 1 and
+            all(a != b for a, b in zip(titles(blank), titles(frame(monitor)))), "Missing recreated clock pixels")
+    after = close_pair(fresh, 2)
+    fixture.create_revision = after["scene_rev"]
+    reply = run("ask " + TWO_CLOCKS, "[canvas_inspect ok]", "[canvas_apply committed]",
+                "Two clocks ready.", "AI done. tools=3", "presentation=shown evidence=verified")
+    require(reply.count(b"[canvas_inspect ok]") == reply.count(b"[canvas_apply committed]") == 1,
+            "Repeated inspection or creation")
+    run("ai status", "last_requests=3", "last_tools=3", "last_applies=1", "last_commits=1",
+        "last_apply=committed", "presentation=shown evidence=verified matched=2")
+    created = inspect_canvas(run)
+    # Larger serial inspections replace ai_nodes with counts and up to three root boxes.
+    def summary(scene):
+        if scene.get("truncated"):
+            count = sum(scene["public_types"].values())
+            bounds = scene["root_bounds"]
+        else:
+            count = len(scene["ai_nodes"])
+            bounds = [n["bounds"] for n in scene["ai_nodes"] if n["parent"] == 0]
+        return count, {tuple(b[k] for k in ("x", "y", "w", "h")) for b in bounds}
+
+    old_count, old_boxes = summary(after)
+    count, current_boxes = summary(created)
+    boxes = current_boxes - old_boxes
+    require(created["scene_rev"] == fixture.create_revision + 1 and count == old_count + 6 and
+            old_boxes < current_boxes and
+            len(boxes) == 2 and boxes == fixture.created_boxes and created["browser"] == after["browser"]
+            and titles(frame(monitor))[0] == visible[0], "Partial creation or changed recipe and Orbit")
+    status = run("ai orbit status").decode().split()
+    require({"layout=none", "bound=0", "actions=0", "document=0", "shown_document=0"} <= set(status),
+            "Clock operations changed Orbit state")
+    run("ai off", "Key and history cleared.")
+    run("ai status", "cloud=off key=missing")
+    require(not fixture.errors and tuple(fixture.events) == DISMISS_STEPS + CREATE_STEPS,
+            "Unexpected batch clock traffic")
+
+
 def board(console, monitor, fixture):
     # Only synthetic windows on a disposable disk are used for tool calls.
     cards = [
@@ -354,9 +625,6 @@ def board(console, monitor, fixture):
         dict(type="label", x=122, y=9, w=27, h=12, text="Clock"),
         dict(type="text", x=125, y=36, w=27, h=9, text="private-body"),
     ]
-    data = json.dumps(dict(base_rev=0, viewport_rev=1, catalog_rev=1,
-                           ops=[dict(kind="create", node=c) for c in cards]),
-                      separators=(",", ":")).encode()
     run = console.command
     help_text = run("ai help", "window titles and bounds", "ai context status")
     require(b"ai local" not in help_text, "Unexpected offline reply command")
@@ -383,18 +651,7 @@ def board(console, monitor, fixture):
     monitor.key("f1")
     fixture.windows.add("Orbit")
     run("ask " + ORBIT, "Provider reports Orbit visible.")
-    run(f"ai canvas begin {len(data)}", "CP ready")
-    for pos in range(0, len(data), 96):
-        run("ai canvas chunk " + data[pos:pos+96].hex(), "CP chunk")
-    run("ai canvas apply", '"status":"committed"')
-    for card in cards[:2]:
-        x, y = (card["x"]+4)*8, (card["y"]+3)*8
-        offset = console.serial.offset()
-        monitor.move(x, y)
-        monitor.button(True)
-        monitor.move(x+48, y+96)
-        monitor.button(False)
-        console.wait(offset, b"CP move view-")
+    install_windows(console, monitor, cards, cards[:2])
     fixture.windows.update({"MEMO", "Clock"})
     run("ask " + INVENTORY, "Provider sees Clock, MEMO, Orbit.")
     fixture.shared = True
@@ -489,17 +746,18 @@ def check_clock(console, monitor, fixture):
             "Unexpected clock provider traffic")
 
 
-def run_guest(arch, clock):
+def run_guest(arch, clock=None, *, dismiss=False):
     with tempfile.TemporaryDirectory(dir="build") as tmp, Fixture(Path(tmp)) as fixture:
         fixture.http.RequestHandlerClass = BoardHandler
         fixture.clock_case = clock
+        fixture.dismiss = dismiss
         fixture.snapshots = set()
         fixture.release = threading.Event()
         checks.cloud.canvas.ROOTFS = vm.verify(arch, orbit=True) / "rootfs.cpio.gz"
         initrd = checks.cloud.test_initrd(Path(tmp), fixture.ca)
         with guest(arch, "WA", initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
             console = Console(serial, fixture)
-            if clock:
+            if clock or dismiss:
                 console.wait(0, b"Protocol ready 1280x800 uid=1000", b"AIOS: eth0 ready ip=",
                              checks.cloud.PROMPT, timeout=40)
                 console.command(f"ai endpoint https://10.0.2.2:{fixture.port}", "Endpoint changed.")
@@ -507,19 +765,26 @@ def run_guest(arch, clock):
                 checks.exercise(console, fixture)
             console.wait(console.send("ai key"), b"API key (hidden, session only): ")
             console.wait(console.send(fixture.key), b"Key loaded for ", b"AIOS > ")
-            if clock:
+            if dismiss:
+                check_dismiss_clocks(console, monitor, fixture)
+            elif clock:
                 check_clock(console, monitor, fixture)
             else:
                 board(console, monitor, fixture)
-    if clock:
+    if dismiss:
+        print("PASS", arch, "WA mock HTTPS, atomic clock dismissal and creation, recipe and Orbit preserved")
+    elif clock:
         print("PASS", arch, "WA mock HTTPS,", clock, "recovery, live clock ticks, no replay or navigation")
     else:
         print("PASS", arch, "WA HTTPS, 18 board and 7 toolbar requests, verified dismissal and relayout")
 
 
-def test(arch, clock_only=False):
+def test(arch, clock_only=False, dismiss_only=False):
+    if dismiss_only:
+        return run_guest(arch, dismiss=True)
     if not clock_only:
-        run_guest(arch, clock=None)
+        run_guest(arch)
+        run_guest(arch, dismiss=True)
     for case in CLOCK_STEPS:
         run_guest(arch, clock=case)
 
@@ -527,10 +792,12 @@ def test(arch, clock_only=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arch", choices=(*vm.ARCHES, "all"), nargs="?", default="all")
-    parser.add_argument("--clock-only", action="store_true", help="Run only the isolated clock regressions")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--clock-only", action="store_true", help="Run only the isolated clock regressions")
+    group.add_argument("--dismiss-only", action="store_true", help="Run only batch clock dismissal and creation")
     args = parser.parse_args()
     openssl = vm.PROJECT / ".cache/win/debug/mingw64/bin"
     if (openssl / "openssl.exe").is_file():
         os.environ["PATH"] = str(openssl) + os.pathsep + os.environ["PATH"]
     for target in vm.ARCHES if args.arch == "all" else (args.arch,):
-        test(target, args.clock_only)
+        test(target, args.clock_only, args.dismiss_only)

@@ -81,7 +81,10 @@ struct TurnRecovery {
         std::set<std::string> seen;
         for (const auto& item : calls) {
             const auto& name = item.at("function").at("name").get_ref<const std::string&>();
-            if (commits || used.count(name) || !seen.insert(name).second ||
+            // The dispatcher validates these parallel fragments as one
+            // atomic operation. A previously attempted group stays spent.
+            const bool grouped=name=="canvas_dismiss"||name=="canvas_apply";
+            if (commits || used.count(name) || (!grouped&&!seen.insert(name).second) ||
                 std::none_of(req.tools.begin(), req.tools.end(), [&](const Json& tool) {
                     return tool.at("function").at("name") == name;
                 })) return false;
