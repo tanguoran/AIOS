@@ -7,6 +7,164 @@ namespace {
 using namespace orbit;
 using Json = nlohmann::json;
 
+// A second provider uses the same geometry without exposing Orbit ports.
+void independentViewport() {
+    namespace scene = canvas::scene;
+    constexpr scene::Limits limits{4,420,240};
+    auto doc = Json::parse(R"({"version":"0.3","width":700,"height":480,"nodes":[
+        {"type":"surface","bind":"lens.preview","x":0,"y":0,"w":420,"h":480},
+        {"type":"panel","x":420,"y":0,"w":280,"h":480,"style":{"tone":"ink"}},
+        {"type":"button","bind":"lens.focus","x":420,"y":80,"w":130,"h":48},
+        {"type":"text_input","bind":"lens.tag","x":420,"y":200,"w":260,"h":44}
+    ]})");
+    scene::Scene lens;
+    assert(scene::compileViewport(doc,limits,lens).empty() && lens.nodes.size()==4);
+    assert(scene::validateProjection(lens,limits,700,480).empty());
+    assert(scene::validateProjection(lens,limits,699,480)=="surface_too_small");
+    const auto preview=lens.viewport.project(lens.nodes[0].box,983,617);
+    const auto panel=lens.viewport.project(lens.nodes[1].box,983,617);
+    assert(preview.w==590 && preview.h==617 && panel.x==preview.w && panel.x+panel.w==983);
+    assert(lens.nodes[1].binding.empty() && lens.nodes[1].style.tone=="ink");
+    Controls plan;
+    std::string error;
+    assert(!compileControls('A',doc.dump(),plan,error) && error=="invalid_binding");
+    // A failed replacement must leave the previously compiled scene usable.
+    doc["nodes"][3]["x"]=419;
+    assert(scene::compileViewport(doc,limits,lens)=="node_overlap");
+    assert(lens.nodes.size()==4 && lens.nodes.back().box.x==420 && lens.nodes.back().binding=="lens.tag");
+}
+
+constexpr char localUI[] = R"({"version":"0.3","width":700,"height":480,"background":"ink","nodes":[
+    {"type":"button","bind":"tabA.go","x":0,"y":0,"w":104,"h":32,
+     "style":{"display":"label","tone":"blue","variant":"filled","shape":"round"}},
+    {"type":"panel","x":0,"y":0,"w":700,"h":480,
+     "style":{"tone":"teal","shape":"square","variant":"filled"}},
+    {"type":"surface","bind":"tabA.page","x":0,"y":32,"w":668,"h":448},
+    {"type":"text_input","bind":"tabA.address","x":104,"y":0,"w":180,"h":32,
+     "style":{"tone":"amber","shape":"soft"}},
+    {"type":"button","bind":"tabA.back","x":668,"y":448,"w":32,"h":32},
+    {"type":"panel","x":0,"y":0,"w":700,"h":32,"style":{"tone":"rose"}}
+]})";
+constexpr char versioned[] = R"({"version":"0.3","ref":"app/orbit/NavigationBar@1.0.0","variant":"compact"})";
+
+void localViewport() {
+    Controls plan;
+    std::string error;
+    assert(compileControls('A',localUI,plan,error) && plan.custom && !plan.free && !plan.prefab);
+    assert(!compileControls('A',localUI,plan,error,{700,422}) && error=="control_too_small");
+    assert(plan.background=="ink" && plan.viewport.width==700 && plan.viewport.height==480);
+    assert(Json::parse(plan.declaration)==Json::parse(localUI));
+    assert(plan.order==std::vector<Part>({Part::Go,Part::Address,Part::Back}));
+    const auto& go=plan.styles[size_t(Part::Go)];
+    assert(go.display=="label" && go.tone=="blue" && go.variant=="filled" && go.radius({0,0,104,32})==16);
+    assert(plan.styles[size_t(Part::Address)].radius({0,0,180,32})==10);
+    assert(plan.panels.size()==2 && plan.panels.front().style.radius({0,0,700,480})==0);
+    assert(plan.panels.front().style.tone=="teal" && plan.panels.back().style.tone=="rose");
+    // Adjacent painted edges and input regions agree at fractional scales.
+    for (auto [w,h] : {std::pair{700,480},std::pair{931,553},std::pair{1347,877}}) {
+        const auto layout=placeControls(plan,w,h,false);
+        const auto input=layout[Part::Address], back=layout[Part::Back], page=layout[Part::Page];
+        assert(input.x==layout[Part::Go].w && page.y==input.h && page.y+page.h==h);
+        assert(back.x==page.w && back.x+back.w==w && back.y+back.h==h);
+        assert(layout.panels.size()==2 && layout.panels.front().w==w && layout.panels.back().h==page.y);
+        assert(layout.hit(input.x-1,input.cy())==Part::Go && layout.hit(input.x,input.cy())==Part::Address);
+        assert(layout.hit(page.w-1,back.cy())==Part::Page && layout.hit(page.w,back.cy())==Part::Back);
+        assert(layout.hit(w-1,0)==Part::None && layout.hit(w,h-1)==Part::None);
+    }
+    // A full-bleed surface needs neither controls nor a reserved bar.
+    auto page=Json::parse(localUI);
+    page["nodes"]=Json::array({page["nodes"][2]});
+    page["nodes"][0].update({{"y",0},{"w",700},{"h",480}});
+    assert(compileControls('A',page.dump(),plan,error));
+    assert(plan.custom && plan.order.empty() && plan.panels.empty());
+    auto layout=placeControls(plan,913,567,true);
+    assert(!layout.bar.h && layout.hit(0,0)==Part::Page && layout.hit(912,566)==Part::Page);
+    assert(!layout[Part::Address].w && !layout[Part::Go].w);
+
+    for (const auto& variant : {"compact","normal"}) {
+        auto prefab=Json::parse(versioned);
+        prefab["variant"]=variant;
+        assert(compileControls('A',prefab.dump(),plan,error));
+        assert(plan.prefab && !plan.custom && !plan.free && plan.compact==(prefab["variant"]=="compact"));
+        assert(placeControls(plan,700,480,false)[Part::Address].w>=180);
+    }
+}
+
+void invalidLocalViewport() {
+    Controls plan;
+    std::string error;
+    assert(compileControls('A',localUI,plan,error));
+    const auto original=plan.declaration;
+    auto reject=[&](const std::string& bytes,char mode='A'){
+        assert(!compileControls(mode,bytes,plan,error) && !error.empty());
+        assert(plan.custom && !plan.free && !plan.prefab && plan.declaration==original);
+        assert(plan.panels.size()==2 && plan.styles[size_t(Part::Go)].display=="label");
+        assert(placeControls(plan,700,480,false).hit(684,464)==Part::Back);
+    };
+    for (char mode : {'B','S','C'}) {
+        reject(localUI,mode);
+        reject(versioned,mode);
+    }
+    const auto doc=Json::parse(localUI);
+    auto change=[&](int i,const char* key,const Json& value){
+        auto next=doc;
+        (i<0 ? next : next["nodes"][i])[key]=value;
+        reject(next.dump());
+    };
+    change(-1,"width",4097);
+    change(-1,"height",480.0);
+    change(-1,"version","0.2");
+    change(-1,"background","#fff");
+    change(-1,"open","targetA");
+    change(0,"w",103);
+    change(0,"h",31);
+    change(0,"bind","tabA.address");
+    change(0,"bind","tabB.go");
+    change(0,"action","Web.Navigate");
+    change(0,"style",{{"display","script"}});
+    change(0,"style",{{"label","Submit"}});
+    change(1,"bind","tabA.back");
+    change(1,"style",{{"shape","pill"}});
+    change(1,"style",{{"variant","glass"}});
+    change(1,"style",{{"display","icon"}});
+    change(2,"style",{{"tone","blue"}});
+    change(2,"url","https://example.org/");
+    change(2,"w",319);
+    change(2,"h",179);
+    change(3,"value","draft");
+    change(3,"style",{{"display","label"}});
+    change(3,"w",179);
+    change(3,"x",103);
+    change(4,"bind","tabA.go");
+    change(4,"w",31);
+    change(4,"style",{{"tone","unknown"}});
+    // Rounding two edges can shrink a control even when enlarging the window.
+    const canvas::scene::Viewport viewport{110,60};
+    constexpr canvas::Rect narrow{15,0,5,5};
+    assert(viewport.project(narrow,700,480).w==32 && viewport.project(narrow,701,480).w==31);
+    reject(R"({"version":"0.3","width":110,"height":60,"nodes":[
+        {"type":"button","bind":"tabA.back","x":15,"y":0,"w":5,"h":5},
+        {"type":"surface","bind":"tabA.page","x":0,"y":5,"w":110,"h":55}]})");
+    assert(error=="control_too_small");
+    for (int i : {2,3}) {
+        auto next=doc;
+        next["nodes"].erase(i);
+        reject(next.dump());
+    }
+    auto next=doc;
+    while(next["nodes"].size()<13)next["nodes"].push_back(doc["nodes"][1]);
+    reject(next.dump());
+    auto repeated=std::string(localUI);
+    repeated.insert(repeated.find("\"display\""),R"("\u0064isplay":"icon",)");
+    reject(repeated);
+    reject(std::string(localUI).insert(1,R"("width":700,)"));
+    reject(std::string(versioned).insert(1,R"("events":{},)"));
+    reject(std::string(versioned).insert(1,R"("variant":"normal",)"));
+    auto prefab=Json::parse(versioned);
+    prefab["ref"]="app/orbit/NavigationBar@2.0.0";
+    reject(prefab.dump());
+}
+
 // Host parser fixtures. No fixture is linked into a guest or sent to a model.
 constexpr char declaration[] = R"({"version":"0.3","nodes":[
     {"type":"button","bind":"tabA.go","x":144,"y":6,"w":5,"h":5},
@@ -122,7 +280,10 @@ void invalid() {
 } // namespace
 
 int main() {
+    independentViewport();
+    localViewport();
+    invalidLocalViewport();
     valid();
     invalid();
-    std::puts("PASS Canvas scene exterior controls, arbitrary positions, typed bindings and rollback");
+    std::puts("PASS portable viewport, Orbit 0.3 and prefab layouts, external controls, hit testing and rollback");
 }

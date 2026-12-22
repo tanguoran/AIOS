@@ -19,6 +19,32 @@ Rect translated(Rect r, Rect parent) {
     return {r.x + parent.x, r.y + parent.y, r.w, r.h};
 }
 
+struct Palette {
+    RGB accent, background;
+};
+
+Palette palette(const std::string& tone) {
+    if (tone == "blue") return {0x2159da,0xe4edff};
+    if (tone == "teal") return {0x00746c,0xdaf3ee};
+    if (tone == "amber") return {0x995007,0xffefd7};
+    if (tone == "rose") return {0xb12c59,0xffe6ed};
+    if (tone == "ink") return {0x172944,0x101d31};
+    return {0x475c77,0xeff3f8};
+}
+
+// Use the same pixel radius as input. Keep every stroke inside the box,
+// including focus rings on controls flush with an edge of the viewport.
+void styledBox(Raster& r, Rect box, const canvas::scene::Style& style,
+               RGB fill, RGB stroke, bool focus = false) {
+    const int radius = style.radius(box);
+    r.box(box,stroke,radius);
+    auto inset = [&](int d, RGB color) {
+        r.box({box.x+d,box.y+d,box.w-2*d,box.h-2*d},color,std::max(0,radius-d));
+    };
+    if (focus) inset(2,paper);
+    inset(focus ? 4 : 1,fill);
+}
+
 const char* label(Part part) {
     switch (part) {
     case Part::Back: return "Back";
@@ -122,7 +148,7 @@ void addressIcon(Raster& r, int x, int y, RGB color) {
 
 std::string Browser::headerNotice() const {
     // No edit box in this scene. Leave the last good frame untouched.
-    if (!plan_.free || layout_[Part::Address].w || !hasFrame() || state_.error.empty()) return {};
+    if ((!plan_.free && !plan_.custom) || layout_[Part::Address].w || !hasFrame() || state_.error.empty()) return {};
     return describe(state_.error).brief;
 }
 
@@ -133,7 +159,18 @@ void Browser::paintAddress(Raster& r, Rect box, int origin) {
                    (!state_.error.empty() && !(web && editing && edited_ && revision_ != submitted_));
     int size = plan_.free ? 16 : box.h == 32 ? 14 : 15;
     int left = box.x + 12, right = box.x + box.w - 12;
-    if (plan_.free) {
+    if (plan_.custom) {
+        const auto& style = plan_.styles[size_t(Part::Address)];
+        const auto accent = palette(style.tone).accent;
+        const bool hover = hover_ == Part::Address;
+        const auto edge = warning ? amber : editing || hover ? accent : canvas::blend(accent,paper,88);
+        const auto fill = warning || style.variant == "outline" ? paper : canvas::blend(paper,accent,26);
+        styledBox(r,box,style,fill,edge,editing);
+        if (box.w >= 288) {
+            addressIcon(r,left+10,box.cy(),warning ? amber : accent);
+            left += 30;
+        }
+    } else if (plan_.free) {
         const RGB edge = warning ? amber : editing ? signal :
                          hover_ == Part::Address ? 0x93b1f3 : 0xc2d2e8;
         floatingControl(r,box,paper,edge,editing);
@@ -176,7 +213,8 @@ void Browser::paintAddress(Raster& r, Rect box, int origin) {
     if (editing && caret != anchor)
         r.box({std::min(caret,anchor),box.cy()-11,std::abs(caret-anchor),22},0xc7dbff,2);
     if (draft_.empty()) {
-        const char* hint = !web ? "Enter an address" : plan_.free ? "Search or enter a URL" :
+        const char* hint = plan_.custom && right-left < 192 ? "Address" :
+            !web ? "Enter an address" : plan_.free ? "Search or enter a URL" :
             right-left >= 336 ? "Search DuckDuckGo or enter a web address" : "Search or enter a URL";
         r.text(hint,left+2,box.cy(),size,dim);
     }
@@ -186,6 +224,52 @@ void Browser::paintAddress(Raster& r, Rect box, int origin) {
 }
 
 void Browser::paintBar(Raster& r, Rect bounds) {
+    if (plan_.custom) {
+        const auto clip = r.clip;
+        for (auto part : plan_.order) {
+            const auto box = translated(layout_[part],bounds);
+            r.clip = intersect(clip,box);
+            if (part == Part::Address) {
+                paintAddress(r,box,bounds.x);
+                continue;
+            }
+            const auto& style = plan_.styles[size_t(part)];
+            const auto accent = palette(style.tone).accent;
+            const bool active = enabled(part);
+            const bool hover = active && hover_ == part;
+            const bool press = hover && held_ == part;
+            const bool focus = active && focused_ == part;
+            const bool filled = style.variant == "filled";
+            // In an empty tab every navigation action may be disabled. Keep
+            // the declared tones distinguishable without suggesting a hover.
+            const auto fill = !active ? canvas::blend(paper,accent,filled ? 82 : 38) :
+                filled ? canvas::blend(accent,press ? 0 : paper,press ? 54 : hover ? 24 : 0) :
+                canvas::blend(paper,accent,press ? 52 : hover ? 26 : 0);
+            const auto edge = !active ? canvas::blend(paper,accent,filled ? 142 : 114) :
+                focus ? ink : filled ? canvas::blend(accent,paper,56) : accent;
+            const auto fg = !active ? (filled ? canvas::blend(ink,accent,124) : canvas::blend(dim,accent,60)) :
+                filled ? paper : accent;
+            styledBox(r,box,style,fill,edge,focus);
+            int contentWidth = 20;
+            if (style.display == "label") {
+                // Only trusted action names can describe a navigation gesture.
+                const auto* text = label(part);
+                const int width = labelWidth(r,text);
+                const int size = width*14 <= (box.w-16)*12 ? 14 : 12;
+                contentWidth = (width*size+11)/12;
+                r.text(text,box.cx(),box.cy()+int(press),size,fg,1,true);
+            } else icon(r,part,box.cx(),box.cy()+int(press),fg);
+            // A non-color cue where it fits, without shifting the action
+            // label or replacing a compact button's recognizable icon.
+            if (!active && box.w >= contentWidth+56) {
+                const auto x = box.cx()-contentWidth/2-13, y = box.cy();
+                r.rounded(x,y,11,11,5.5,0,{}, {fg,255},1.4);
+                r.segment(x-4,y-4,x+4,y+4,1.4,{fg,255});
+            }
+        }
+        r.clip = clip;
+        return;
+    }
     if (plan_.free) {
         // Each node uses the content origin, even on the left or above it.
         // Only the compositor clip applies to these independent controls.
@@ -284,7 +368,7 @@ void Browser::paintPage(Raster& r, Rect bounds) {
             orbitMark(r,x,center-64);
         }
         r.text("Orbit",x,center-7,32,ink,1,true);
-        if (plan_.free && !layout_[Part::Address].w) {
+        if ((plan_.free || plan_.custom) && !layout_[Part::Address].w) {
             r.text("No page open",x,center+22,15,dim,1);
             r.clip = oldClip;
             return;
@@ -314,6 +398,16 @@ void Browser::draw(Raster& r, Rect bounds) {
         r.text(ready() ? "Waiting for a larger view" : "Waiting for browser controls",
                bounds.cx(),bounds.cy(),15,dim,1);
     } else {
+        if (plan_.custom) {
+            r.box(bounds,palette(plan_.background).background);
+            for (size_t i = 0; i < layout_.panels.size(); ++i) {
+                const auto& style = plan_.panels[i].style;
+                const auto accent = palette(style.tone).accent;
+                const auto fill = style.variant == "filled" ? accent : canvas::blend(paper,accent,14);
+                styledBox(r,translated(layout_.panels[i],bounds),style,fill,
+                          style.variant == "filled" ? canvas::blend(accent,paper,40) : accent);
+            }
+        }
         paintPage(r,bounds);
         if (!plan_.free) paintBar(r,bounds);
     }

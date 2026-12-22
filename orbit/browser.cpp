@@ -6,7 +6,7 @@ namespace {
 // Stable Linux evdev input codes, also used by the macOS host tests.
 enum Key {
     Escape = 1, Backspace = 14, Tab = 15, Enter = 28, R = 19, A = 30, L = 38,
-    Space = 57, F5 = 63, NumEnter = 96, Home = 102, Left = 105, Right = 106,
+    Space = 57, F5 = 63, F6 = 64, NumEnter = 96, Home = 102, Left = 105, Right = 106,
     End = 107, Delete = 111
 };
 enum Modifier { Shift = 1, Ctrl = 2, Alt = 4 };
@@ -80,6 +80,12 @@ bool Browser::configure(char mode, const std::string& json, std::string& error, 
     Controls updated;
     if (!compileControls(mode == 'W' ? 'C' : mode, json, updated, error)) return false;
     cancel(true);
+    if (updated.custom && !updated.boxes[size_t(Part::Address)].w) {
+        // No invisible editor or stale draft may survive an unbind. Merely
+        // moving or restyling the same input preserves its selection.
+        focus(Part::None);
+        restoreAddress();
+    }
     plan_ = std::move(updated);
     mode_ = mode;
     publicWeb_ = publicWeb;
@@ -225,6 +231,18 @@ bool Browser::startVisible() const {
 }
 
 Part Browser::hit(int x, int y) const {
+    if (plan_.custom) {
+        // The last drawn control wins. Decorative panels have no hit regions.
+        for (auto it = plan_.order.rbegin(); it != plan_.order.rend(); ++it) {
+            const auto box = layout_[*it];
+            if (!box.contains(x,y)) continue;
+            const int radius = plan_.styles[size_t(*it)].radius(box);
+            const double dx = std::max(0.,radius-.5-std::min(x-box.x,box.x+box.w-1-x));
+            const double dy = std::max(0.,radius-.5-std::min(y-box.y,box.y+box.h-1-y));
+            if (dx*dx+dy*dy <= radius*radius) return *it;
+        }
+        return hasFrame() && pageRect().contains(x,y) ? Part::Page : Part::None;
+    }
     if (startVisible() && layout_[Part::Start].contains(x, y)) return Part::Start;
     auto part = layout_.hit(x, y);
     if (part == Part::Page && !hasFrame()) return Part::None;
@@ -232,7 +250,7 @@ Part Browser::hit(int x, int y) const {
 }
 
 bool Browser::enabled(Part part) const {
-    if (plan_.free && part == Part::Go && layout_[Part::Address].w)
+    if ((plan_.free || plan_.custom) && part == Part::Go && layout_[Part::Address].w)
         return !draft_.empty() && submitted_ != revision_; // Enter works without a Go node.
     if (part != Part::Start && !layout_[part].w) return false;
     switch (part) {
@@ -395,11 +413,13 @@ void Browser::key(const Input& event) {
     else if ((event.mods & Alt) && key == Right) activate(Part::Forward);
     else if ((event.mods & Alt) && key == Home) activate(Part::Home);
     else if (key == Escape && focused_ != Part::Address && state_.busy) activate(Part::Stop);
-    else if (pageFocused_) {
+    // F6 returns from the document to custom controls even if the scene has
+    // no address bar. Ordinary Tab inside the document still belongs to WebKit.
+    else if (pageFocused_ && !(plan_.custom && key == F6)) {
         keys_[key] = Page;
         sendPage(event);
     }
-    else if (key == Tab) {
+    else if (key == Tab || (plan_.custom && key == F6)) {
         auto parts = plan_.order;
         if (startVisible()) parts.push_back(Part::Start);
         if (hasFrame()) parts.push_back(Part::Page);

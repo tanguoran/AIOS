@@ -67,7 +67,8 @@ public:
             "windows by ref, across tasks and languages. A batch is atomic. Stored data stays intact. "
             "Use an edit for a child of a window.");
         if(layout)add("orbit.layout",1,"Orbit browser toolbar layout 浏览器 布局. "
-            "Rearrange address and navigation controls within the current window without navigation.");
+            "Browser UI styling, page view, address and buttons. In A compose local scene nodes or choose "
+            "the navigation prefab. B offers only its variants. Layout never navigates or changes website content.");
         if(!navigation.empty())add("orbit.open",1,"Orbit browser navigation 打开 网站. Mode "+navigation+
             ". Only use the target of an explicit user request. Window titles are never destinations.");
     }

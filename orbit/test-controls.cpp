@@ -154,6 +154,126 @@ void failedNavigation(Raster& r) {
     assert(actions==0 && browser.hasFrame());
 }
 
+void customViewport(Raster& r) {
+    const std::string pageOnly = R"({"version":"0.3","width":116,"height":66,"background":"ink","nodes":[
+      {"type":"surface","bind":"tabA.page","x":0,"y":10,"w":116,"h":56}]})";
+    const auto scene = pageOnly.substr(0,pageOnly.size()-2) + R"(,
+      {"type":"panel","x":1,"y":0,"w":114,"h":12,"style":{"tone":"teal","shape":"square","variant":"filled"}},
+      {"type":"button","bind":"tabA.back","x":82,"y":1,"w":9,"h":7,"style":{"tone":"blue","shape":"round","variant":"filled"}},
+      {"type":"button","bind":"tabA.reload","x":94,"y":1,"w":20,"h":7,"style":{"tone":"rose","display":"label"}},
+      {"type":"text_input","bind":"tabA.address","x":4,"y":1,"w":75,"h":7,"style":{"tone":"amber","shape":"round"}}]})";
+    const Rect bounds{16,8,768,512}; // Fractional projection and a non-zero screen origin.
+    Browser browser;
+    Controls plan;
+    std::string error;
+    std::vector<std::string> actions;
+    std::vector<Input> pageEvents;
+    browser.command = [&](const auto& action,const auto& url) { actions.push_back(url.empty() ? action : url); };
+    browser.pageInput = [&](const Input& event) { pageEvents.push_back(event); };
+    browser.resize(bounds.w,bounds.h);
+    auto install = [&](const std::string& json) {
+        assert(compileControls('A',json,plan,error) && plan.custom && !plan.free);
+        assert(browser.configure('A',json,error,true));
+        browser.draw(r,bounds);
+    };
+    auto sample = [&](int x,int y) { return r.pixels[(bounds.y+y)*r.W+bounds.x+x]; };
+    auto click = [&](int x,int y) {
+        browser.input({Input::Down,x,y});
+        browser.input({Input::Up,x,y});
+    };
+    auto press = [&](int key,int mods=0) {
+        browser.input({Input::KeyDown,0,0,key,mods});
+        browser.input({Input::KeyUp,0,0,key,mods});
+    };
+    install(scene);
+    const auto layout = placeControls(plan,bounds.w,bounds.h,false);
+    const auto back = layout[Part::Back], reload = layout[Part::Reload], page = browser.pageRect();
+    const auto x = back.cx(), y = back.cy()-13;
+    assert(sample(0,0)==0x101d31 && sample(back.x,back.y)==0x00746c);
+    // The blank tab is all-disabled. Tones and variants remain distinguishable.
+    assert(sample(x,y)==0xb7c9f3 && sample(x,back.y)==0x83a2ea);
+    assert(sample(reload.cx(),reload.y+6)==0xf3dfe6);
+    int cue=0;
+    for (int i=reload.x+5;i<reload.x+reload.w/4;++i)
+        cue+=sample(i,reload.cy())!=0xf3dfe6;
+    assert(cue>0); // Disabled mark before the label, independent of tone.
+    browser.input({Input::Move,x,y});
+    browser.input({Input::Down,x,y});
+    browser.draw(r,bounds);
+    assert(sample(x,y)==0xb7c9f3 && sample(x,back.y)==0x83a2ea);
+    browser.input({Input::Up,x,y});
+    assert(actions.empty());
+    auto teal = scene;
+    teal.replace(teal.find("\"blue\""),6,"\"teal\"");
+    teal.replace(teal.find("\"rose\""),6,"\"teal\"");
+    install(teal);
+    assert(sample(x,y)==0xadd2cf && sample(x,back.y)==0x71b1ad);
+    assert(sample(reload.cx(),reload.y+6)==0xd9eae9);
+    install(scene);
+    const std::string url = "https://example.org/";
+    browser.state({url,{},false,true});
+    std::vector<uint32_t> pixels(page.w*page.h,0x013579);
+    browser.frame(pixels.data(),page.w,page.h);
+    browser.input({Input::Move,0,0});
+    browser.draw(r,bounds);
+    assert(sample(x,y)==0x2159da && sample(page.x+10,page.y)==0x013579); // Page covers panel.
+    int inkPixels=0;
+    for (int j=reload.y+5;j<reload.y+reload.h-5;++j)
+        for (int i=reload.x+5;i<reload.x+reload.w-5;++i)
+            inkPixels+=sample(i,j)!=0xffffff;
+    assert(inkPixels>50); // The trusted Reload label was painted inside its frame.
+    click(back.x,back.y);
+    assert(actions.empty()); // Transparent corner.
+    browser.input({Input::Move,x,y});
+    browser.draw(r,bounds);
+    const auto hover = sample(x,y);
+    assert(hover!=0x2159da);
+    browser.input({Input::Down,x,y});
+    browser.draw(r,bounds);
+    assert(sample(x,y)!=hover);
+    browser.input({Input::Move,back.x,back.y});
+    browser.input({Input::Up,x,y});
+    assert(actions.empty());
+    click(page.x+4,page.y+6);
+    assert(pageEvents.back().type==Input::Up && pageEvents.back().x==4 && pageEvents.back().y==6);
+    press(64); // F6 from WebKit to the first available control.
+    browser.draw(r,bounds);
+    assert(sample(x,back.y+2)==0xffffff && sample(x,y)==0x2159da);
+    press(15);
+    press(28);
+    assert(actions.size()==1 && actions.back()=="reload");
+    press(38,2); // Ctrl+L, replace the URL with a private draft.
+    press(30);
+    auto restyled = scene;
+    restyled.replace(restyled.find("\"round\""),7,"\"square\"");
+    restyled.replace(restyled.find("\"x\":4"),5,"\"x\":5");
+    install(restyled);
+    assert(browser.hasFrame() && actions.size()==1 && sample(back.x,back.y)!=0x00746c);
+    press(28); // Enter without any Go button.
+    press(28);
+    assert(actions.size()==2 && actions.back()=="https://html.duckduckgo.com/html/?q=a");
+    click(back.x,back.y);
+    assert(actions.size()==3 && actions.back()=="back");
+    browser.input({Input::Down,x,y});
+    install(scene);
+    browser.input({Input::Up,x,y});
+    press(38,2);
+    press(48);
+    install(pageOnly);
+    press(28);
+    browser.state({url,"tls"});
+    assert(browser.headerNotice()=="TLS error" && browser.hasFrame());
+    install(scene);
+    press(38,2);
+    press(28);
+    assert(actions.size()==3 && browser.headerNotice().empty()); // No stale draft or captured press.
+    r.clip = {bounds.x+back.x+8,bounds.y+back.y+8,4,4};
+    r.pixels.assign(r.pixels.size(),0x111111);
+    browser.draw(r,bounds);
+    assert(std::count(r.pixels.begin(),r.pixels.end(),0x111111)==r.W*r.H-16);
+    r.clip = {0,0,r.W,r.H};
+}
+
 void exercise(char mode, const std::string& decl, Raster& r, const char* preview) {
     Browser browser;
     int resizes = 0;
@@ -456,5 +576,6 @@ int main(int argc, char** argv) {
     webControls('A',freePlan("left"),r,argc > 5 ? argv[5] : nullptr);
     webControls('B',prefab,r,argc > 6 ? argv[6] : nullptr);
     failedNavigation(r);
+    customViewport(r);
     std::puts("Orbit control contracts, private address editing, rendering and input passed.");
 }

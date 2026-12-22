@@ -23,16 +23,18 @@ flowchart TB
             Chat <--> Worker["IInferenceBackend · HTTPS 工作线程"]
             Chat <--> Canvas["Canvas · 试绘、事务、命中区"]
             Session <--> Canvas
-            Chat <--> Bridge["Orbit Bridge · 工具栏与导航"]
-            Bridge <--> Surface["Orbit Host · 外部表面"]
+            Chat <--> Bridge["Orbit Bridge · 场景与导航分开授权"]
+            Bridge --> Layout["Canvas 0.3 局部几何与样式校验"]
+            Layout --> Browser["Orbit Browser · 控件绘制与输入"]
+            Browser <--> Surface["Orbit Host · 窗框、合成与命中"]
             Surface --> Canvas
         end
         Canvas --> FB["fbdev · 写帧结果"]
         FB --> Context
         Chat -->|"单独授权的状态查询"| Core["aios-core · 能力与对象服务"]
         Core <--> Data["vda · 用户对象盘"]
-        Bridge -->|"站点授权"| Core
-        Surface <--> Web["独立 Orbit 进程 · WPE WebKit"]
+        Bridge -->|"发现、绑定、重排与单次导航"| Core
+        Browser <-->|"Session · 尺寸、输入与帧"| Web["独立 web-runtime · WPE WebKit"]
         Runtime["vdb · 只读浏览器环境"] --> Web
         Web --> Egress["受限出口代理"]
     end
@@ -58,8 +60,8 @@ flowchart TD
     V -->|"撤权、伪造或过期"| X["拒绝执行 · 保留画面"]
     V -->|"answer / inspect"| A["模型回答、澄清或只读检查"]
     V -->|"canvas"| C["模型参考当前容量并检查节点"]
-    C -->|"可选草稿"| F["只读试排 · 字宽、换行和超出高度"]
-    F -->|"尺寸反馈"| C
+    C -->|"可选草稿"| Draft["只读试排 · 字宽、换行和超出高度"]
+    Draft -->|"尺寸反馈"| C
     V -->|"dismiss"| B["模型提交整组关闭引用"]
     V -->|"orbit_layout / orbit_open"| O["模型给出控件结构或受限站点计划"]
     C -->|"正式提交"| G{"OS 重新校验实际参数与当前状态"}
@@ -68,9 +70,10 @@ flowchart TD
     G -->|"拒绝"| E["拒绝原因 · 不产生这次写入"]
     G -->|"合法"| W["试绘并提交 / 关闭 / 调用浏览器"]
     W --> T["复查新帧、实例、控件或浏览器回执"]
-    T -->|"画布与工具栏"| M["最新投影和工具回执 · 模型收尾"]
+    T -->|"画布与浏览器界面"| M["最新投影和工具回执 · 模型收尾"]
     T -->|"独立导航请求"| N["Orbit 系统状态"]
-    E -->|"可修正且未写入 · 最多三次自动改稿"| C
+    E -->|"画布参数可修复 · 最多三次自动改稿"| C
+    E -->|"Orbit 布局校验失败 · 未授权导航且未提交"| O
     E -->|"新建普通卡片仍未能提交"| Q["无工具云端正文 · 保留未提交状态"]
     E -->|"已无修改权限"| Display
     Q --> Display
@@ -93,10 +96,13 @@ flowchart TD
 | [空间与试排](../src/ai_tools.cpp) | 根据 `board.fit` 选择呈现方式，按需给 `canvas_inspect` 提供 `draft` | [排版器](../src/layout_planner.hpp) 求出不挪动旧窗口的可用宽高组合。使用实际字体测量每段换行后的高度。试排没有写权限 |
 | [编辑](../src/presentation_plan.hpp) | 选目标、布局、内容、图元和绑定 | 核对临时节点编号与根窗口所属关系。试绘通过才提交。实际渲染要求由计划字段决定 |
 | [关闭](../src/board_dismissal.hpp) | 选一个或多个完整原生窗口 | 一次原子提交，核对场景、显示帧及命中区。只丢弃未保存视图，不删除已存对象 |
-| [网页](../orbit/bridge.cpp) | 选择工具栏布局或公共主页 | 布局不能夹带导航。字面地址替换为 targetA，具名站点在首轮锁定域名，二轮不能偷换 |
+| [Orbit 界面](learning/34-orbit-viewport.md) | 在 A 中决定页面、输入、按钮与装饰的局部几何和样式，也可选预制件。B 只选预制变体 | 校验端口、最小尺寸、相交和冻结的会话。重排不触发导航。原生输入与网页表面共用投影 |
+| [网页](../orbit/bridge.cpp) | 请求访问用户明确指定的站点 | 字面地址替换为 targetA，具名站点锁定域名。首次绑定先校验布局再申请导航。重试不能更换目标或重放导航 |
 | [结果](../src/result_verification.hpp) | 解释工具结果，写给用户的答复 | 区分尝试、成功提交和已写帧。中断或协议出错时显示系统状态，避免凭文字宣称成功 |
 
 ### 数据范围与时效
+
+- 常规 A/WA 的已授权窗口摘要含内部可用尺寸 `viewport_vu` 和已编译的自定义 `scene`。模型可在决策、回答与重排时看到同一布局。重排覆盖整个内部场景，原生窗口边框、域名与安全提示由宿主管理。场景没有地址值、网页像素和历史。
 
 - 白板清单独立占用最多 8192 字节，任务等其他上下文最多 1200 字节。清单不完整时，禁用需要完整窗口引用的操作。撤销共享后不再发送白板。
 - 模型最多主动检索两次。每次在当前授权范围内重新排名，返回至多五条，合计不超过 2048 字节。窗口证据包含公开属性和渲染节点类型统计。最多四条同任务的历史回执仅在扩展共享时参与。没有向量库、网页抓取或跨会话持久记忆。

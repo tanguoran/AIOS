@@ -14,7 +14,7 @@ Json parsePlan(const std::string& bytes) {
         return {};
     // No user strings are allowed in a plan. Bound the parser stack before
     // calling the DOM parser, including on malformed or repeated objects.
-    if (std::count(bytes.begin(), bytes.end(), '{') > 8 ||
+    if (std::count(bytes.begin(), bytes.end(), '{') > 26 ||
         std::count(bytes.begin(), bytes.end(), '[') > 1) return {};
     bool duplicate = false;
     std::vector<std::set<std::string>> keys;
@@ -52,24 +52,41 @@ constexpr Port ports[] = {
     {"tabA.stop", Kind::Button, Part::Stop}
 };
 
-bool compileScene(const Json& decl, Controls& plan, std::string& error) {
+bool compileScene(const Json& decl, Controls& plan, std::string& error,
+                  canvas::scene::Viewport minimum) {
     std::vector<canvas::scene::Node> nodes;
-    error = canvas::scene::compile(decl, {std::size(ports), 72, 48}, nodes);
-    if (!error.empty()) return false;
+    canvas::scene::Scene local;
+    const bool custom=decl.contains("width")||decl.contains("height");
+    if(custom){
+        constexpr canvas::scene::Limits limits={12,320,180};
+        error=canvas::scene::compileViewport(decl,limits,local);
+        if(error.empty())error=canvas::scene::validateProjection(local,limits,minimum.width,minimum.height);
+        nodes=std::move(local.nodes);
+    }else error=canvas::scene::compile(decl,{std::size(ports),72,48},nodes);
+    if(!error.empty())return false;
     Controls next;
-    next.free = true;
+    next.free = !custom;
+    next.custom = custom;
+    next.background = local.background;
+    next.viewport = local.viewport;
     auto box = [&](Part part) -> canvas::Rect& { return next.boxes[static_cast<size_t>(part)]; };
     for (const auto& node : nodes) {
+        if(node.kind==Kind::Panel){
+            next.panels.push_back(node);
+            continue;
+        }
         auto port = std::find_if(std::begin(ports), std::end(ports), [&](const Port& p) {
             return node.kind == p.kind && node.binding == p.alias;
         });
         if (port == std::end(ports)) { error = "invalid_binding"; return false; }
         if (box(port->part).w) { error = "duplicate_route"; return false; }
         box(port->part) = node.box;
+        next.styles[size_t(port->part)]=node.style;
         if (port->part != Part::Page) next.order.push_back(port->part);
     }
     if (!box(Part::Page).w) { error = "missing_surface"; return false; }
     if (box(Part::Go).w && !box(Part::Address).w) { error = "missing_input"; return false; }
+    if(custom)next.declaration=decl.dump();
     plan = std::move(next);
     return true;
 }
@@ -95,6 +112,15 @@ Part bindControl(const Json& item) {
 }
 } // namespace
 
+std::string sceneParameters(){
+    auto bindings=Json::array();
+    for(const auto& port:ports)bindings.push_back(port.alias);
+    auto params=canvas::scene::parameters(bindings,12);
+    params["properties"]["ref"]={{"type","string"},{"enum",{prefab}}};
+    params["properties"]["variant"]={{"type","string"},{"enum",{"compact","normal"}}};
+    return params.dump();
+}
+
 std::string schema(char mode) {
     if (mode == 'S')
         return R"(Compose an independent Canvas scene. The ui object has ONLY "version":"0.3" and "nodes": an array. Each node has exactly six keys: type, bind, x, y, w, h. Choose absolute integer VU boxes including all borders. Require x>=0, y>=6, x+w<=160, y+h<=100.
@@ -103,14 +129,14 @@ Place the controls anywhere OUTSIDE the surface with at least 1 VU gap to it. No
     if (mode == 'B')
         return R"(Only the Orbit prefab is available. Return an object with exactly three keys: tab="tabA", ref="app/orbit/NavigationBar@1.0.0", variant="compact" or "normal". No other fields. Never set an internal binding or URL.)";
     if (mode != 'A') return {};
-    return R"(Compose a browser. Return an object with only tab="tabA", layout (choose top, bottom, left or right) and controls (4 to 7 objects in your chosen visual order). Each control uses the exact fields described below.
-Address: type=text_input, id=address, submit=Web.Navigate.
-Page: type=surface, source=Web.PageView. The remaining space goes to the page.
-Each button: type=button, action=one Web action. Only Web.Navigate also requires source=address.
-Include the address, page, Web.Back and Web.Navigate buttons. Optionally add Web.Forward. Optionally add Web.Reload together with Web.Stop (visibility follows loading state). No duplicate controls, prefabs, labels, URLs or scripts.)";
+    return R"(Choose a free Canvas 0.3 scene or the optional prebound navigation prefab. Use a free scene for custom UI. For the prefab use exactly {"version":"0.3","ref":"app/orbit/NavigationBar@1.0.0","variant":"normal"} or variant compact.
+A free scene has version "0.3", integer width and height for the design viewport, optional background tone and nodes (1 to 12). Coordinates are LOCAL to the window's content, origin (0,0). Set each node's type,x,y,w,h. Use integer units, positive sizes and keep x+w<=width and y+h<=height. The whole composition scales with the window.
+Include one surface with bind=tabA.page. The page can fill the entire viewport. All controls optional. Add text_input bound to tabA.address for the live address field (Enter submits). A button binds to one of tabA.back, tabA.forward, tabA.reload, tabA.stop or tabA.go. Each binding occurs at most once. Go uses the address field and needs it in the scene. Do not overlap bound rectangles. Array order sets focus order. For decorative backing groups, add non-interactive panel nodes without bind under the controls.
+Optional style object on controls and panels only: tone=neutral|blue|teal|amber|rose|ink, shape=soft|round|square, variant=filled|outline. Only buttons may set display=icon|label, with trusted action text. No other fields, arbitrary text, URL, scripts or input values. Use distinct visual groups and leave the page as much space as possible.)";
 }
 
-bool compileControls(char mode, const std::string& json, Controls& plan, std::string& error) {
+bool compileControls(char mode, const std::string& json, Controls& plan, std::string& error,
+                     canvas::scene::Viewport minimum) {
     error.clear();
     auto reject = [&](const char* why) { error = why; return false; };
     Controls candidate;
@@ -121,12 +147,23 @@ bool compileControls(char mode, const std::string& json, Controls& plan, std::st
     } else {
         auto decl = parsePlan(json);
         if (!decl.is_object()) return reject("invalid_declaration");
-        if (mode == 'S') return compileScene(decl, plan, error);
-        if (field(decl, "tab") != "tabA") return reject("invalid_tab");
-        if (mode == 'B') {
+        if (mode == 'S') {
+            if(decl.contains("width")||decl.contains("height"))return reject("invalid_scene");
+            return compileScene(decl, plan, error, minimum);
+        }
+        const bool local=mode=='A'&&decl.contains("version");
+        if(local){
+            if(field(decl,"version")!="0.3")return reject("invalid_scene");
+            if(!decl.contains("ref")){
+                if(!decl.contains("width")||!decl.contains("height"))return reject("invalid_geometry");
+                return compileScene(decl,plan,error,minimum);
+            }
+        }else if (field(decl, "tab") != "tabA") return reject("invalid_tab");
+        if (mode == 'B'||local) {
             if (decl.size() != 3 || field(decl, "ref") != prefab) return reject("private_prefab");
             auto variant = field(decl, "variant");
             if (variant != "compact" && variant != "normal") return reject("invalid_variant");
+            candidate.prefab = true;
             candidate.compact = variant == "compact";
             candidate.order = {Part::Back, Part::Forward, Part::Reload, Part::Stop,
                                Part::Address, Part::Go};
@@ -165,6 +202,16 @@ Part Layout::hit(int x, int y) const {
 Layout placeControls(const Controls& plan, int width, int height, bool busy) {
     Layout layout;
     if (plan.free) return layout; // Free scenes are projected by the compositor.
+    if(plan.custom){
+        auto project=[&](Part part){
+            layout[part]=plan.viewport.project(plan.boxes[size_t(part)],width,height);
+        };
+        project(Part::Page);
+        for(auto part:plan.order)project(part);
+        for(const auto& panel:plan.panels)
+            layout.panels.push_back(plan.viewport.project(panel.box,width,height));
+        return layout;
+    }
     const bool vertical = plan.vertical();
     if (plan.order.empty() || width < (vertical ? 512 : 400) || height < (vertical ? 320 : 240))
         return layout;

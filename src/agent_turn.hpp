@@ -9,7 +9,7 @@ namespace ai {
 // from each projected frame. Only a validated choice can open a tool round.
 struct AgentTurn {
     using Text=std::string;
-    bool deciding=false,canvas=false,layout=false;
+    bool deciding=false,canvas=false,layout=false,prefabOnly=false;
     Text navigation,action,repair,hostname;
     unsigned rounds=0;
     size_t maxBatch=0;
@@ -124,8 +124,12 @@ struct AgentTurn {
             "A title may identify the subject of a category. Controls can belong to the requested view. "
             "Manual windows with ref can be dismissed. Never guess by elimination, retarget a missing window, "
             "or close a parent to edit its contents. No stored data is deleted.";
-        if(layout)p+=
-            "\norbit_layout: customize Orbit's toolbar, address bar and buttons without navigation. "
+        if(prefabOnly)p+="\norbit_layout: Orbit offers only its normal or compact navigation prefab. "
+            "Choose answer to explain this limit for custom styles or free placement.";
+        else if(layout)p+=
+            "\norbit_layout: design Orbit's internal UI, page rectangle, address bar, buttons, colors and "
+            "appearance without navigation. Use this for browser styling, hiding or restoring controls, "
+            "an immersive page or a navigation prefab. The protected outer window allows this inner edit. "
             "When Orbit is the only window, a general layout change refers to those controls.";
         if(navigation=="literal")p+="\norbit_open: explicitly requested navigation to redacted targetA.";
         if(navigation=="setup")p+="\norbit_open: explicitly requested setup of Orbit controls, no navigation.";
