@@ -92,6 +92,11 @@ void Session::confirm() {
     ui.panel=Panel::None;
 }
 void Session::submit(const string& text) {
+    if(!ui.enabled){
+        chat.discardPermission();
+        s.notice="模型未连接，请先连接模型";
+        return;
+    }
     ui.typing=false;
     ui.draft.clear();
     auto reply=chat.command("?"+text);
@@ -414,7 +419,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                 return "Busy. Finish the current interaction first.";
             }
             auto answer=chat.command(question,&questions);
-            if(ui.cloud&&!answer.empty()&&question[0]=='?'&&!ui.working){
+            if(ui.cloud&&ui.enabled&&!answer.empty()&&question[0]=='?'&&!ui.working){
                 ui.answer=answer;ui.page=0;ui.localReceipt=true;
             }
             if(!s.notice.empty())noticeUntil=std::time(nullptr)+3;

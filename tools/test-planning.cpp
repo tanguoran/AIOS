@@ -5,35 +5,23 @@
 
 int main(){
     using namespace ai;
-    for(auto text:{"浏览器还在白板上吗？","你能看到我刚拖动的浏览器吗","你还能看到白板上的浏览器吗？","Where is Orbit?",
-                   "Is the browser still on the canvas?"})
-        assert(boardQuery(text)==BoardQuery::Browser);
-    for(auto text:{"白板上有什么？","目前画布上有哪些容器","What's on the whiteboard?"})
-        assert(boardQuery(text)==BoardQuery::Inventory);
-    for(auto text:{"打开浏览器","浏览器在哪里下载","浏览器里有什么","浏览器在哪，帮我打开网站",
-                   "Where is the browser toolbar?","Show me the browser history","Open orbit.example"})
-        assert(boardQuery(text)==BoardQuery::None);
-    for(auto text:{"Do you see a memos widget on the whiteboard?","Where is Memos?",
-                   "白板上还有 Memos 吗？","你能看到刚才拖动的 Memos 卡片吗？","Memos 在哪里？"}){
-        BoardMentions names(text);
-        names.add(7,"Memos");
-        names.add(9,"Memos");
-        names.add(8,"Memo");
-        assert(boardQuery(names.resolve())==BoardQuery::Named);
-        assert(names.order.size()==2&&names.order.at(7)==1&&names.order.at(9)==1);
-    }
     BoardMentions pair("Can you see Team Notes and Clock?");
     pair.add(9,"Clock");
     pair.add(8,"Team");
     pair.add(7,"Team Notes");
-    assert(boardQuery(pair.resolve())==BoardQuery::Named);
+    pair.resolve();
     assert(pair.order.size()==2&&pair.order.at(7)==1&&pair.order.at(9)==2);
-    for(auto text:{"Where is Tokyo?","Where is MemosPro?","Edit Memos","Read my Memos",
-                   "把 Memos 移到右边","Memos 在哪里下载","Can you see Memos and open a page?"}){
-        BoardMentions names(text);
-        names.add(7,"Memos");
-        assert(boardQuery(names.resolve())==BoardQuery::None);
-    }
+    BoardMentions duplicate("Where is Memos?");
+    duplicate.add(7,"Memos");
+    duplicate.add(8,"Memo");
+    duplicate.add(9,"Memos");
+    duplicate.resolve();
+    assert(duplicate.order.size()==2&&duplicate.order.at(7)==1&&duplicate.order.at(9)==1);
+    BoardMentions drawing("Where is Diagram?");
+    drawing.add(3,"Diagram");
+    Intent hints;
+    auto location=PresentationPlan::make(drawing.resolve(),hints,3,false,true,true);
+    assert(!location.needsGraphic&&!location.schematic&&!hints.review);
     for(auto text:{"remove memo"," REMOVE  MeMo ","please remove the memo widget from the whiteboard.",
                    "close Team Notes","delete memo card","移除 MEMO","请把白板上的 MEMO 卡片移除",
                    "把 Team Notes 从画布上删掉","帮我关闭 MEMO 窗口。"}){
@@ -56,6 +44,12 @@ int main(){
     Intent intent;
     auto plan=PresentationPlan::make("东京在日本哪里",intent,42,false,true);
     assert(plan.anchor==42&&plan.schematic&&plan.primary&&intent.review&&plan.relation=="nearby");
+    for(auto question:{"Where is Orbit?", "浏览器在哪里？", "Where is MEMO?"}){
+        intent={};
+        auto position=PresentationPlan::make(question,intent,0,false,true,question==std::string("Where is MEMO?"));
+        assert(!position.schematic&&!position.primary&&!intent.review);
+        assert(position.prompt().find("board.windows")!=std::string::npos);
+    }
     intent={};
     auto quiet=PresentationPlan::make("Compare the maps",intent,42,false,false);
     assert(quiet.textOnly&&intent.textOnly&&!quiet.anchor&&!intent.review);
@@ -86,6 +80,7 @@ int main(){
     ViewAliases refs(3);
     Json receipt=Json::parse(R"({"occupied":[{}],"ai_nodes":[{"id":42,"parent":0},{"id":43,"parent":42},{"id":77,"parent":0},{"id":78,"parent":77}]})");
     refs.project(receipt,rights);
+    assert(receipt.at("ai_nodes_scope")=="editable_only");
     assert(!receipt.contains("occupied")&&receipt.at("ai_nodes").size()==2);
     auto target=receipt.at("ai_nodes")[1].at("id");
     assert(target!=43&&receipt.at("ai_nodes")[1].at("parent")==receipt.at("recent_root"));

@@ -6,7 +6,7 @@
 
 ## Windows 双架构开发
 
-双击 [AIOS.cmd](AIOS.cmd) 直接打开原生 QEMU 的 x86-64 图形来宾。按 H 看帮助，按 / 输入 `show me the time` 可以离线显示东京时钟。首次部署依次运行 `.\AIOS.cmd setup`、`.\AIOS.cmd build all`、`.\AIOS.cmd test all`。ARM64 用 `.\AIOS.cmd run aarch64`。两套镜像共用 C++ 源码，单独保存对象盘，首次配置前默认离线。见[编译、调试、发行与协作记录](docs/learning/33-windows-cross.md)。
+双击 [AIOS.cmd](AIOS.cmd) 直接打开原生 QEMU 的 x86-64 图形来宾。按 `H` 看帮助，按 `T` 显隐东京时钟。连接模型后可按 `/` 提问。首次部署依次运行 `.\AIOS.cmd setup`、`.\AIOS.cmd build all`、`.\AIOS.cmd test all`。ARM64 用 `.\AIOS.cmd run aarch64`。两套镜像共用 C++ 源码，单独保存对象盘，首次配置前默认离线。见[编译、调试、发行与协作记录](docs/learning/33-windows-cross.md)。
 
 **在 AIOS 里打开 Orbit**。首次构建运行 `.\AIOS.cmd orbit-build all`。日常直接双击 [AIOS-Orbit.cmd](AIOS-Orbit.cmd) 或 [AIOS-Orbit-ARM64.cmd](AIOS-Orbit-ARM64.cmd)，在来宾按 Ctrl+L，输入 `www.kernel.org` 并回车。手动浏览无需密钥。已配置云端时双击 [AIOS.cmd](AIOS.cmd) 进入 WA，按 / 后输入 `open www.kernel.org in orbit`。Orbit 数据盘独立，原画布仍用 `.\AIOS.cmd run`。详见[浏览、媒体与发行](docs/learning/33-windows-cross.md#在-windows-使用-orbit)。
 
@@ -155,7 +155,7 @@ python3 tools/utm-canvas02.py off
 python3 tools/utm-canvas02.py status
 ```
 
-`make connect02` 向第二串口注入凭据。提交问题会向 DeepSeek 发送本轮问题、近期短对话、工具描述与必要回执，可能计费。第一串口的 `ask` 原样转发一行 UTF-8 问题，最多 256 字节。切勿把密钥放进问题或命令行。模型独立选择图元、布局和本地交互。关闭云端后再点光束开关，验证视图能否独立运行。
+`make connect02` 向第二串口注入凭据。自然语言问答都要连接模型，重复提问也会调用模型并可能计费。普通自适应会话会向 DeepSeek 发送本轮问题、近期短对话、白板窗口清单、工具描述与必要回执。第一串口的 `ask` 接收一行 UTF-8 问题，最多 256 字节。切勿把密钥放进问题或命令行。关闭云端后仍可点击已生成的光束开关。
 
 若已在空白测试机按 C 清屏，画布会暂停主动绘图。明确希望恢复时使用 `python3 tools/utm-canvas02.py visuals-on`。查看[真实模型实测与截图](docs/learning/21-deepseek-live.md)了解如何区分模型回答、场景提交和点击结果。真实模型每次生成可能不同。
 
@@ -165,7 +165,11 @@ python3 tools/utm-canvas02.py status
 
 ### 让 AI 了解当前布局
 
-在 **AIOS Canvas 0.2** 启用推理后按 **K**。先核对接收方，选「仅下一题」或「当前任务」。这会把该范围内的每次模型请求都带上最新的任务和布局摘要。额外共享默认关闭，仍保留普通问答和原有的受限工具。选「撤销共享」会清除会话历史并停用画布工具。**G** 可查看重排前后、接受、保持原位或撤销最近一次符合条件的布局。Tab 选按钮，回车确认，Esc 返回。
+**默认发送哪些信息**　普通自适应问答每次请求都会刷新 `[AIOS context]` 中的 `board.windows`。清单来自最近成功显示的画面，包含可见窗口的公开静态标题、类型、位置、大小和状态。只有获得发现授权的 A、B、WA、WB 模式会提供 Orbit 外框，C、W 保持私有。清单不含网页内容、地址、窗口正文或输入框内容。
+
+**额外共享与撤销**　按 **K** 核对接收方，选「仅下一题」或「当前任务」可额外共享任务和相关布局。选「撤销共享」会清除会话历史，停发白板清单并停用画布工具。按 **G** 可查看、接受或撤销符合条件的重排。
+
+例如 `remove memo` 也需要模型处理。明确指向唯一、未固定的原生 AI 窗口时，模型可调用一次 `canvas_dismiss`。来宾只移除该视图，保留已保存的数据。模型在下一次请求中依据 `board.dismissal` 回答是否已确认移除。
 
 也可以在 Mac 终端用第一串口。下面的例子需要先执行一次 `make connect02`。只在测试机上分享允许发送的内容。
 
@@ -218,11 +222,11 @@ make canvas
 open out/AIOS-Cloud.utm
 ```
 
-等来宾启动后，在 Mac 的项目目录执行 `make connect`。它只对当前工程的运行中虚拟机生效，成功后右上角显示“云端开启”。**这个动作启用云端问答**，此后提交的问题、最多三轮近期短文本对话、工具定义及必要的工具结果会发往 [DeepSeek 兼容接口](https://api-docs.deepseek.com/zh-cn/)。默认使用 `deepseek-flash`。开机本身只配置网络。需要模型时才会产生推理请求及可能的费用。
+等来宾启动后，在 Mac 的项目目录执行 `make connect`。它只对当前工程的运行中虚拟机生效，成功后右上角显示“云端开启”。**这个动作启用云端问答**，此后提交的问题、最多三轮近期短文本对话、默认共享的白板窗口清单、工具定义及必要的工具结果会发往 [DeepSeek 兼容接口](https://api-docs.deepseek.com/zh-cn/)。默认使用 `deepseek-flash`。开机本身只配置网络。需要模型时才会产生推理请求及可能的费用。
 
 - `./ai.command` 按顺序读取 `AIOS_KEY_FILE` 明确指定的文件，或在未指定时查找 `~/.config/aios/deepseek.key`、项目根的 `apikey.textClipping`、`apikey.key`、`apikey`。支持一行纯文本或 macOS UTF-8 文本剪辑。要求文件由本人持有，权限为 0600，拒绝符号链接。长期建议放在仓库外。第二串口仅用于运行时注入，重启后重新连接。
 - 也可以在 UTM **第一串口**先运行 `ai status` 核对服务地址，单独输入 `ai key`，等无回显提示后输入凭据，最后输入 `ai on`。不要把密钥拼在命令后。输入 `ai off` 关闭云端并清除密钥、授权和短历史。关机前避免保存含密钥的运行内存或快照。
-- 离线可用 `T` 显隐东京时钟，`S` 设置闹钟，`V` 切换仅文字，`C` 清空视图，`H` 查看帮助。云端关闭时还可以直接问时间。暂不支持语音或本地大模型。
+- 离线可用 `T` 显隐东京时钟，`S` 设置闹钟，`V` 切换仅文字，`C` 清空视图，`H` 查看帮助。未连接模型时提问会收到 `Inference unavailable. Connect a model.`。`ai local` 已移除。
 
 ## 在画布上提问
 
@@ -249,7 +253,7 @@ ask 只用文字比较阻塞与非阻塞读取
 | `ai probe` | 无凭据请求 `/models`。HTTP 401 可用于确认 TLS 通路 |
 | `ai endpoint HTTPS_BASE` | 改地址并清除原密钥与历史，须重新加载和启用。只允许 HTTPS |
 | `ai model NAME` / `ai timeout MS` | 切换模型时清除历史。单次请求超时可设 500–120000 ms |
-| `ai local time` / `ai json QUESTION` | 明确使用本地规则，或向已启用的模型请求 JSON 对象 |
+| `ai json QUESTION` | 向已启用的模型请求 JSON 对象 |
 | `ai share status` / `ai share off` | 仅下一问可读取一次存储是否可用，或提前撤销。不会分享对象正文 |
 | `ai cancel` / `ai forget` / `ai off` | 中断当前轮，清除短历史，或关闭云端。已发出的请求无法收回 |
 | `ai visuals on` | 用户清空或禁止辅助图后，明确允许模型再次绘制 |
@@ -266,21 +270,7 @@ ask 只用文字比较阻塞与非阻塞读取
 3. 拖动时钟或窗口标题，左上角会吸附到最近的背景点。蓝点和辅助线标出落点，顶栏显示 VU 坐标。松手放置，拖动中按 `Esc` 取消。按 `P` 固定分析和推演，再按 `C` 清空，固定窗口会保留。再次按 `P` 解除固定，按 `R` 恢复初始画布。`T` 显隐时钟，`H` 打开帮助。
 4. 按 `S` 设置工作日闹钟，或按 `A` 切换。`Esc` 取消，确认写入才会更改保存值。周一至周五按东京时间在来宾运行时弹出图形提醒。暂不提供声音、关机唤醒或错过补发。
 
-### 在同一台图形机上试用串口问答
-
-在 UTM 打开这台虚拟机的串口窗口，逐行输入下列问题。先按 `R` 恢复未固定的画布。观察文字回答、收起、抑制自动重画、显式恢复和局部推演。可在「展开这里」之前回到画布点选任意阶段。
-
-```text
-ask 东京现在几点
-ask 为何新版预览变慢
-ask 只讲不画
-ask 为何新版预览变慢
-ask 恢复图解
-ask 展开这里
-ask 如果等待只有 6 ms
-```
-
-串口输入法不便时可用 `ask time`、`ask preview latency`、`ask text only`、`ask show chart`、`ask detail` 和 `ask what if 6 ms`。调试日志与提示符交错时按回车。`make run` 只启动串口，没有工作台接收 `ask`。
+旧工作台的串口规则问答仅见[历史实验记录](docs/learning/13-protocol-workbench.md)。当前构建保留上述原生操作。离线输入 `ask 东京现在几点` 会提示连接模型。`make run` 只启动串口，没有工作台接收 `ask`。
 
 ### 旧版图形实验
 
@@ -348,7 +338,7 @@ open -a UTM out/AIOS-Canvas02.utm
 | `make test-media` | 构建后在宿主校验三张照片与视频的全部帧 |
 | `make test-protocol-cli` | 宿主独立 JSON 行协议实验，不连接虚拟机 |
 | `make test-render` | 宿主按 8 和 16 px/VU 检查布局、渲染与命中，另以 8.5 px/VU 检查吸附预览与提交的一致性 |
-| `make test-protocol` | 临时数据盘和受控 RTC，启动协议工作台验证问答、输入、提醒、清屏和重启 |
+| `make test-protocol` | 临时数据盘和受控 RTC，验证无模型时提问不改变画面，以及原生输入、提醒、清屏和重启 |
 | `make test-canvas` | 用临时盘启动旧版图形来宾，经 QMP 注入键鼠、抓取帧并检查重启恢复 |
 | `make run` | 使用 HVF 启动串口版。初次或输入更新时触发构建。可用 `make run ACCEL=tcg` 切换软件模拟 |
 | `make debug` | 暂停在启动前，用 TCG 在 127.0.0.1 的 1234 端口等待调试器 |

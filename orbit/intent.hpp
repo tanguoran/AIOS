@@ -9,7 +9,10 @@ struct WebIntent {
     Target target=None;
     bool relevant=false, layout=false;
     std::string address;
-    std::string prepare(std::string& user);
+    std::string prepare(std::string& user,bool publicWeb=true);
+    bool needsBinding(bool ready) const {
+        return relevant && (!ready || layout || target!=None);
+    }
     std::string contract(char mode,bool bound) const;
     struct Plan { std::string ui,url; };
     std::string validate(const std::string& bytes,bool bound,Plan& result) const;

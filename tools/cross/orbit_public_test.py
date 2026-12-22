@@ -142,11 +142,11 @@ def unbound(serial, mode):
                 b"actions=0", b"document=0", b"shown_document=0", b"content=0", b"error=none")
     if not all(token in status for token in required):
         raise RuntimeError(f"Expected unbound public Orbit {mode} session")
-    serial.command("ask go back in Orbit", "AIOS cannot click inside the browser for you.")
+    serial.command("ask go back in Orbit", "Inference unavailable. Connect a model.")
     status = serial.command("ai orbit status", "AIOS > ")
     if not all(token in status for token in required) or b"Orbit submit" in serial.path.read_bytes():
-        raise RuntimeError("The denied browser action changed the session")
-    print(f"PASS {mode} unbound service, no automatic navigation, browser action denied", flush=True)
+        raise RuntimeError("A question without a model changed the browser session")
+    print(f"PASS {mode} unbound service, no fallback navigation without a model", flush=True)
 
 
 def test(arch, mode="W"):

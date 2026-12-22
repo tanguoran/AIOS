@@ -7,7 +7,7 @@
 | 边界 | 交接物 | 当前谁执行 |
 | --- | --- | --- |
 | AIOS 与模型 | 兼容 OpenAI 的 HTTPS Chat Completions，`messages`、`tools` 和流式 SSE | 来宾 [CloudAPIBackend](../../src/inference.cpp) 调用 DeepSeek，模型返回文本或结构化函数请求 |
-| 模型提议与画布 | `canvas_discover`、`canvas_inspect`、`canvas_apply` 对应本地协议适配器 | 图形进程的事件线程解析、核权、试绘、提交与核验。模型看不到帧缓冲，不能调用任意系统命令 |
+| 模型提议与画布 | `canvas_discover`、`canvas_inspect`、`canvas_apply`，以及仅对当轮授权目标开放的 `canvas_dismiss` | 图形进程的事件线程解析、核权、试绘、提交与核验。模型看不到帧缓冲，不能调用任意系统命令 |
 | 来宾服务之间 | 有界 Unix 域消息、内核对端凭据和能力名 | 独立的 Core 审核业务操作。例子是单独获准的 `system_status` 读取存储可用性。画布提交不会给业务操作授权 |
 
 **换模型和接工具是两个不同的扩展点。** 当前只实现了云端推理，统一边界为 [IInferenceBackend](../../src/inference.hpp)。DeepSeek 的 [Tool Calls](https://api-docs.deepseek.com/guides/tool_calls/) 让模型提出调用，程序执行后可以将匹配的结果放进后续请求。一次提问可能有多次 HTTPS 请求。Mac 只负责启动、注入凭据和按需转发问题。
@@ -18,11 +18,13 @@ MCP 规定宿主怎样通过客户端与服务器协作。典型客户端用 `to
 
 ## 2　一题多轮的实际调用链
 
-1. [Session](../../src/protocol_main.cpp) 接收小球输入，或由 [Shell](../../src/shell.cpp) 经 [Questions](../../src/canvas_questions.hpp) 转交中文问题。图形进程 `aios-protocol` 已降权到 UID 1000。事件线程持有完整场景、命中表、焦点、任务与授权。
+1. [Session](../../src/protocol_main.cpp) 接收小球输入，或由 [Shell](../../src/shell.cpp) 经 [Questions](../../src/canvas_questions.hpp) 转交 `ask` 问题。正式自适应会话中的自然语言问答都经过模型。未连接时提示连接模型，`ai local` 已移除。图形进程 `aios-protocol` 已降权到 UID 1000，事件线程持有完整场景、命中表、焦点、任务与授权。
 2. [Conversation::command](../../src/conversation.cpp) 建立一题。先按用户限制决定能否使用视觉工具，再由 [PresentationPlan::make](../../src/presentation_plan.hpp) 结合选中目标、歧义、任务状态和语言线索判断复用、原位更新、比较、分步或新增。自动选择有启发式成分。多目标指代不清时请求澄清。需要时允许一次视觉复核。
 3. 每次 `launch` 都经过 [prepareRequest](../../src/conversation_context.cpp)。重查完整消息链，读取本机快照，替换唯一的 `[AIOS context]` 数据块。首问、工具续轮、复核、异常恢复和收尾都走该入口。联网探测和旧版兼容会话另行处理。单纯移动鼠标或切换开关不发请求。
 4. 工作线程通过 libcurl 发起 `POST /chat/completions`。按流拼接参数，检查结束原因与完整性后才交回主线程。[dispatchCalls](../../src/conversation.cpp) 检查授权、修订和别名，调用 [execute](../../src/ai_tools.cpp)。本机回执与工具调用 ID 配对。发生断流时沿用[学习记录 24](24-stream-recovery.md)的防重放约束。
 5. L6 在副本试排及试绘，成功后才提交场景。主循环 `Session::paint → Display::present → UI::recordFrame`。写帧失败时撤回临时命中表，取消拖动，等待 250 ms 后重试。下一次 `tick` 可核对结果。时钟推进和控件事件仍在本地运行。
+
+用户输入 `remove memo` 时，来宾核对标题和已显示的实例。只有目标唯一、获准且未固定时，模型才可调用一次 `canvas_dismiss`。来宾移除该视图，保留原对象，再核对场景、新帧和命中区。下一次模型 POST 根据 `board.dismissal` 回答。`verified` 表示已确认，`unconfirmed` 或没有新帧时不能宣称已移除。
 
 ## 3　C1 里保存什么
 
@@ -30,15 +32,15 @@ MCP 规定宿主怎样通过客户端与服务器协作。典型客户端用 `to
 
 | 数据 | 本机保存与失效 | 获准后可提供 |
 | --- | --- | --- |
-| 任务 | 最多 16 个内存任务，记录状态、修订、关键词、所属根及最近已显示目标。显式选择优先，关闭视图解除关联 | 当题状态、修订和指代是否有歧义 |
+| 任务 | 最多 16 个内存任务，记录状态、修订、关键词、所属根及最近已显示目标。核对点名与点选，关闭视图解除关联 | 当题状态、修订和指代是否有歧义 |
 | 活动与历史 | 每任务最多 32 条事件，事件、可复用问题和最多 3 对普通问答按 30 分钟淘汰。单题共享派生的回答不进入普通历史 | 摘要只取近期一条状态及申请、提交次数。原有问答历史另行检查，工具参数不作为跨题历史 |
 | 画布 | 完整场景、排除区域、像素和真实 ID 归来宾 | 工作区、网格、场景与输入版本、写帧状态、相关视图的别名与范围、成对的空位选项。其他任务的正文不在摘要中 |
 | 偏好 | 当前题优先，其次任务、项目、用户。允许 `visuals`、`density` 和 `motion`，全部在内存中 | 可关闭视觉、优先紧凑候选。减少动态效果目前只作为偏好传递 |
 | 运行状态 | 当前接入网络状态，时效 2 秒。过期或缺失不得推断为正常 | `ready` 或 `unknown`，附来源和采样年龄。Core 存储状态仍需原有独立授权 |
 
-每次摘要限制 **1200 UTF-8 字节**，对整个字段或整条记录裁剪，不截断中文。它只是新增摘要的预算，不含工具定义、问题、原有获准对话与本轮工具回执。默认只发 schema、快照编号、阶段和 `coverage=unavailable`。授权后覆盖度为 `complete` 或 `partial`，仅文字请求省略布局。模型不得把缺失理解为空白画布。
+普通自适应问答每次请求默认在 `[AIOS context]` 中发送 `board.windows`。来宾按最近成功写出的帧提供可见窗口的公开静态标题、类型、位置、大小和状态。Orbit 只有 A、B、WA、WB 在获得发现授权后提供外框，C、W 保持私有。清单不带网页、地址、窗口正文或输入框内容。摘要上限为 **1200 UTF-8 字节**，按整条记录裁剪。`board.complete=false` 表示清单不全。
 
-K 选择「仅下一题」会覆盖这一题的所有请求，随后自动到期。「当前任务」只跟随所选任务。普通模式仍可调用原有过滤工具。选择「撤销共享」会停用画布工具，清掉受影响历史和任务关联，并取消在途生成。已发出的内容无法撤回。改端点、换模型、遗忘和关云端会失效旧会话。凭据不放进摘要、工具、日志或镜像。
+按 K 或在串口执行 `ai context share once`、`ai context share session`，可为仅下一题或当前任务额外共享任务和相关布局。仅文字请求省略额外布局。选择「撤销共享」或执行 `ai context revoke` 会停发白板清单、停用画布工具、清除受影响的历史和关联并取消在途生成。已发送的内容无法撤回。改端点、换模型、遗忘和关云端会使旧会话失效。凭据不放进摘要、工具、日志或镜像。
 
 ## 4　C3 与 C2 如何一起决定摆在哪里
 
@@ -60,7 +62,7 @@ K 选择「仅下一题」会覆盖这一题的所有请求，随后自动到期
 | `last_http=200`，`last_outcome=done` | 通信和会话收尾成功。还需查看下面各项 |
 | `last_commits=0`，`presentation=not_submitted` | 没有新内容落地，查看 `evidence`。旧帧与场景版本相等也不算本题成功 |
 | `approval_required` | 用户还没接受重排。确认后查看 `layout_result`、`layout_rev` 和任务状态，不回写原模型提交次数，不恢复单题授权 |
-| `shown` 或 `reused` | 新目标或仍有效的原目标得到本地帧证据。原题复用须内容、场景和输入仍适用。重查已显示实例，复用时当题不启动 HTTPS 线程 |
+| `shown` 或 `reused` | 新目标或原目标得到本地帧证据。原题复用须重查内容、场景和交互版本。复用保留原视图，仍需调用模型 |
 | `partial`、`unconfirmed`、`invalidated` | 分别表示只确认部分要求、显示证据不足、目标被替换或隐藏。禁止通过重放补救 |
 
 写帧是来宾设备层的证据，无法证明用户看到了屏幕或理解了结果。局部采样也不证明地图位置、业务数据和推理答案正确。当前绘制任务以本地可核实回执收尾，可能省略模型的最后一句解释。普通文本回答没有通用事实核查。未接入任意业务写入。用户是否真的能操作，仍要在 UTM 逐项核对。
@@ -72,15 +74,17 @@ K 选择「仅下一题」会覆盖这一题的所有请求，随后自动到期
 | 操作 | Mac 端短命令或来宾第一串口 |
 | --- | --- |
 | 检查云端、上题、布局与共享 | `status`、`context`、`inspect`、`roots`。注意 status 的 `share=next` 属于一次性存储查询，新增摘要权限看 context |
-| K 选择范围 | `share-once`、`share-task`、`revoke`、`context-default`。最后一项恢复普通工具策略，额外摘要默认关闭 |
+| K 选择范围 | `share-once`、`share-task`、`revoke`、`context-default`。最后一项恢复默认白板清单和工具策略，额外共享关闭 |
 | 选择目标 | 根据 `roots` 返回的本地编号执行 `select ID` 或 `unselect`。也可以在屏幕上指向现有视图 |
 | G 确认 | `layout-preview`、`layout-accept`、`layout-decline`、`layout-undo`。用 Tab 选中后回车。仅按回车不代表授权 |
 | 本机偏好与任务 | 来宾第一串口 `ai context pref next density compact`、`ai context pref project density forget`、`ai context pause`、`ai context resume`、`ai context done`。固定与解除固定用 `ai layout pin ID` 和 `ai layout unpin ID` |
 | 结束 | `off` 后再次查 `status`，应为 `cloud=off key=missing`。更新前先经用户授权正常关机，可用 `poweroff`，待 UTM 标为 stopped 再执行 `make utm02` |
 
-在 Linux 6.18.7 上，串口输入从 `drivers/tty/serial/amba-pl011.c:pl011_int` 到 `drivers/tty/n_tty.c:n_tty_read`。本地问答经过 `net/unix/af_unix.c:unix_seqpacket_sendmsg` 和 `unix_seqpacket_recvmsg`。工作线程走 `kernel/fork.c:kernel_clone`，HTTPS 数据到 `net/ipv4/tcp.c:tcp_sendmsg` 和 `tcp_recvmsg`，TLS 与 SSE 在用户态处理。触控与按键查 `drivers/input/evdev.c:evdev_read`。真实像素写入从 [Display::present](../../src/display.cpp) 经 `pwrite` 到 `fs/read_write.c:ksys_pwrite64`。离屏试绘没有设备写入。断点或内存检查仅用假凭据测试机。
+在 Linux 6.18.7 上，串口输入从 `drivers/tty/serial/amba-pl011.c` 的 `pl011_int` 到 `drivers/tty/n_tty.c` 的 `n_tty_read`。Shell 和图形进程通过 `net/unix/af_unix.c` 中的 `unix_seqpacket_sendmsg` 和 `unix_seqpacket_recvmsg` 转交问题和回复。工作线程走 `kernel/fork.c` 的 `kernel_clone`，HTTPS 数据到 `net/ipv4/tcp.c` 的 `tcp_sendmsg` 和 `tcp_recvmsg`，TLS 与 SSE 在用户态处理。触控与按键查 `drivers/input/evdev.c` 的 `evdev_read`。真实像素写入从 [Display 的 present 方法](../../src/display.cpp) 经 `pwrite` 到 `fs/read_write.c` 的 `ksys_pwrite64`。离屏试绘没有设备写入。断点或内存检查仅用假凭据测试机。
 
 ## 7　实际验证与失效样本
+
+以下是当时镜像的实测记录。表中原题复用的 `last_requests=0` 属于旧版行为，当前重复提问仍会请求模型。
 
 ### 宿主与临时盘
 

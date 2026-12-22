@@ -24,7 +24,7 @@ struct TurnRecovery {
 
     void receipt(const std::string& tag, const std::string& status) {
         used.insert(tag);
-        if (tag != "canvas_apply") return;
+        if (tag != "canvas_apply" && tag != "canvas_dismiss") return;
         ++applies;
         lastApply = status;
         if (status == "committed") ++commits;

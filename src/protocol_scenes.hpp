@@ -20,8 +20,7 @@ struct Selection {
     unsigned version=0;
     string stage;
 };
-// A narrow, local indication of a user-requested view. Never inferred from
-// tool arguments, stored messages, or assistant output.
+// Compatibility hint for the model's presentation policy only.
 bool requestsClock(string question);
 struct Workbench {
     cp::Runtime runtime;
@@ -60,8 +59,6 @@ struct Workbench {
     bool pin(Id id);
     bool toggleQuiet();
     bool setWait(int ms);
-    string askLocal(string question,const string& time);
-    string ask(string question,const string& time);
     void cancel();
 private:
     Id explorerId=0;

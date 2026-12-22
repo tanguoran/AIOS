@@ -1,5 +1,6 @@
 """Exercise real QEMU guests via serial and QMP on disposable object disks."""
 import importlib.util
+import json
 from pathlib import Path
 import re
 import socket
@@ -15,6 +16,21 @@ spec = importlib.util.spec_from_file_location("canvas", "tools/test-canvas.py")
 canvas = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(canvas)
 LOGS = Path("build/logs")
+
+
+def check_unavailable(send, question):
+    reply = send("ask " + question, "AIOS > ")
+    if b"Inference unavailable. Connect a model." not in reply.splitlines():
+        raise RuntimeError(f"Expected the model connection status for {question!r}")
+
+
+def inspect_canvas(send):
+    reply = send("ai canvas inspect", "AIOS > ")
+    offset = reply.index(b"CP {") + len(b"CP ")
+    data, _ = json.JSONDecoder().raw_decode(reply[offset:].decode())
+    if not data["display_ready"] or data["display_revision"] != data["scene_rev"]:
+        raise RuntimeError("Canvas revision has not been displayed")
+    return data
 
 
 def prompt_geometry(resolution):
@@ -122,7 +138,7 @@ def exercise(arch, disk, mode, resolution=vm.DEFAULT_RESOLUTION):
                             raise RuntimeError("Missing DHCP lease")
                     elif mode == "canvas02":
                         wait("CP discover version=0.2")
-                        send("ai status", "cloud=off key=missing")
+                        send("ai status", "net=offline ip=- cloud=off key=missing")
                         send("admin", "denied")
                         send("put demo AIOS-cross", "demo 1")
                         home = monitor.snapshot(tag, delay=0.6)
@@ -135,14 +151,20 @@ def exercise(arch, disk, mode, resolution=vm.DEFAULT_RESOLUTION):
                         monitor.execute("screendump", filename=str(LOGS / f"{tag}-help.png"), format="png")
                         monitor.key("esc")
                         time.sleep(0.6)
-                        send("ask show me the time", "Clock shown. JST")
-                        time.sleep(0.8)
-                        monitor.execute("screendump", filename=str(LOGS / f"{tag}-clock.png"), format="png")
+                        before = inspect_canvas(send)
+                        check_unavailable(send, "show me the time")
+                        check_unavailable(send, "what is on whiteboard")
+                        if before["ai_nodes"] or before["occupied"] or inspect_canvas(send) != before:
+                            raise RuntimeError("Offline questions changed the empty workspace")
+                        send("ai context status", "requests=0")
+                        monitor.execute("screendump", filename=str(LOGS / f"{tag}-offline.png"), format="png")
                     else:
                         send("get demo", "demo 1 AIOS-cross")
                         wait("CP discover version=0.1")
                         monitor.snapshot(tag, delay=0.7)
                         monitor.execute("screendump", filename=str(LOGS / f"{tag}.png"), format="png")
+                        # Only the direct D key should open the detail view.
+                        check_unavailable(send, "detail")
                         pos = canvas.SERIAL.stat().st_size
                         monitor.key("d")
                         wait("CP detail=1", pos)

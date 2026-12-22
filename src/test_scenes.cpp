@@ -30,29 +30,19 @@ int main() {
     assert(s.toggleQuiet()&&!s.compare(false)&&!s.view.find("chart"));
     assert(s.reset()&&s.view.find("clock")&&s.view.find("chart"));
     assert(s.clear()&&s.view.root.children.empty());
-    demo::Workbench local;
-    for(auto question:{"preview latency","show chart","相机预览慢了","what if 5 ms"}){
-        assert(local.askLocal(question,"15:03")=="Local mode. Connect AI for other questions.");
-        assert(local.view.root.children.empty());
-    }
-    assert(local.askLocal("what time is it?", "15:03")=="JST 15:03"&&local.view.revision==0);
-    local.askLocal("show me the timer", "15:03");
-    local.askLocal("don't show clock", "15:03");
-    local.askLocal("不要显示时钟", "15:03");
-    assert(local.view.revision==0);
-    assert(local.askLocal("show me the time", "15:03")=="Clock shown. JST 15:03");
-    assert(local.view.find("clock")&&local.view.revision==1);
-    assert(local.askLocal("请显示一下当前时间。", "15:04")=="Clock shown. JST 15:04");
-    assert(local.view.revision==1&&local.clear()&&local.toggleQuiet());
-    assert(local.askLocal("show me the time", "15:05")=="JST 15:05"&&!local.view.find("clock"));
-    demo::Workbench q;
-    assert(q.ask("东京现在几点","15:03")=="JST 15:03"&&q.view.revision==0);
-    assert(q.ask("右上角放一个时钟","").find("Clock shown")==0&&q.view.find("clock"));
-    assert(q.ask("为什么新版预览慢了","").find("Compare.")==0&&q.view.find("chart"));
-    assert(q.ask("展开这里","").find("display_wait")!=std::string::npos&&q.view.find("evidence"));
-    assert(q.ask("如果等待只有 2 ms","").find("21 ms")!=std::string::npos&&q.simulatedWait==2);
-    q.ask("只讲不画","");
-    assert(!q.view.find("chart")&&q.ask("preview latency","").find("Text.")==0);
-    assert(q.ask("show chart","").find("Chart shown")==0);
+    // The compatibility planner can classify an explicit display request,
+    // but this hint alone never creates a clock or produces an answer.
+    for(auto text:{"show me the timer","don't show clock","不要显示时钟","what time is it?"})
+        assert(!demo::requestsClock(text));
+    assert(demo::requestsClock("show me the time"));
+    assert(demo::requestsClock("请显示一下当前时间。"));
+    demo::Workbench lab;
+    assert(lab.showClock()&&lab.showClock()&&lab.view.revision==1);
+    assert(lab.compare(false)&&lab.selected.stage=="display_wait");
+    assert(lab.expand(true)&&lab.view.find("evidence"));
+    assert(lab.setWait(2)&&lab.forecast().total()==21&&lab.recent.total()==35);
+    assert(lab.toggleQuiet()&&!lab.view.find("chart")&&!lab.compare(false));
+    assert(lab.toggleQuiet()&&lab.compare(true)&&lab.view.find("chart"));
+    assert(lab.close("clock")&&!lab.view.find("clock")&&lab.view.find("chart"));
     std::puts("PASS clock composition, comparison, preview, drag, pin, clear, suppression");
 }
