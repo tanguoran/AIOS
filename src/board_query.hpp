@@ -61,7 +61,28 @@ struct BoardRemoval {
     enum Quantity { One, All, Both };
     std::string name;
     Quantity quantity=One;
-    bool selected=false;
+    bool selected=false, literal=false;
+    // A single, unquoted window description can require interpretation.
+    // Keep explicit names, groups, subcontent and pointing deterministic.
+    bool canDescribe()const{
+        if(name.empty()||selected||literal||quantity!=One)return false;
+        for(auto part:{"里的","中的","里面","之中","步骤","开关","按钮","选项","文字","标题","地址栏",
+                       "除了","除外","不要","保留","取消","而非","别删","别关","网页","如果","全部","所有"})
+            if(name.find(part)!=name.npos)return false;
+        std::string_view rest=name;
+        while(!rest.empty()){
+            auto end=rest.find(' ');
+            const auto word=rest.substr(0,end);
+            for(auto part:{"of","except","excluding","but","without","unless","keep","don't","never",
+                           "if","when","after","before","everything","anything","nothing","them","these","those",
+                           "inside","within","button","switch","checkbox","step","row","line","text",
+                           "title","label","field","tab","page","toolbar","address","account","history"})
+                if(word==part)return false;
+            if(end==rest.npos)break;
+            rest.remove_prefix(end+1);
+        }
+        return true;
+    }
     bool matches(const std::string& caption,const std::string& role)const{
         if(name.empty())return false;
         if(role=="clock"&&(name=="clock"||name=="时钟"||name=="钟表"))return true;
@@ -139,10 +160,11 @@ inline BoardRemoval boardRemoval(std::string text){
         }
         strip({"小组件","组件","窗口","容器","卡片","控件"},true);
     }
+    bool literal=false;
     for(const auto& pair:{std::pair<Word,Word>{"\"","\""},{"'","'"},{"“","”"},{"「","」"}}){
         const auto [left,right]=pair;
         if(q.size()>left.size()+right.size()&&q.substr(0,left.size())==left&&q.substr(q.size()-right.size())==right){
-            q.remove_prefix(left.size());q.remove_suffix(right.size());trim();
+            q.remove_prefix(left.size());q.remove_suffix(right.size());trim();literal=true;
             break;
         }
     }
@@ -160,7 +182,7 @@ inline BoardRemoval boardRemoval(std::string text){
         if(pos==rest.npos)break;
         rest.remove_prefix(pos+1);
     }
-    return {std::string(q),quantity};
+    return {std::string(q),quantity,false,literal};
 }
 
 } // namespace ai

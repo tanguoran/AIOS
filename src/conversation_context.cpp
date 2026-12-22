@@ -46,6 +46,10 @@ struct BoardItem {
     Summary summary;
     string caption;
     bool clear, heading=false, singleText=false;
+    bool publicTitle(const string& key)const{
+        return heading&&!caption.empty()&&caption.find_first_of(".@/\\:\r\n\t")==string::npos&&
+               (key.empty()||caption.find(key)==string::npos);
+    }
 };
 
 // Queries, local actions and every provider round must agree on which
@@ -205,8 +209,7 @@ bool Conversation::beginQuestion(long long now,string* presentationCues){
             }else if(!removal.matches(item.heading||item.singleText?item.caption:string{},item.summary.role()))continue;
             ++dismissal.matched;
             if(item.root.pinned){++dismissal.pinned;continue;}
-            auto ref="d"+std::to_string(turn)+"_"+std::to_string(dismissal.targets.size()+1);
-            dismissal.targets.emplace(ref,ViewIdentity::from(item.root));
+            dismissal.offer(turn,item.root);
         }
         // Do not let a title such as "Diagram" manufacture a drawing
         // requirement when the user only asked about the existing window.
@@ -224,13 +227,31 @@ bool Conversation::beginQuestion(long long now,string* presentationCues){
                 if(!label.second&&namedNodes.count(label.first))
                     namedWindows.emplace(id,namedNodes.at(label.first));
         }
-        dismissal.requested=group||removal.selected||dismissal.matched>0;
+        // A description in the user's language need not occur in any
+        // title. The model can identify a window by meaning, but may not
+        // broaden an exact, plural, quoted, subcontent or pointer request.
+        dismissal.alreadyClosed=!dismissal.matched&&!removal.name.empty()&&!group&&
+            dismissedRevision==s.view.revision&&dismissedSubject==removal.name;
+        if(!dismissal.matched&&!dismissal.alreadyClosed&&removal.canDescribe()&&namedNodes.empty()){
+            for(const auto& item:items){
+                const auto& root=item.root;
+                if(!includes(s.aiRoots,root.id)||root.pinned||!root.prefab.empty()||
+                   root.children.empty()||!item.publicTitle(cfg.key))continue;
+                // Do not break a tie between identical titles by order.
+                if(std::any_of(items.begin(),items.end(),[&](const auto& other){
+                    return other.root.id!=root.id&&other.heading&&other.caption==item.caption;
+                }))continue;
+                dismissal.offer(turn,root);
+            }
+            dismissal.chooseOne=!dismissal.targets.empty();
+        }
+        dismissal.requested=group||removal.selected||dismissal.matched>0||dismissal.chooseOne||dismissal.alreadyClosed;
         dismissal.ambiguous=dismissal.matched&&!removal.accepts(dismissal.matched);
         if(removal.selected&&!dismissal.matched)dismissal.ambiguous=true;
         if(dismissal.ambiguous||dismissal.targets.size()>s.runtime.discover().maxOps||
            dismissal.references().dump().size()>ContextEngine::budget/2) dismissal.targets.clear();
     }
-    return context.begin(current,turn,now,0,namedWindows,group);
+    return context.begin(current,turn,now,0,namedWindows,group||dismissal.chooseOne||dismissal.alreadyClosed);
 }
 
 Json Conversation::boardState()const{
@@ -246,9 +267,15 @@ Json Conversation::boardState()const{
         state["dismissed_count"]=dismissal.removed.size();
         if(dismissal.pinned)state["skipped_pinned"]=dismissal.pinned;
     }else if(dismissal.requested){
-        state["dismiss_scope"]={{"matched",dismissal.matched},{"pinned",dismissal.pinned},
-                                {"ambiguous",dismissal.ambiguous}};
-        if(!dismissal.targets.empty())state["dismiss_targets"]=dismissal.references();
+        if(dismissal.alreadyClosed){
+            state["dismiss_scope"]={{"already_closed",true}};
+        }else if(dismissal.chooseOne){
+            if(!dismissal.targets.empty())state["dismiss_scope"]={{"mode","choose_one"}};
+        }else{
+            state["dismiss_scope"]={{"matched",dismissal.matched},{"pinned",dismissal.pinned},
+                                    {"ambiguous",dismissal.ambiguous}};
+            if(!dismissal.targets.empty())state["dismiss_targets"]=dismissal.references();
+        }
     }
 #ifdef AIOS_ORBIT
     if(ui.appHost){
@@ -274,9 +301,7 @@ Json Conversation::boardState()const{
         Json view={{"role",item.summary.role()},{"bounds",{b.x,b.y,b.w,b.h}}};
         // A local label match can refer back to the user's words. Only a
         // static heading can be exported verbatim, never a short body line.
-        if(item.heading&&!item.caption.empty()&&item.caption.find_first_of(".@/\\:\r\n\t")==string::npos&&
-           (cfg.key.empty()||item.caption.find(cfg.key)==string::npos))
-            view["title"]=item.caption;
+        if(item.publicTitle(cfg.key))view["title"]=item.caption;
         auto match=namedWindows.find(root.id);
         if(match!=namedWindows.end())view["mention"]=match->second;
         const bool focused=root.id==selection&&root.id==context.anchor();
@@ -319,23 +344,25 @@ Json Conversation::dismissViews(const Json& calls){
     auto arguments=Json::array();
     for(const auto& call:calls)
         arguments.push_back(parseArguments(call.at("function").at("arguments").get_ref<const string&>()));
-    const bool complete=dismissal.accepts(arguments);
-    const auto grants=std::exchange(dismissal.targets,{});
+    const auto grants=dismissal.resolve(arguments);
+    dismissal.targets.clear();
     const Json rejected={{"status","rejected"},{"error","invalid_or_stale_target"}};
-    if(!complete||!context.canvasAllowed()||context.validate(snapshot(false))!=ContextEngine::Validity::Current||
+    if(grants.empty()||!context.canvasAllowed()||context.validate(snapshot(false))!=ContextEngine::Validity::Current||
        !assistance.active()||!boardReady()||s.view.revision!=startRevision||
        s.interactionSerial!=assistance.inputEpoch)return rejected;
     std::vector<Id> ids;
     const auto& views=ui.frame().views;
-    for(const auto& entry:grants){
-        const auto& grant=entry.second;
+    for(const auto& grant:grants){
         const auto* root=s.view.get(grant.root);
         const auto shown=views.find(grant.root);
         if(!root||!grant.matches(*root)||root->pinned||shown==views.end()||
-           !shown->second.placed||!shown->second.id.matches(*root))return rejected;
+           !shown->second.placed||!shown->second.id.matches(*root)||
+           (dismissal.chooseOne&&!shown->second.clear))return rejected;
         ids.push_back(grant.root);
     }
     if(!s.removeViews(ids))return rejected;
+    dismissedSubject=boardRemoval(current).name;
+    dismissedRevision=s.view.revision;
     dismissal.removed=std::move(ids);
     layouts={};
     ++attentionEpoch;
@@ -359,6 +386,8 @@ string Conversation::contextCommand(const string& cmd,long long now){
     bool withdraw=cmd=="share off"||cmd=="revoke"||cmd=="pause"||cmd=="cancel";
     if(withdraw){
         stop();
+        dismissedSubject.clear();
+        dismissedRevision=0;
         share=granted=false;
         selection=0;
         ++attentionEpoch;
@@ -552,6 +581,18 @@ bool Conversation::prepareRequest(long long now){
     if(orbitLayout)visual=false;
 #endif
     if(visual||dismissal.requested)planLayout();
+    if(dismissal.chooseOne&&!dismissal.targets.empty()){
+        // A composer can cover a candidate at submission. Filter only
+        // after launch has waited for the new frame, never widen a grant.
+        const auto& views=ui.frame().views;
+        for(auto it=dismissal.targets.begin();it!=dismissal.targets.end();){
+            auto frame=views.find(it->second.root);
+            if(frame==views.end()||!frame->second.clear)it=dismissal.targets.erase(it);
+            else ++it;
+        }
+        if(dismissal.targets.empty())request.tools=Json::array();
+        else if(!request.tools.empty())request.tools=Json::array({dismissal.tool()});
+    }
     if(context.shared()&&!request.jsonMode)context.observeNetwork(rounds+1,now,ui.connected);
     const char* phase=!rounds?"initial":recovery.hasFinalReceipt(request)?"final":
         recovery.resumed?"recovery":reviewed&&!calls?"review":"tool";
@@ -569,6 +610,21 @@ bool Conversation::prepareRequest(long long now){
 #endif
     }
     auto projection=context.prepare(snapshot(visual&&context.shared()),phase,now,visual,board);
+    // Never offer a choice over a cropped or unverified list. In particular
+    // an enum in the tool schema must not outlive its displayed candidates.
+    if(dismissal.chooseOne&&!dismissal.targets.empty()&&
+       (!projection.contains("board")||!dismissal.allPresented(projection.at("board")))){
+        dismissal.targets.clear();
+        request.tools=Json::array();
+        if(projection.contains("board")){
+            auto& visible=projection["board"];
+            visible.erase("dismiss_scope");
+            for(auto& row:visible["windows"]){
+                row.erase("dismissible");
+                row.erase("dismiss_ref");
+            }
+        }
+    }
     // One trusted, typed block per POST. Preserve any recovery instruction that
     // was appended after the previous block, without re-adding the user prompt.
     auto& system=request.messages.at(0).at("content").get_ref<string&>();

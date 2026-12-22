@@ -68,6 +68,10 @@ private:
     Json boardState() const;
     std::map<cp::Id,size_t> namedWindows,namedNodes;
     BoardDismissal dismissal;
+    // A repeated removal must not reinterpret the same description as
+    // another window after its original target disappeared.
+    std::string dismissedSubject;
+    cp::Id dismissedRevision=0;
     bool dismissalVerified() const;
     Json dismissViews(const Json& calls);
     bool boardReady() const;

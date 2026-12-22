@@ -72,6 +72,18 @@ int main(){
     }
     assert(boardRemoval("remove all memos").matches("MEMO","content"));
     assert(boardRemoval("remove all reports").matches("Report","content"));
+    // The command authorizes choosing one window. Resolving the meaning
+    // of a title in a different language is the provider's responsibility.
+    auto description=boardRemoval("remove the recipe");
+    assert(description.canDescribe()&&!description.matches("青椒肉丝","controls"));
+    for(auto text:{"close the itinerary","dismiss my countdown","移除这张食谱","请把天气卡片关掉"})
+        assert(boardRemoval(text).canDescribe());
+    for(auto text:{"do not remove the recipe","remove the recipe?","remove this one","remove that",
+                   "remove all recipes","close both recipes","remove 'recipe'","remove everything",
+                   "remove the last step","remove the title","remove the recipe if possible",
+                   "remove the switch on the recipe","delete the recipe from disk","remove the browser",
+                   "移除菜谱里的步骤","不要删除食谱","移除这张「食谱」卡片","删除所有食谱"})
+        assert(!boardRemoval(text).canDescribe());
     assert(!boardRemoval("remove clock").accepts(2));
     for(auto text:{"do not remove all clocks","remove all clocks except JST Clock",
                    "remove all clocks and Orbit","remove all clocks?","不要移除所有时钟","移除所有时钟和卡片"})
@@ -90,6 +102,31 @@ int main(){
                    R"([{"targets":[11,12]}])",R"([{"targets":["d5_1","d5_2"],"extra":true}])",
                    R"([{"targets":["d5_1"]},{}])",R"([null])",R"([{"targets":"all"}])"})
         assert(!grant.accepts(Json::parse(args)));
+    auto choice=grant;
+    choice.chooseOne=true;
+    const auto schema=choice.tool()["function"]["parameters"];
+    assert(schema.at("required")==Json::array({"targets"}));
+    assert(schema.at("properties").at("targets").at("maxItems")==1);
+    auto selected=choice.resolve(Json::parse(R"([{"targets":["d5_2"]}])"));
+    assert(selected.size()==1&&selected[0].root==12);
+    for(auto args:{R"([{}])",R"([{"targets":[]}])",R"([{"targets":["d4_2"]}])",
+                   R"([{"targets":["d5_1","d5_2"]}])",R"([{"targets":["d5_1"]},{"targets":["d5_2"]}])",
+                   R"([{"targets":["d5_1"],"title":"Memo"}])",R"([{"targets":[12]}])"})
+        assert(choice.resolve(Json::parse(args)).empty());
+    auto board=Json::parse(R"({"frame_ready":true,"complete":true,"windows":[{"title":"Memo","dismiss_ref":"d5_1"},{"title":"青椒肉丝","dismiss_ref":"d5_2"},{"title":"Orbit"}]})");
+    assert(choice.allPresented(board));
+    for(auto field:{"frame_ready","complete"}){
+        auto copy=board;copy[field]=false;
+        assert(!choice.allPresented(copy));
+    }
+    for(auto field:{"pinned","obscured"}){
+        auto copy=board;copy["windows"][0][field]=true;
+        assert(!choice.allPresented(copy));
+    }
+    board["windows"][0].erase("dismiss_ref");
+    assert(!choice.allPresented(board));
+    choice.targets.erase("d5_1");
+    assert(choice.allPresented(board)&&!choice.accepts(empty));
     for(auto name:{"canvas_dismiss","canvas_apply","system_time"}){
         Request request;
         request.tools=Json::array({{{"function",{{"name",name}}}}});
