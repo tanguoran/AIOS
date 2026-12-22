@@ -4,12 +4,13 @@ import json
 from pathlib import Path
 import tempfile
 
-from cloud_fixture import Fixture, Handler, require
+from cloud_fixture import Fixture, require
 
 
-spec = importlib.util.spec_from_file_location("cloud_test", Path(__file__).with_name("test-cloud.py"))
-cloud = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cloud)
+spec = importlib.util.spec_from_file_location("context_guest", Path(__file__).with_name("test-context-guest.py"))
+checks = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checks)
+cloud = checks.cloud
 
 # Seven different batches and one final answer exceed both former turn limits.
 TIME, INSPECT, DISCOVER = "system_time", "canvas_inspect", "canvas_discover"
@@ -18,11 +19,15 @@ CHAIN = [(TIME,), (INSPECT, DISCOVER), (TIME, INSPECT), (DISCOVER, TIME),
 BATCHES = {"chain": CHAIN, "loop": [(INSPECT,)] * 3, "recover": [(INSPECT,)]}
 
 
-class ChainHandler(Handler):
-    def respond(self, prompt, tools, request):
+class ChainHandler(checks.ContextHandler):
+    def decide(self, prompt, projection):
         require(prompt in BATCHES, "Unexpected test question")
+        return {"action": "inspect"}
+
+    def execute(self, prompt, tools, request, projection):
         events = self.server.fixture.events
         stage = events.count(prompt)
+        require(projection["phase"] == ("tool" if stage else "initial"), "Wrong inspection phase")
         batches = BATCHES[prompt]
         require(stage < len(batches) or (prompt != "loop" and stage == len(batches)),
                 "Unexpected continuation")
@@ -61,13 +66,18 @@ def exercise(serial, fixture):
     serial.hidden = False
     run("ai on", "Cloud on:", endpoint)
     run("ask chain", "Finished.", "AI done. tools=14", timeout=30)
-    run("ask loop", "AI error: tool_loop requests=3 tools=3")
+    run("ai status", "last_requests=9", "last_tools=14", "last_commits=0", "action=inspect", "decisions=1")
+    run("ask loop", "AI error: tool_loop requests=4 tools=3")
     run("ask recover", "[canvas_inspect ok]", "Finished.", "AI done. tools=1")
+    run("ai status", "last_requests=3", "last_tools=1", "last_commits=0", "action=inspect", "decisions=1")
     run("ai off", "Cloud off. Key and history cleared.")
     run("ai status", "cloud=off key=missing", "turns=0 share=off", "tool_policy=deadline")
-    if fixture.errors or fixture.events != ["chain"] * 8 + ["loop"] * 3 + ["recover"] * 2:
+    expected = ["chain"] * 8 + ["loop"] * 3 + ["recover"] * 2
+    if (fixture.errors or fixture.events != expected or fixture.pending is not None or
+            fixture.decisions != [(prompt, "inspect") for prompt in BATCHES] or
+            len(fixture.snapshots) != len(expected) + len(BATCHES)):
         raise RuntimeError(f"Unexpected HTTPS trace {fixture.events!r}, errors {fixture.errors!r}")
-    print("PASS 8 HTTPS requests, 14 tools, repeated-inspection stop and next-turn recovery")
+    print("PASS 3 decisions, 13 execution requests, 14-tool chain, loop stop and next-turn recovery")
 
 
 def main():
@@ -76,6 +86,7 @@ def main():
         directory = Path(tmp)
         with Fixture(directory) as fixture:
             fixture.http.RequestHandlerClass = ChainHandler
+            checks.prepare_context(fixture)
             with cloud.launch(directory, fixture) as vm:
                 serial = cloud.Serial(vm, fixture)
                 try:

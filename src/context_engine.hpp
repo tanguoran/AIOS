@@ -23,7 +23,6 @@ class ContextEngine {
     using Time = long long;
     using Text = std::string;
     using Preferences = std::map<Text, Text>;
-    using Terms = std::set<Text>;
     static constexpr Time retention = 30 * 60 * 1000;
     static constexpr std::size_t maxTasks = 16;
 
@@ -35,7 +34,6 @@ class ContextEngine {
     struct Task {
         Id id = 0, revision = 1;
         Text state = "active";
-        Terms terms;
         std::map<Id, Id> roots; // Owned root -> instance generation.
         Preferences prefs;
         std::deque<Event> events;
@@ -89,62 +87,6 @@ class ContextEngine {
         }
         return 0;
     }
-    // Match user-supplied words only. This weak hint can suggest adjacency,
-    // never merge tasks, retain a session grant, edit a view or authorize a move.
-    static Terms terms(const Text& question) {
-        Terms result;
-        Text word;
-        auto flush = [&] {
-            if (word.size() >= 3 && !oneOf(word, {"show","the","and","can","you","what","how",
-                    "that","this","where","which","please","with","from","for","time","now",
-                    "there","its","map","draw","clock","help","why","about","give","tell"}))
-                result.insert(word);
-            word.clear();
-        };
-        Text prior;
-        for (std::size_t i=0; i<question.size();) {
-            unsigned char c=question[i];
-            if (c<128) {
-                prior.clear();
-                if (c>='A' && c<='Z') c+='a'-'A';
-                if ((c>='a' && c<='z') || (c>='0' && c<='9')) word+=static_cast<char>(c);
-                else flush();
-                ++i;
-            } else {
-                flush();
-                auto length=c<224 ? 2u : c<240 ? 3u : 4u;
-                Text current=question.substr(i,length);
-                if (c>=0xe4 && c<=0xe9) {
-                    Text key=prior+current;
-                    if (!prior.empty() && !oneOf(key,{"现在","时间","几点","哪里","位置","地图","在哪",
-                            "这个","那个","地方","显示","告诉","帮我","看看","怎么","一下","什么"}))
-                        result.insert(key);
-                    prior=current;
-                } else prior.clear();
-                i+=length;
-            }
-        }
-        flush();
-        return result;
-    }
-    void infer(const Text& question, const Terms& keywords) {
-        bool pointer=false;
-        for (auto cue : {"那个","这个","这里","那里","这张","刚才","它","there","this ","that "," it "})
-            if (question.find(cue)!=Text::npos) pointer=true;
-        std::set<Id> candidates;
-        for (const auto& item : tasks) {
-            const auto& t=item.second;
-            if (t.ended() || t.state=="paused" || t.roots.empty()) continue;
-            if (std::any_of(keywords.begin(),keywords.end(),[&](const Text& k){return t.terms.count(k);}))
-                for (const auto& root : t.roots) candidates.insert(root.first);
-        }
-        if (pointer && candidates.empty())
-            for (const auto& item : tasks)
-                if (!item.second.ended() && item.second.state!="paused")
-                    for (const auto& root : item.second.roots) candidates.insert(root.first);
-        if (candidates.size()==1) focus=*candidates.begin();
-        else if (pointer) uncertain=true;
-    }
     void expire(Time now) {
         for (auto& entry : tasks) {
             auto& events=entry.second.events;
@@ -175,6 +117,25 @@ class ContextEngine {
     bool current(Time now) const {
         return covered() && now>=started && now-started<120000;
     }
+    static Json projectBoard(const Json& board) {
+        // Count the JSON member itself, including its leading comma. Never
+        // split a window or discard its flags to make the next record fit.
+        constexpr auto limit=boardBudget-(sizeof(",\"board\":")-1);
+        if (board.dump().size()<=limit) return board;
+        Json state=board;
+        state["complete"]=false;
+        auto rows=std::move(state["windows"]);
+        auto& visible=state["windows"]=Json::array();
+        auto used=state.dump().size();
+        if (used>limit) return {{"complete",false},{"frame_ready",false},{"windows",Json::array()}};
+        for (auto& row:rows) {
+            const auto cost=row.dump().size()+(visible.empty()?0:1);
+            if (cost>limit-used) break;
+            visible.push_back(std::move(row));
+            used+=cost;
+        }
+        return state;
+    }
     Text setPreference(const Text& args) {
         std::istringstream in(args);
         Text scope,key,value,extra;
@@ -197,7 +158,7 @@ class ContextEngine {
 public:
     enum class Destination { Remote, Local };
     enum class Validity { Current, Remeasure, Stale };
-    static constexpr std::size_t maxQuestion=256, budget=1200;
+    static constexpr std::size_t maxQuestion=256, budget=1200, boardBudget=8192;
     explicit ContextEngine(Destination d=Destination::Remote): destination(d) {}
     ContextEngine(const ContextEngine&)=delete;
     ContextEngine& operator=(const ContextEngine&)=delete;
@@ -271,7 +232,6 @@ public:
         firstSend=true;
         stale=uncertain=false;
         focus=selected ? selected : selection;
-        auto keys=terms(question);
         std::set<std::size_t> ordinals;
         for (const auto& match:named) ordinals.insert(match.second);
         // Explicit names outrank an unrelated click. Two views with the
@@ -305,11 +265,10 @@ public:
                 focus=t.shownRoot;
             }
             if (!taskId && !uncertain) {
-                // Like keyword hints, a fresh name match creates a read-only
-                // association. It does not resume another task or its grant.
-                if (named.empty()) infer(question,keys);
-                else if (named.size()==1) focus=named.begin()->first;
-                else uncertain=true;
+                // A literal label match is read-only. A model decides what
+                // the question means, without inheriting another task's grant.
+                if (named.size()==1) focus=named.begin()->first;
+                else if (!named.empty()) uncertain=true;
             }
         }
         if (!taskId) {
@@ -321,7 +280,6 @@ public:
             taskId=++counter;
             auto& t=tasks[taskId];
             t.id=taskId;
-            t.terms=std::move(keys);
         }
         auto& t=tasks.at(taskId);
         ++t.revision;
@@ -437,7 +395,6 @@ public:
             if (t.ended()) {
                 if (sessionTask==taskId) sessionTask=0;
                 t.prefs.clear();
-                t.terms.clear();
                 t.shownQuestion.clear();
                 t.events.clear();
                 t.roots.clear();
@@ -603,7 +560,7 @@ public:
         versions=Json::object();
         for (auto key : {"scene_rev","viewport_rev","catalog_rev","interaction","selection_rev","target_rev"})
             if (safeLayout.contains(key)) versions[key]=safeLayout[key];
-        lastPurpose=oneOf(phase,{"first","initial","tool","tools","continue","review","recovery",
+        lastPurpose=oneOf(phase,{"decision","first","initial","tool","tools","continue","review","recovery",
             "resume","final","closing","answer","visual","followup","retry"}) ? phase : "answer";
         ++projections;
         Json out={{"schema","aios.context/0.1"},{"snapshot","s"+std::to_string(++counter)},
@@ -617,22 +574,6 @@ public:
             clipped=true;
             return false;
         };
-        // The live window list and optional task details have different
-        // scopes. Keep the list available across all ordinary model rounds.
-        const bool includeBoard=!restricted() && board.is_object();
-        if (includeBoard) {
-            auto& state=out["board"]=board;
-            auto& windows=state["windows"];
-            // Leave room for task and receipt metadata when expanded.
-            const auto limit=budget-(shared()?200:0);
-            while(!windows.empty() && out.dump().size()>limit) {
-                windows.erase(windows.end()-1);
-                state["complete"]=false;
-            }
-            clipped=!state.value("complete",false);
-            out["coverage"]=clipped?"partial":"board";
-            categories="board";
-        }
         if (shared()) {
             out["coverage"]="complete";
             out["task"]={{"state",t.state},{"rev",t.revision},{"ambiguous",uncertain}};
@@ -697,13 +638,36 @@ public:
                 if (!value.empty()) prefs[key]=value;
             }
             if (!prefs.empty() && fits(out,"preferences",prefs)) categories+=",preferences";
-            if (includeBoard) categories+=",board";
-            if (clipped) out["coverage"]="partial";
         }
+        // Only the board can spend its separate allowance. Sharing task
+        // details cannot evict a window or consume unused board capacity.
+        if (!restricted() && board.is_object()) {
+            auto& state=out["board"]=projectBoard(board);
+            if (shared()) categories+=",board";
+            else {
+                categories="board";
+                out["coverage"]="board";
+            }
+            if (!state.value("complete",false)) clipped=true;
+        }
+        if (clipped) out["coverage"]="partial";
         published=out;
         bytes=out.dump().size();
         peak=std::max(peak,bytes);
         return out;
+    }
+    // Evidence for semantic planning is sourced only from this active
+    // task. No transcript, application payload or private tool arguments.
+    Json receipts(Time now) {
+        expire(now);
+        Json result=Json::array();
+        if(!current(now)||!shared()||sentRevision!=tasks.at(taskId).revision||sentSource!=sourceEpoch)
+            return result;
+        const auto& task=tasks.at(taskId);
+        for(auto it=task.events.rbegin();it!=task.events.rend()&&result.size()<4;++it)
+            result.push_back({{"status",it->status},{"applies",it->applies},{"commits",it->commits},
+                              {"task_revision",task.revision}});
+        return result;
     }
     // Local planner only. Every attempt counts, including a denied lookup.
     Json read(const Text& ref,const Text& field) {

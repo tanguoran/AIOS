@@ -7,7 +7,7 @@
 #include "turn_recovery.hpp"
 #include "context_engine.hpp"
 #include "presentation_plan.hpp"
-#include "board_dismissal.hpp"
+#include "agent_turn.hpp"
 
 #include <mutex>
 #include <pthread.h>
@@ -65,17 +65,19 @@ private:
     cp::Id selection=0, attentionEpoch=0, startAttention=0, previousInput=0;
     std::string contextCommand(const std::string&,long long);
     std::string layoutCommand(const std::string&,long long);
-    Json boardState() const;
+    Json boardState();
     std::map<cp::Id,size_t> namedWindows,namedNodes;
     BoardDismissal dismissal;
-    // A repeated removal must not reinterpret the same description as
-    // another window after its original target disappeared.
-    std::string dismissedSubject;
-    cp::Id dismissedRevision=0;
+    AgentTurn agent;
+    void appendHistory();
+    void startDecision();
+    const char* acceptDecision();
+    void buildKnowledge(const Json&,long long);
+    void systemTools();
     bool dismissalVerified() const;
     Json dismissViews(const Json& calls);
     bool boardReady() const;
-    bool beginQuestion(long long, std::string* presentationCues=nullptr);
+    bool beginQuestion(long long);
 #ifdef AIOS_ORBIT
     Json browserWindow() const;
 #endif

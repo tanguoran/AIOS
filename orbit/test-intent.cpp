@@ -46,7 +46,7 @@ void explicitSite() {
     WebIntent request;
     string question = "请打开 HTTPS://EXAMPLE.ORG/Read/FAQ?topic=Memory#Page，在左侧放工具栏";
     assert(request.prepare(question).empty());
-    assert(request.relevant && request.layout && request.target == WebIntent::Literal);
+    assert(request.target == WebIntent::Literal);
     assert(request.address == "https://example.org/Read/FAQ?topic=Memory#Page");
     assert(question == "请打开 targetA，在左侧放工具栏");
     for (char mode : {'A','B'}) {
@@ -87,8 +87,9 @@ void navigationOnly() {
     WebIntent::Plan plan;
     string question = "Visit Example.ORG.";
     assert(request.prepare(question).empty());
-    assert(request.relevant && !request.layout && request.target == WebIntent::Literal);
+    assert(request.target == WebIntent::Literal);
     assert(question == "Visit targetA.");
+    assert(request.bindHostname("") && !request.bindHostname("example.org"));
     assert(request.validate(envelope("null", alias), true, plan).empty());
     assert(plan.ui.empty() && plan.url == "https://example.org/");
     reject(request, envelope(freeUI, alias));
@@ -104,104 +105,99 @@ void navigationOnly() {
     question = "打开 Debian 官网";
     assert(request.prepare(question).empty());
     assert(request.target == WebIntent::Homepage && request.address.empty());
+    reject(request, envelope("null", R"("WWW.DEBIAN.ORG")"));
+    for (auto bad : {"", "https://www.debian.org", "www.debian.org/path", "www.debian.org?x=1",
+                     "www.debian.org:443", "user@www.debian.org", "localhost", "192.168.1.1",
+                     "router.local", "xn--test.org", "x.XN--test.org", "example.中国", "targetA",
+                     "foo.bar.baz.www.debian.org"})
+        assert(!request.bindHostname(bad));
+    assert(request.bindHostname("WWW.DEBIAN.ORG"));
+    assert(!request.bindHostname("example.org"));
+    assert(request.contract('A', true).find("WWW.DEBIAN.ORG") != string::npos);
     assert(request.validate(envelope("null", R"("WWW.DEBIAN.ORG")"), true, plan).empty());
     assert(plan.ui.empty() && plan.url == "https://www.debian.org/");
-    for (auto bad : {R"("https://www.debian.org")", R"("www.debian.org/path")",
+    assert(request.validate(envelope(freeUI, "null"), false, plan).empty());
+    assert(!plan.ui.empty() && plan.url.empty());
+    for (auto bad : {R"("example.org")", R"("www.debian.org")", R"("debian.org")",
+                     R"("https://www.debian.org")", R"("www.debian.org/path")",
                      R"("www.debian.org?x=1")", R"("www.debian.org:443")",
                      R"("192.168.1.1")", R"("router.local")", R"("xn--test.org")",
                      R"("foo.bar.baz.www.debian.org")", R"("targetA")"})
         reject(request, envelope("null", bad));
+    assert(request.prepare(question).empty());
+    reject(request, envelope("null", R"("WWW.DEBIAN.ORG")"));
+    assert(request.prepare(question, false).empty());
+    assert(request.bindHostname("") && !request.bindHostname("example.org"));
 }
 
-void layoutOnly() {
-    WebIntent request;
-    for (string text : {"只改工具栏，把地址栏放在底部", "不要打开 example.org，浏览器改成紧凑布局",
-                        "浏览器工具栏放左侧，网址 example.org",
-                        "Do not visit example.org. Move the toolbar to the left.",
-                        "Keep the current page, layout only. Open example.org"}) {
-        assert(request.prepare(text).empty());
-        assert(request.relevant && request.layout && request.target == WebIntent::None);
-        assert(request.address.empty() && text.find("example.org") == string::npos);
-        reject(request, envelope(freeUI, alias));
-        reject(request, envelope(prefabUI, R"("www.debian.org")"));
-        WebIntent::Plan plan;
-        for (const string* ui : {&freeUI, &prefabUI}) {
-            assert(request.validate(envelope(*ui, "null"), true, plan).empty());
-            assert(!plan.ui.empty() && plan.url.empty());
-        }
-    }
-    string other = "What is the time?";
-    assert(request.prepare(other).empty());
-    assert(!request.relevant && !request.layout && request.target == WebIntent::None);
-}
-
-void browserQuestions() {
+void discoveryOnly() {
+    // The same per-turn capability is available for a question, a negation
+    // and an imperative. Only the agent can ask the bridge to start a plan.
     for (bool publicWeb : {false, true}) {
         WebIntent request;
         for (string text : {"Where is Orbit?", "Is Orbit open on the whiteboard?",
                             "Can you see the browser?", "Where is the Orbit toolbar?",
                             "go back in Orbit", "浏览器还在白板上吗", "Orbit 的地址栏在哪儿？",
-                            "不要打开浏览器", "How do I open Orbit?"}) {
-            assert(request.prepare(text, publicWeb).empty());
-            assert(!request.relevant && !request.needsBinding(false) && !request.needsBinding(true));
-            assert(request.target == WebIntent::None && request.address.empty());
+                            "不要打开浏览器", "How do I open Orbit?", "Open Orbit",
+                            "Please launch the browser", "帮我打开浏览器", "我想用浏览器读网页",
+                            "change the layout", "请帮我改一下布局。", "Move the toolbar to the right",
+                            "Only change the whiteboard layout", "Don't change Orbit",
+                            "请不要调整浏览器布局", "How to move the address bar?",
+                            "Put the browser controls wherever they are easiest to reach",
+                            "What is 3.14?", "3.14", "请解释 3.14 的含义", "Compare -3.14 and 0.25.",
+                            "What changed in v0.0.6?", "The probability is 0.75%"}) {
+            const string original = text;
+            assert(request.prepare(text, publicWeb).empty() && text == original);
+            assert(request.target == (publicWeb ? WebIntent::Homepage : WebIntent::None));
+            assert(request.address.empty());
+            reject(request, envelope("null", alias));
+            if (!publicWeb) reject(request, envelope("null", R"("example.org")"));
         }
-        string question = "Is https://example.org/path?q=private in Orbit?";
-        assert(request.prepare(question, publicWeb).empty());
-        assert(question == "Is targetA in Orbit?" && request.address.empty() && !request.relevant);
-        for (string text : {"Open Orbit", "Please launch the browser", "帮我打开浏览器", "我想用浏览器读网页"}) {
+        for (string text : {"Is https://example.org/path?q=private in Orbit?",
+                            "Why is example.org/path?q=private different?",
+                            "不要打开 example.org/path?q=private，浏览器改成紧凑布局",
+                            "Move the toolbar without opening example.org/path?q=private",
+                            "example.org/path?q=private", "Compare 3.14 with example.org/path?q=private",
+                            "Open https://example.org/path?q=private"}) {
             assert(request.prepare(text, publicWeb).empty());
-            assert(request.needsBinding(false) && !request.needsBinding(true));
-            assert(request.target == WebIntent::None);
+            assert(text.find("targetA") != string::npos && text.find("example.org") == string::npos);
+            assert(text.find("private") == string::npos);
+            assert(request.target == (publicWeb ? WebIntent::Literal : WebIntent::None));
+            if (publicWeb) assert(request.address == "https://example.org/path?q=private");
+            else {
+                assert(request.address.empty());
+                reject(request, envelope("null", alias));
+            }
+            reject(request, envelope("null", R"("example.org")"));
         }
-        for (string text : {"Move the Orbit toolbar to the left",
-                            "我想用浏览器读网页，地址栏和前进、后退、刷新都放在底部。",
-                            "我想用浏览器读网页，导航栏紧凑一点，多留些地方给正文。"}) {
-            assert(request.prepare(text, publicWeb).empty());
-            assert(request.needsBinding(false) && request.needsBinding(true));
-            assert(request.layout && request.target == WebIntent::None);
-        }
-        string site = "Open https://example.org/path in Orbit";
-        assert(request.prepare(site, publicWeb).empty() && site == "Open targetA in Orbit");
-        assert(request.needsBinding(false) && request.needsBinding(true) == publicWeb);
-        assert(request.target == (publicWeb ? WebIntent::Literal : WebIntent::None));
-        assert(publicWeb || request.address.empty());
+        string next = "What is on the whiteboard?";
+        assert(request.prepare(next, publicWeb).empty() && request.address.empty());
+        reject(request, envelope("null", alias));
     }
 }
 
+void sceneBinding() {
+    WebIntent request;
+    WebIntent::Plan plan;
+    // The experimental 0.3 planner can configure an already-bound surface
+    // without a destination. Daily A/B navigation cannot smuggle a relayout.
+    const string scene = R"({"version":"0.3","nodes":[{"type":"surface","bind":"tabA.page","x":9,"y":9,"w":100,"h":60}]})";
+    assert(request.contract('S', true).find("open MUST be null") != string::npos);
+    assert(request.validate(envelope(scene, "null"), true, plan, true).empty());
+    assert(!plan.ui.empty() && plan.url.empty());
+    orbit::Controls controls;
+    string error;
+    assert(orbit::compileControls('S', plan.ui, controls, error));
+    reject(request, envelope(scene, "null"));
+    assert(!request.validate(envelope(scene, alias), true, plan, true).empty());
+    string question = "Open example.org";
+    assert(request.prepare(question).empty());
+    assert(request.validate(envelope(scene, alias), true, plan, true).empty());
+    assert(!plan.ui.empty() && plan.url == "https://example.org/");
+    reject(request, envelope(scene, alias));
+}
+
 void toolbarEdits() {
-    for (bool publicWeb : {false, true}) {
-        WebIntent request;
-        for (string text : {"change the layout", "Please adjust the layout.", "Could you change layout?",
-                            "change the layout again", "Change the Orbit layout", "change the layout of Orbit",
-                            "调整布局", "请帮我改一下布局。", "换个布局", "调整浏览器的布局",
-                            "把浏览器导航栏换到左侧竖排，地址栏放最上面，保留前进、后退和刷新。别重新加载网页。",
-                            "Put the address bar and buttons at the bottom", "Move the toolbar to the right"}) {
-            assert(request.prepare(text, publicWeb).empty());
-            assert(request.layoutTopic && request.layout && request.relevant);
-            assert(request.needsBinding(true) && request.needsBinding(false));
-            assert(request.address.empty() && request.target == WebIntent::None);
-            reject(request, envelope(freeUI, alias));
-        }
-        for (string text : {"Do not change the Orbit layout", "Don't rearrange the Orbit toolbar",
-                            "How do I change the Orbit layout?", "How to move the address bar?",
-                            "How do I change the layout?", "请不要调整浏览器布局", "如何把地址栏放在下面"}) {
-            assert(request.prepare(text, publicWeb).empty());
-            assert(request.layoutTopic && !request.layout && !request.relevant);
-            assert(!request.needsBinding(true) && !request.needsBinding(false));
-        }
-        for (string text : {"change the layout of Memo", "Change the Clock layout", "调整时钟的布局",
-                            "change the whiteboard layout", "change the page layout in Orbit",
-                            "更改白板布局", "修改浏览器里的网页正文布局", "change the layout of Notes in Orbit",
-                            "Where is Orbit?", "Where is the Orbit toolbar?", "Orbit 在哪儿？"}) {
-            assert(request.prepare(text, publicWeb).empty());
-            assert(!request.layoutTopic && !request.layout && !request.relevant);
-        }
-        string site = "Move the Orbit toolbar to the left without opening https://example.org/private";
-        assert(request.prepare(site, publicWeb).empty());
-        assert(request.layout && request.target == WebIntent::None && request.address.empty());
-        assert(site.find("targetA") != string::npos && site.find("private") == string::npos);
-    }
     // orbit_layout receives the raw UI object, never a navigation envelope.
     for (char mode : {'A', 'B'}) {
         const auto& ui = mode == 'A' ? freeUI : prefabUI;
@@ -226,7 +222,7 @@ void unsafeSites() {
                         "Open javascript:alert(1)", "Open data:text/plain,test"}) {
         WebIntent request;
         assert(!request.prepare(text).empty());
-        assert(request.target == WebIntent::None);
+        assert(request.target == WebIntent::None && request.address.empty());
         reject(request, envelope("null", alias));
     }
 }
@@ -235,9 +231,9 @@ void unsafeSites() {
 int main() {
     explicitSite();
     navigationOnly();
-    layoutOnly();
-    browserQuestions();
+    discoveryOnly();
+    sceneBinding();
     toolbarEdits();
     unsafeSites();
-    std::puts("PASS Orbit Web intent, redaction, target authorization and A/B binding boundaries");
+    std::puts("PASS Orbit redaction, target isolation, A/B navigation and scene binding boundaries");
 }

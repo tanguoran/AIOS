@@ -1,0 +1,112 @@
+#include "agent_turn.hpp"
+#include "context_engine.hpp"
+#include <cassert>
+#include <cstdio>
+
+int main(){
+    using namespace ai;
+    AgentTurn turn;
+    turn.deciding=true;
+    Intent intent;
+    PresentationPlan plan;
+    BoardDismissal grant;
+    auto decide=[&](const Json& choice){
+        return turn.accept(choice,"请打开百科",0,intent,plan,grant);
+    };
+    assert(turn.prompt().find("orbit_open")==std::string::npos);
+    assert(!decide({{"action","canvas"}}));
+    assert(!decide({{"action","inspect"}}));
+    assert(!decide({{"action","orbit_layout"}}));
+    assert(!decide({{"action","answer"},{"targets",{"d4_1"}}}));
+    assert(!decide({{"action","retrieve"},{"query","  "}}));
+    assert(!decide({{"action","retrieve"},{"query","a\nb"}}));
+    assert(!decide({{"action","retrieve"},{"query",std::string(161,'a')}}));
+    assert(decide({{"action","retrieve"},{"query","时钟"}}));
+    assert(turn.deciding&&!grant.requested);
+    assert(!decide({{"action","retrieve"},{"query","时钟"}}));
+    assert(decide({{"action","retrieve"},{"query","window"}}));
+    assert(!decide({{"action","retrieve"},{"query","inspect"}}));
+    assert(turn.prompt().find("retrieve:")==std::string::npos);
+    turn.navigation="homepage";
+    assert(!decide({{"action","orbit_open"}}));
+    assert(!decide({{"action","orbit_open"},{"site","unrelated"}}));
+    assert(decide({{"action","orbit_open"},{"site","百科"},{"hostname","example.org"}}));
+    assert(!turn.deciding&&!decide({{"action","answer"}}));
+
+    turn={};
+    turn.deciding=turn.canvas=true;
+    turn.maxBatch=2;
+    turn.candidates={{"d1",{11,1,1}},{"d2",{12,2,2}},{"d3",{13,3,3}}};
+    auto dismiss=[&](Json refs){return decide({{"action","dismiss"},{"targets",refs}});};
+    assert(!dismiss({"d1","d2","d3"}));
+    Json board={{"complete",true},{"frame_ready",true},
+        {"windows",Json::array({{{"ref","d1"}},{{"ref","d2"}},{{"ref","d3"},{"pinned",true}}})}};
+    auto partial=turn;
+    board["complete"]=false;
+    Json projection={{"board",board}};
+    partial.bind(projection);
+    assert(!projection["board"]["windows"][0].contains("ref"));
+    assert(partial.candidates.empty());
+    board["complete"]=true;
+    projection["board"]=board;
+    turn.bind(projection);
+    assert(!dismiss({"d1","d3"})&&!dismiss({"d1","d1"})&&!dismiss({11})&&!dismiss({"d0"}));
+    assert(!grant.requested&&grant.targets.empty()&&!turn.rounds);
+    assert(dismiss({"d2","d1"})&&grant.targets.size()==2&&turn.candidates.empty());
+    assert(!grant.accepts(Json::array({{{"targets",{"d1"}}}})));
+    assert(grant.accepts(Json::array({{{"targets",{"d1","d2"}}}})));
+
+    turn={};
+    turn.deciding=turn.canvas=true;
+    turn.layout=true;
+    assert(!turn.correctFormat({{"action","dismiss"},{"targets",{"forged"}}}));
+    assert(turn.correctFormat({{"action","canvas"},{"extra","no"}}));
+    assert(!turn.correctFormat({{"action","canvas"}})&&!decide({{"action","orbit_layout"}}));
+    turn.maxBatch=2;
+    turn.candidates={{"d1",{11,1,1}},{"d2",{12,2,2}}};
+    assert(!decide({{"action","canvas"},{"relation","update"}}));
+    assert(decide({{"action","canvas"},{"relation","update"},{"targets",{"d1"}}})&&turn.rounds==2);
+    cp::Snapshot scene;
+    auto& root=scene.root.children.emplace_back();
+    root.id=11;root.generation=root.contentRevision=1;
+    root.children.emplace_back().id=13;
+    scene.root.children.emplace_back().id=12;
+    Json op={{"kind","patch"},{"target",13}};
+    Json args={{"ops",Json::array({op})}};
+    assert(turn.allowsWrites(args,scene));
+    args["ops"][0]["target"]=12;
+    assert(!turn.allowsWrites(args,scene));
+    args["ops"][0]=op;
+    scene.root.children[0].contentRevision=2;
+    assert(!turn.allowsWrites(args,scene));
+    AgentKnowledge index;
+    index.capabilities(false,false,false,"");
+    assert(index.search({"canvas clock"})["results"].empty());
+    index.capabilities(true,true,false,"");
+    index.add("board.window.1",42,"Clock 时钟");
+    auto result=index.search({"时钟 clock"});
+    assert(result["results"].size()==2&&result["results"][0]["source"]=="canvas.clock");
+    assert(result["results"][1]["revision"]==42);
+    index.add("board.window.2",43,"clock "+std::string(2048,'a'));
+    for(unsigned i=0;i<20;++i)index.add("task.receipt",i,"clock");
+    auto ranked=index.search({"CLOCK"});
+    assert(ranked.dump().size()<=AgentKnowledge::maxBytes);
+    assert(ranked.at("results").size()==AgentKnowledge::maxResults);
+    assert(index.search({"CLOCK"})==ranked&&!ranked.dump().empty());
+
+    ContextEngine context;
+    context.begin("a",1,1);
+    context.record("shown",1,1,2,42,11);
+    context.prepare(Json::object(),"decision",3);
+    assert(context.receipts(4).empty());
+    context.finish(5);
+    context.select(42);
+    context.command("share once",6);
+    context.begin("b",2,7);
+    context.prepare(Json::object(),"decision",8);
+    auto events=context.receipts(9);
+    assert(events.size()==1&&events[0]["status"]=="shown"&&events[0].size()==4);
+    context.command("revoke",10);
+    assert(context.receipts(11).empty());
+    std::puts("PASS agent decisions, scoped retrieval, evidence bounds and atomic grants");
+}

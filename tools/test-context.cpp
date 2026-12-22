@@ -164,7 +164,7 @@ void referencesAndVersions() {
     assert(e.history(10).size()==2 && e.alias(71)!=ref);
     e.finish(11);
     e.begin("Where is Tokyo in Japan?",3,12);
-    assert(e.task()!=firstTask && e.related(71) && !e.owns(71) && e.anchor()==71);
+    assert(e.task()!=firstTask && !e.related(71) && !e.owns(71) && !e.anchor());
     assert(!e.shared() && e.history(13).empty());
     e.record("reused",0,0,14,71,4);
     assert(!e.owns(71));
@@ -173,7 +173,7 @@ void referencesAndVersions() {
     e.record("committed",1,1,17,72,5);
     e.finish(18);
     e.begin("What about this one?",5,19);
-    assert(e.ambiguous() && e.anchor()==0);
+    assert(!e.owns(71) && !e.owns(72) && e.anchor()==0);
     e.finish(20);
     e.select(71);
     e.command("share session",20);
@@ -196,7 +196,7 @@ void referencesAndVersions() {
     e.record("shown",1,1,28,91,7);
     e.finish(29);
     e.begin("东京在日本哪里",10,30);
-    assert(e.anchor()==91 && !e.owns(91));
+    assert(!e.anchor() && !e.owns(91));
 }
 
 void movedWindow() {
@@ -235,6 +235,52 @@ void movedWindow() {
     assert(!e.prepare(layout,"initial",10).contains("layout"));
 }
 
+void checkBoardBudget(Json projection) {
+    const auto total=projection.dump().size();
+    assert(projection.erase("board")==1);
+    const auto base=projection.dump().size();
+    assert(base<=ContextEngine::budget && total-base<=ContextEngine::boardBudget);
+}
+
+void busyBoard() {
+    ContextEngine e;
+    auto layout=sample();
+    Json board={{"complete",true},{"frame_ready",true},{"revision",8},{"windows",Json::array()}};
+    assert(e.begin("What windows are visible?",1,1));
+    for (int i=0;i<24;++i) {
+        auto ref="d1_0_"+std::to_string(i+1);
+        board["windows"].push_back({{"role","content"},{"ref",ref},{"title","笔记 \""+std::to_string(i)+"\""},
+            {"bounds",{(i%6)*26,6+(i/6)*22,25,21}},{"manual",true},{"position_locked",true},{"editable",true}});
+        if (i!=11 && i!=23) continue;
+        auto out=e.prepare(layout,"decision",2,true,board);
+        assert(out["coverage"]=="board" && out["board"]==board && !out.contains("layout"));
+        assert(out.dump().size()>ContextEngine::budget && e.read(ref,"role").is_null());
+        checkBoardBudget(out);
+    }
+    e.finish(3);
+    e.command("share once",4);
+    assert(e.begin("Compare the notes",2,5));
+    e.record("shown",1,1,6,42,8);
+    auto old=e.alias(42);
+    layout["views"]=Json::array({{{"ref",old},{"role","content"},{"bounds",{0,6,25,21}}}});
+    auto shared=e.prepare(layout,"decision",7,true,board);
+    assert(shared["coverage"]=="complete" && shared["board"]==board && shared["layout"]==layout);
+    assert(shared["receipt"]["status"]=="shown" && e.read(old,"role")=="content");
+    checkBoardBudget(shared);
+    // A large layout must not borrow the board's unused allowance.
+    layout["positions"]={{"options",string(ContextEngine::budget,'x')}};
+    auto partial=e.prepare(layout,"tool",8,true,board);
+    assert(partial["coverage"]=="partial" && partial["board"]==board && !partial["layout"].contains("positions"));
+    checkBoardBudget(partial);
+    e.command("revoke",9);
+    assert(e.read(old,"role").is_null() && e.prepare(layout,"final",10,true,board).is_null());
+    e.finish(11);
+    assert(e.begin("Check again",3,12));
+    auto off=e.prepare(layout,"decision",13,true,board);
+    assert(off["coverage"]=="unavailable" && !off.contains("board") && !off.contains("layout"));
+    assert(off.dump().size()<=ContextEngine::budget && e.read(old,"role").is_null());
+}
+
 void liveBoard() {
     ContextEngine e;
     auto layout=sample();
@@ -247,17 +293,26 @@ void liveBoard() {
     auto moved=e.prepare(layout,"tool",3,false,board);
     assert(moved["board"]==board&&moved["snapshot"]!=first["snapshot"]);
     assert(moved["board"]!=first["board"]&&!moved.contains("layout"));
-    for(int i=0;i<100;++i)board["windows"].push_back(window);
+    for(int i=0;i<200;++i)board["windows"].push_back(window);
     auto clipped=e.prepare(layout,"tool",4,true,board);
     auto& list=clipped["board"]["windows"];
-    assert(clipped.dump().size()<=ContextEngine::budget&&clipped["coverage"]=="partial");
+    checkBoardBudget(clipped);
+    assert(clipped["coverage"]=="partial");
     assert(clipped["board"]["complete"]==false&&list.front()==board["windows"].front());
-    assert(list.size()<101&&list.back()==window&&board["complete"]==true);
+    assert(list.size()<board["windows"].size()&&list.back()==window&&board["complete"]==true);
     e.finish(5);
     e.command("share once",6);
     assert(e.begin("remove memo",2,7,0,{{23,1}})&&e.anchor()==23);
     auto shared=e.prepare(layout,"initial",8,true,board);
-    assert(shared["coverage"]=="partial"&&shared.contains("task")&&shared.dump().size()<=ContextEngine::budget);
+    checkBoardBudget(shared);
+    assert(shared["coverage"]=="partial"&&shared.contains("task")&&shared["board"]==clipped["board"]);
+    assert(shared["layout"]==layout);
+    auto oversized=board;
+    oversized["dismiss_targets"]=Json::array({string(ContextEngine::boardBudget,'x')});
+    auto fallback=e.prepare(layout,"decision",8,true,oversized);
+    checkBoardBudget(fallback);
+    assert(fallback["coverage"]=="partial"&&fallback["board"]["complete"]==false&&
+           fallback["board"]["windows"].empty()&&!fallback["board"].contains("dismiss_targets"));
     e.dismissed(23);
     e.sync(std::vector<unsigned>{});
     assert(!e.anchor()&&e.covered());
@@ -485,6 +540,7 @@ int main() {
     referencesAndVersions();
     movedWindow();
     liveBoard();
+    busyBoard();
     namedWindow();
     lifetimes();
     interruptAndRegrant();

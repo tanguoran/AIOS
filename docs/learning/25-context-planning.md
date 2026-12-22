@@ -19,14 +19,12 @@ MCP 规定宿主怎样通过客户端与服务器协作。典型客户端用 `to
 ## 2　一题多轮的实际调用链
 
 1. [Session](../../src/protocol_main.cpp) 接收小球输入，或由 [Shell](../../src/shell.cpp) 经 [Questions](../../src/canvas_questions.hpp) 转交 `ask` 问题。正式自适应会话中的自然语言问答都经过模型。未连接时提示连接模型，`ai local` 已移除。图形进程 `aios-protocol` 已降权到 UID 1000，事件线程持有完整场景、命中表、焦点、任务与授权。
-2. [Conversation::command](../../src/conversation.cpp) 建立一题。先按用户限制决定能否使用视觉工具，再由 [PresentationPlan::make](../../src/presentation_plan.hpp) 结合选中目标、歧义、任务状态和语言线索判断复用、原位更新、比较、分步或新增。自动选择有启发式成分。多目标指代不清时请求澄清。需要时允许一次视觉复核。
+2. [Conversation::command](../../src/conversation.cpp) 建立一题，按本轮权限和最新已显示帧生成候选清单。[AgentTurn](../../src/agent_turn.hpp) 接收模型的 JSON 决策。模型可先检索证据，再选回答、只读检查、编辑、新建、关闭或 Orbit 操作。[PresentationPlan::fromDecision](../../src/presentation_plan.hpp) 把模型指定的目标转为可验证的显示要求。详见[当前架构图](../agent-architecture.md)。
 3. 每次 `launch` 都经过 [prepareRequest](../../src/conversation_context.cpp)。重查完整消息链，读取本机快照，替换唯一的 `[AIOS context]` 数据块。首问、工具续轮、复核、异常恢复和收尾都走该入口。联网探测和旧版兼容会话另行处理。单纯移动鼠标或切换开关不发请求。
 4. 工作线程通过 libcurl 发起 `POST /chat/completions`。按流拼接参数，检查结束原因与完整性后才交回主线程。[dispatchCalls](../../src/conversation.cpp) 检查授权、修订和别名，调用 [execute](../../src/ai_tools.cpp)。本机回执与工具调用 ID 配对。发生断流时沿用[学习记录 24](24-stream-recovery.md)的防重放约束。
 5. L6 在副本试排及试绘，成功后才提交场景。主循环 `Session::paint → Display::present → UI::recordFrame`。写帧失败时撤回临时命中表，取消拖动，等待 250 ms 后重试。下一次 `tick` 可核对结果。时钟推进和控件事件仍在本地运行。
 
-用户输入 `remove memo` 时，来宾核对标题和已显示的实例。单数必须唯一匹配。`remove all clocks` 可以跨任务匹配多个时钟。[BoardDismissal](../../src/board_dismissal.hpp) 把本轮引用限定在未固定的匹配窗口。模型可在一次 `canvas_dismiss` 的 `targets` 数组中传回完整集合，或在同一响应中分成多条工具调用。验证通过后只提交一次，保留原对象，再核对场景、新帧和命中区。下一次模型 POST 根据 `board.dismissal` 回答。`verified` 表示已确认，`unconfirmed` 或没有新帧时不能宣称已移除。
-
-单数描述和窗口标题可能使用不同的语言或抽象程度。输入 `remove the recipe` 时，[Conversation::beginQuestion](../../src/conversation_context.cpp) 会在没有精确命中时准备本轮候选。`prepareRequest` 根据输入栏收起后的画面复核候选，并检查送进模型的摘要是否完整。模型从公开标题推断哪个是菜谱。`BoardDismissal::resolve` 在 `choose_one` 模式只返回选中的一个窗口，候选列表本身不能直接用于关闭。
+模型根据当前白板决定 `remove memo`、`remove all clocks` 或 `remove the recipe` 应当作用于哪些窗口，提交一组本轮引用。[BoardDismissal](../../src/board_dismissal.hpp) 只允许这一组进入执行阶段。模型再次通过 `canvas_dismiss` 提交完整集合。同一响应中的多条调用可合并，整个集合只提交一次。来宾保留已存对象，复核场景、显示帧和命中区。下一次模型请求根据 `board.dismissal` 回答。编辑沿用先选窗口、再核对整批目标的流程。
 
 批量创建优先使用一个 `canvas_apply.ops` 数组。[combineOperations](../../src/ai_tools.cpp) 也能合并同一响应中的多个纯新建调用或多个不冲突的内容补丁，要求除 `ops` 外的参数一致。每个新根按顺序预留空间，整组共用节点和面积预算。所有新根通过试绘后才发布。每个调用 ID 收到同一笔提交的回执。任务记录每一个新根，后续不能只凭最后一个窗口仍在就宣称整组可复用。
 
@@ -38,13 +36,13 @@ MCP 规定宿主怎样通过客户端与服务器协作。典型客户端用 `to
 
 | 数据 | 本机保存与失效 | 获准后可提供 |
 | --- | --- | --- |
-| 任务 | 最多 16 个内存任务，记录状态、修订、关键词、所属根及最近已显示目标。核对点名与点选，关闭视图解除关联 | 当题状态、修订和指代是否有歧义 |
+| 任务 | 最多 16 个内存任务，记录状态、修订、所属根及最近已显示目标。核对点名与点选，关闭视图解除关联 | 当题状态、修订和指代是否有歧义 |
 | 活动与历史 | 每任务最多 32 条事件，事件、可复用问题和最多 3 对普通问答按 30 分钟淘汰。单题共享派生的回答不进入普通历史 | 摘要只取近期一条状态及申请、提交次数。原有问答历史另行检查，工具参数不作为跨题历史 |
 | 画布 | 完整场景、排除区域、像素和真实 ID 归来宾 | 工作区、网格、场景与输入版本、写帧状态、相关视图的别名与范围、成对的空位选项。其他任务的正文不在摘要中 |
 | 偏好 | 当前题优先，其次任务、项目、用户。允许 `visuals`、`density` 和 `motion`，全部在内存中 | 可关闭视觉、优先紧凑候选。减少动态效果目前只作为偏好传递 |
 | 运行状态 | 当前接入网络状态，时效 2 秒。过期或缺失不得推断为正常 | `ready` 或 `unknown`，附来源和采样年龄。Core 存储状态仍需原有独立授权 |
 
-普通自适应问答每次请求默认在 `[AIOS context]` 中发送 `board.windows`。来宾按最近成功写出的帧提供可见窗口的公开静态标题、类型、位置、大小和状态。Orbit 只有 A、B、WA、WB 在获得发现授权后提供外框，C、W 保持私有。清单不带网页、地址、窗口正文或输入框内容。摘要上限为 **1200 UTF-8 字节**，按整条记录裁剪。`board.complete=false` 表示清单不全。
+普通自适应问答每次请求默认在 `[AIOS context]` 中发送 `board.windows`。来宾按最近成功写出的帧提供可见窗口的公开静态标题、类型、位置、大小和状态。Orbit 只有 A、B、WA、WB 在获得发现授权后提供外框，C、W 保持私有。清单不带网页、地址、窗口正文或输入框内容。白板有独立的 8192 字节额度，其他上下文仍为 1200 字节，按整条记录裁剪。`board.complete=false` 表示清单不全。
 
 按 K 或在串口执行 `ai context share once`、`ai context share session`，可为仅下一题或当前任务额外共享任务和相关布局。仅文字请求省略额外布局。选择「撤销共享」或执行 `ai context revoke` 会停发白板清单、停用画布工具、清除受影响的历史和关联并取消在途生成。已发送的内容无法撤回。改端点、换模型、遗忘和关云端会使旧会话失效。凭据不放进摘要、工具、日志或镜像。
 

@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import tempfile
-import threading
 import time
 
 import vm
@@ -23,7 +22,7 @@ DENY = "do not remove memo"
 DISMISS_CLOCKS = "remove all clocks"
 KEEP_CLOCKS = "do not remove all clocks"
 RECIPE = "麻婆豆腐做法"
-DISMISS_STEPS = ("deny", "inventory", "forged", "rejected", "reverse", "closed", "empty",
+DISMISS_STEPS = ("deny", "inventory", "forged", "rejected", "reverse", "closed", "report", "empty",
                  "parallel", "parallel-final")
 PARALLEL_IDS = ("close_clock_one", "close_clock_two")
 TWO_CLOCKS = "show me two clocks"
@@ -35,9 +34,13 @@ EDIT_QUESTIONS = ("change hi to yo and make it bold", "rename Clock to JST Clock
 EDIT_TITLES = ("Clock", "Clock", "JST Clock", "Clock", "Clock")
 EDIT_CARD = [68, 90, 8, 9]
 EDIT_CLOCK = [125, 21, 27, 18]
+EDIT_TARGETS = ((EDIT_CARD,), (EDIT_CLOCK,), (EDIT_CARD, EDIT_CLOCK))
+EDIT_CALLS = (3, 2, 3, 1)  # inspect + patch attempts, then a separate dismissal question
 SHOW_RECIPE = "show two cards at exact coordinates"
 REMOVE_RECIPE = "remove the recipe"
 KEEP_RECIPE = "do not remove the recipe"
+DISMISS_NOTE = "Ya no necesito la nota."
+INVALID_CHOICE = "Which cards are present?"
 RECIPE_TITLE = "青椒肉丝"
 RECIPE_BOX = [122, 9, 36, 54]
 MEMO_BOX = [125, 69, 30, 13]
@@ -60,6 +63,64 @@ TOOLBAR_REPLIES = {
 
 
 class BoardHandler(checks.ContextHandler):
+    def decide(self, prompt, projection):
+        """Script model choices from the current board. No guest keyword routing is needed."""
+        test = self.server.fixture
+        windows = projection.get("board", {}).get("windows", [])
+        if prompt in (INVENTORY, DENY, KEEP_CLOCKS, KEEP_RECIPE, ORBIT):
+            return {"action": "answer"}
+        if prompt == PLAN:
+            return {"action": "orbit_open", "site": "Orbit", "hostname": "example.org"}
+        if prompt == TOOLBAR:
+            return {"action": "orbit_layout"}
+        if prompt == QUESTION:
+            return {"action": "inspect" if test.shared else "answer"}
+        if prompt == SHOW_RECIPE:
+            return {"action": "canvas", "sizing": "exact"}
+        if prompt in (CLOCK, TWO_CLOCKS):
+            return {"action": "canvas", "goal": "live_time", "sizing": "fit"}
+        if prompt in EDIT_QUESTIONS[:-1]:
+            rows = {tuple(w["bounds"]): w for w in windows}
+            selected = [rows[tuple(box)] for box in EDIT_TARGETS[EDIT_QUESTIONS.index(prompt)]]
+            require(all(w["editable"] and not w.get("protected") and "ref" in w for w in selected),
+                    "Decision missing a public edit candidate")
+            return {"action": "canvas", "relation": "update", "targets": [w["ref"] for w in selected]}
+        if prompt == REMOVE_IT:
+            matches = [w for w in windows if w.get("selected")]
+            require(len(matches) == int(bool(test.events)) and all(w["bounds"] == EDIT_CARD for w in matches),
+                    "Missing selection or stale pointer in decision")
+        elif prompt == EDIT_QUESTIONS[-1]:
+            matches = [w for w in windows if w.get("mention") == 1]
+            require(len(matches) == 1 and matches[0]["bounds"] == EDIT_CARD and matches[0]["manual"]
+                    and "title" not in matches[0], "Dragged text not resolved privately in decision")
+        elif prompt == DISMISS_CLOCKS:
+            matches = [w for w in windows if w["role"] == "clock"]
+            require(len(matches) in (0, 2), "Partial clock set at decision time")
+        elif prompt == DISMISS:
+            matches = [w for w in windows if w.get("title") == "MEMO"]
+            require(bool(matches) == ("MEMO" in test.windows) and all(w["manual"] for w in matches),
+                    "Wrong dragged memo at decision time")
+        elif prompt in (REMOVE_RECIPE, DISMISS_NOTE, INVALID_CHOICE):
+            rows = {w.get("title"): w for w in windows}
+            require(all(label not in str(windows) for label in RECIPE_STEPS), "Switch labels leaked into decision")
+            if prompt == INVALID_CHOICE:
+                # A valid member cannot redeem a fabricated second member.
+                return {"action": "dismiss", "targets": [rows[RECIPE_TITLE]["ref"], "d0_forged"]}
+            if test.recipe_case in ("empty", "repeat"):
+                require(set(rows) == ({"Orbit"} if test.recipe_case == "empty" else {"Orbit", "Memo"}),
+                        "Decision reused a removed recipe")
+                return {"action": "answer"}
+            if prompt == DISMISS_NOTE:
+                matches = [rows["Memo"]]
+            else:
+                require(rows[RECIPE_TITLE]["role"] == "controls" and rows[RECIPE_TITLE]["bounds"] == RECIPE_BOX
+                        and not rows[RECIPE_TITLE].get("obscured"), "Missing recipe in the displayed frame")
+                test.memo_ref = rows["Memo"]["ref"]
+                matches = [rows[RECIPE_TITLE]]
+        else:
+            return super().decide(prompt, projection)
+        return {"action": "dismiss", "targets": [w["ref"] for w in matches]} if matches else {"action": "answer"}
+
     def parallel(self, name, ids, arguments):
         calls = [dict(index=i, id=call_id, type="function",
                       function=dict(name=name, arguments=json.dumps(arguments[i])))
@@ -70,7 +131,7 @@ class BoardHandler(checks.ContextHandler):
         test = self.server.fixture
         case = test.recipe_case
         step = len(tools)
-        require(prompt == {"create": SHOW_RECIPE, "deny": KEEP_RECIPE}.get(case, REMOVE_RECIPE)
+        require(prompt == {"create": SHOW_RECIPE, "deny": KEEP_RECIPE, "note": DISMISS_NOTE}.get(case, REMOVE_RECIPE)
                 and ctx["coverage"] == "board" and "layout" not in ctx and "task" not in ctx,
                 "Unexpected recipe question or scope")
         board = ctx["board"]
@@ -78,26 +139,27 @@ class BoardHandler(checks.ContextHandler):
         rows = {w.get("title"): w for w in windows}
         functions = {t["function"]["name"]: t["function"] for t in request.get("tools", [])}
         cards = case != "empty" and (case != "create" or step == 2)
-        closed = case == "repeat" or (case == "close" and step == 1)
+        closed = case in ("repeat", "note") or (case == "close" and step == 1)
+        note_closed = case == "note" and step == 1
         expected = {"Orbit": [2, 12, 117, 72]}
-        if cards:
+        if cards and not note_closed:
             expected["Memo"] = MEMO_BOX
             if not closed:
                 expected[RECIPE_TITLE] = RECIPE_BOX
                 require(rows[RECIPE_TITLE]["role"] == "controls", "Missing interactive recipe")
-        require(board["revision"] == int(cards) + int(closed) and len(rows) == len(windows) and
+        require(board["revision"] == int(cards) + int(closed) + int(note_closed) and len(rows) == len(windows) and
                 {title: w["bounds"] for title, w in rows.items()} == expected and rows["Orbit"]["protected"]
                 and all(label not in str(board) for label in RECIPE_STEPS), "Stale frame or leaked switch labels")
-        choose = not step and case in ("forged", "multiple", "stale", "close")
+        grant = not step and case in ("forged", "multiple", "stale", "close", "note")
+        chosen = "Memo" if case == "note" else RECIPE_TITLE
         candidates = {title: w["dismiss_ref"] for title, w in rows.items() if "dismiss_ref" in w}
-        require(("canvas_dismiss" in functions) == choose and "dismiss_targets" not in board and
-                set(candidates) == ({RECIPE_TITLE, "Memo"} if choose else set()),
-                "Missing semantic choice or out-of-scope dismissal grant")
+        require(("canvas_dismiss" in functions) == grant and ("dismiss_targets" in board) == grant and
+                set(candidates) == ({chosen} if grant else set()), "Wrong execution grant after decision")
         call = None
         if case == "empty":
             answer = "No cards."
         elif case == "repeat":
-            require(not functions and not tools and board["dismiss_scope"] == {"already_closed": True},
+            require(not tools and "dismiss_scope" not in board and test.running[1] == "answer",
                     "Repeat could retarget a remaining card")
             answer = "Already closed."
         elif case == "deny":
@@ -126,24 +188,22 @@ class BoardHandler(checks.ContextHandler):
                 require(len(tools) == 2 and receipt["status"] == "committed" and
                         receipt["created_roots"] == 2, "Recipe setup rejected")
                 answer = "Cards ready."
-        elif choose:
-            require(set(functions) == {"canvas_dismiss"} and board["dismiss_scope"]["mode"] == "choose_one",
-                    "Expected only the semantic dismissal tool")
+        elif grant:
+            target = candidates[chosen]
+            require(set(functions) == {"canvas_dismiss"} and board["dismiss_targets"] == [target],
+                    "Only the decided window can be closed")
             schema = functions["canvas_dismiss"]["parameters"]
             targets = schema["properties"]["targets"]
-            refs = set(candidates.values())
-            require(schema["required"] == ["targets"] and targets["minItems"] == targets["maxItems"] == 1
-                    and set(targets["items"]["enum"]) == refs and len(refs) == 2
-                    and test.recipe_refs.isdisjoint(refs), "Invalid or reused recipe references")
-            test.recipe_refs.update(refs)
-            # Choose by the public Chinese heading, never by order or focus.
-            target = candidates[RECIPE_TITLE]
+            require(targets["minItems"] == targets["maxItems"] == 1 and targets["items"]["enum"] == [target]
+                    and target not in test.recipe_refs, "Invalid or reused execution references")
+            test.recipe_refs.add(target)
             if case == "forged":
                 test.stale_ref = target
                 target += "_forged"
             elif case == "stale":
                 target = test.stale_ref
-            selected = [target, candidates["Memo"]] if case == "multiple" else [target]
+            # A decision candidate was visible, but never selected for execution.
+            selected = [target, test.memo_ref] if case == "multiple" else [target]
             call = "canvas_dismiss", {"targets": selected}
         else:
             receipt = json.loads(tools[0]["content"])
@@ -152,7 +212,7 @@ class BoardHandler(checks.ContextHandler):
             if closed:
                 require(receipt["status"] == "committed" and board["dismissal"] == "verified"
                         and board["dismissed_count"] == 1, "Recipe removal was not verified")
-                answer = "Recipe closed."
+                answer = "Memo closed." if note_closed else "Recipe closed."
             else:
                 require(receipt["status"] == "rejected" and "dismissal" not in board,
                         "Invalid semantic dismissal was accepted")
@@ -171,22 +231,21 @@ class BoardHandler(checks.ContextHandler):
         board = ctx["board"]
         if prompt == REMOVE_IT:
             windows = board["windows"]
-            scope = board["dismiss_scope"]
             require(not tools and ctx["phase"] == "initial" and board["revision"] == test.edit_revision,
                     "Stale pointer context")
             require(len(windows) == 3 and {w["role"]: w["bounds"] for w in windows} ==
                     {"browser": test.orbit_bounds, "clock": EDIT_CLOCK, "content": EDIT_CARD},
                     "Missing windows after focus change")
             if not test.events:
-                require(not request.get("tools") and scope["ambiguous"] and not scope["matched"] and
+                require(test.running[1] == "answer" and "dismiss_scope" not in board and
                         "dismiss_targets" not in board and not any(
                             w.get("selected") or w.get("dismissible") or "dismiss_ref" in w for w in windows),
                         "Orbit click left a native selection or dismissal grant")
                 answer = "Which window?"
             else:
                 card = next(w for w in windows if w["role"] == "content")
-                require(test.events == [REMOVE_IT] and scope["matched"] == 1 and not scope["ambiguous"] and
-                        card["selected"] and card["dismissible"] and board["dismiss_targets"] == [card["dismiss_ref"]]
+                require(test.events == [REMOVE_IT] and card["dismissible"]
+                        and board["dismiss_targets"] == [card["dismiss_ref"]]
                         and [t["function"]["name"] for t in request["tools"]] == ["canvas_dismiss"],
                         "A click did not grant dismissal of the selected card alone")
                 # A grant is not a command. Leave the card for subsequent edit tests.
@@ -198,7 +257,7 @@ class BoardHandler(checks.ContextHandler):
             return
         question, step = test.edit_question, len(tools)
         dismiss = question == 3
-        calls = (2, 2, 3, 1)[question]
+        calls = EDIT_CALLS[question]
         final = step == calls
         require(prompt == EDIT_QUESTIONS[question] and step <= calls and ctx["coverage"] == "board"
                 and "layout" not in ctx and "task" not in ctx and
@@ -208,6 +267,9 @@ class BoardHandler(checks.ContextHandler):
         orbit = rows[tuple(test.orbit_bounds)]
         clock = rows[tuple(EDIT_CLOCK)]
         card = rows.get(tuple(EDIT_CARD))
+        expected = set() if dismiss or final else {tuple(box) for box in EDIT_TARGETS[question]}
+        require({box for box, row in rows.items() if row.get("edit_target") is True} == expected,
+                "Wrong edit target set or stale grant")
         require(board["revision"] == test.edit_revision + int(final) and
                 len(rows) == len(board["windows"]) == 3 - int(dismiss and final) and
                 orbit["title"] == "Orbit" and orbit["protected"] and not orbit.get("editable") and
@@ -268,7 +330,11 @@ class BoardHandler(checks.ContextHandler):
                     if question == 1:
                         test.previous_title = title
                 ops = []
-                if question != 1:
+                if question == 0 and step == 1:
+                    # The clock heading is visible and has a valid alias from
+                    # this inspection. This turn only selected the note.
+                    ops.append(dict(kind="patch", target=title, set=dict(text="Other")))
+                elif question != 1:
                     ops.append(dict(kind="patch", target=note["id"],
                                     set=dict(text="yo", style="strong") if not question else dict(text="hi")))
                 if question:
@@ -278,7 +344,7 @@ class BoardHandler(checks.ContextHandler):
                 if step == 2:
                     rejected = json.loads(tools[-1]["content"])
                     require(rejected["status"] == "rejected" and rejected["error"] == "invalid_or_stale_target",
-                            "Expired alias was not rejected")
+                            "Unselected root or expired alias was not rejected")
                 args = {k: inspect[k] for k in ("viewport_rev", "catalog_rev")}
                 args.update(base_rev=inspect["scene_rev"], ops=ops)
         test.events.append((question, step))
@@ -353,6 +419,16 @@ class BoardHandler(checks.ContextHandler):
         step = DISMISS_STEPS[len(test.events)]
         expected = {"deny": KEEP_CLOCKS, "inventory": INVENTORY}.get(step, DISMISS_CLOCKS)
         require(prompt == expected, "Unexpected dismissal question")
+        if step == "report":
+            require(ctx["phase"] == "final" and not tools and not request.get("tools")
+                    and len(request["messages"]) == 2 and "[AIOS receipt]" in request["messages"][0]["content"]
+                    and board["dismissal"] == "verified" and board["dismissed_count"] == 2
+                    and board["revision"] == test.dismiss_revision + 1, "Reporting regained tools or lost evidence")
+            test.events.append(step)
+            self.headers_for(200, "text/event-stream")
+            self.event({"content": "Both clocks closed."}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         final = step in ("rejected", "closed", "parallel-final")
         removed = step in ("closed", "empty", "parallel-final")
         require(ctx["coverage"] == "board" and "layout" not in ctx and "task" not in ctx and
@@ -412,7 +488,9 @@ class BoardHandler(checks.ContextHandler):
 
         test.events.append(step)
         self.headers_for(200, "text/event-stream")
-        if step == "parallel":
+        if step == "closed":
+            self.event({"content": "<｜｜DSML｜｜function_calls>"}, "stop")
+        elif step == "parallel":
             self.parallel("canvas_dismiss", PARALLEL_IDS, [{"targets": [ref]} for ref in targets])
         elif granted or prompt == KEEP_CLOCKS:
             # A provider ignoring the negation must fail before dispatch.
@@ -558,23 +636,14 @@ class BoardHandler(checks.ContextHandler):
             self.event({}, "tool_calls")
         self.wfile.write(b"data: [DONE]\n\n")
 
-    def respond(self, prompt, tools, request):
+    def execute(self, prompt, tools, request, ctx):
         if prompt not in (QUESTION, INVENTORY, DISMISS, DENY, ORBIT, PLAN, TOOLBAR, CLOCK,
                           DISMISS_CLOCKS, KEEP_CLOCKS, TWO_CLOCKS, REMOVE_IT, *EDIT_QUESTIONS,
-                          SHOW_RECIPE, REMOVE_RECIPE, KEEP_RECIPE):
-            return super().respond(prompt, tools, request)
+                          SHOW_RECIPE, REMOVE_RECIPE, KEEP_RECIPE, DISMISS_NOTE):
+            return super().execute(prompt, tools, request, ctx)
         test = self.server.fixture
         messages = request["messages"]
         system = messages[0]["content"]
-        tag = "[AIOS context] "
-        require(system.count(tag) == 1, "Expected a single projection")
-        block = system.split(tag)[1]
-        ctx = json.loads(block)
-        require(len(block.encode()) <= 1200 and ctx["snapshot"] not in test.snapshots,
-                "Stale or oversized projection")
-        test.snapshots.add(ctx["snapshot"])
-        require(all(word not in block for word in ("private-body", "timeA.", "https://", "http://")),
-                "Raw board content leaked")
         board = ctx["board"]
         require(board["complete"] and board["frame_ready"], "Unconfirmed window list")
         if test.recipe:
@@ -593,7 +662,7 @@ class BoardHandler(checks.ContextHandler):
             return self.toolbar(tools, request, board)
         if prompt == PLAN:
             require(request["response_format"]["type"] == "json_object", "Expected Orbit planning")
-            require(len(board["windows"]) == 3 and "Clock" not in block, "Wrong planner scope")
+            require(len(board["windows"]) == 3 and "Clock" not in str(board), "Wrong planner scope")
             require(any(w.get("title") == "Orbit" and w["role"] == "browser" for w in board["windows"]),
                     "Planner missing the browser")
             test.events.append("board")
@@ -601,8 +670,9 @@ class BoardHandler(checks.ContextHandler):
             self.event({"content": '{"ui":null,"open":null}'}, "stop")
             self.wfile.write(b"data: [DONE]\n\n")
             return
-        require("response_format" not in request and "board.windows" in system and
-                "Proactively illustrate" not in system, "Board question routed to layout planning")
+        require("response_format" not in request and
+                (test.running[1] != "answer" or "board.windows" in system),
+                "Board question routed to the wrong execution prompt")
         windows = {w["title"]: w for w in board["windows"] if "title" in w}
         unnamed = [w for w in board["windows"] if "title" not in w]
         require(len(unnamed) == int("Clock" in test.windows) and
@@ -696,8 +766,8 @@ class Console:
             time.sleep(.05)
         raise RuntimeError("Missing serial response " + repr(tokens) + repr(self.fixture.errors))
 
-    def command(self, line, *tokens):
-        data = self.wait(self.send(line), b"AIOS > ")
+    def command(self, line, *tokens, timeout=45):
+        data = self.wait(self.send(line), b"AIOS > ", timeout=timeout)
         for token in tokens:
             require(token.encode() in data, "Missing " + token + " " + repr(self.fixture.errors))
         return data
@@ -797,6 +867,12 @@ def check_recipe(console, monitor, fixture):
         require(inspect_canvas(run) == before and window_pixels(monitor, rgb, RECIPE_BOX) == card and
                 window_pixels(monitor, rgb, MEMO_BOX) == memo, "Rejected dismissal changed a window")
 
+    run("ask " + INVALID_CHOICE, "AI error: invalid_decision", "requests=1 tools=0")
+    run("ai status", "last_requests=1", "last_tools=0", "last_commits=0")
+    require(fixture.pending == (INVALID_CHOICE, "dismiss") and inspect_canvas(run) == before,
+            "A fabricated decision reached execution or changed the frame")
+    fixture.pending = None
+
     # Toggle the first step. At 8 px/VU the left end of its track turns blue.
     fixture.recipe_case = "close"
     offset = console.serial.offset()
@@ -819,10 +895,18 @@ def check_recipe(console, monitor, fixture):
             and window_pixels(monitor, rgb, MEMO_BOX) == memo, "Wrong window removed, repeated call or changed Memo")
     fixture.recipe_case = "repeat"
     run("ask " + REMOVE_RECIPE, "Already closed.", "AI done. tools=0")
-    run("ai status", "last_requests=1", "last_tools=0", "last_commits=0", "local_receipt=0")
+    run("ai status", "last_requests=2", "last_tools=0", "last_commits=0", "local_receipt=0")
     require(fixture.events[-1] == ("repeat", 0) and len(fixture.events) == 14 and not fixture.errors and
             inspect_canvas(run) == after and window_pixels(monitor, frame(monitor), MEMO_BOX) == memo,
             "Repeat changed Memo or Orbit")
+    # Express the intent without a legacy removal command or the English title.
+    fixture.recipe_case = "note"
+    run("ask " + DISMISS_NOTE, "[canvas_dismiss committed]", "Memo closed.", "AI done. tools=1")
+    run("ai status", "last_requests=3", "last_tools=1", "last_commits=1", "dismissal=verified")
+    empty = inspect_canvas(run)
+    require(empty["scene_rev"] == after["scene_rev"] + 1 and empty["browser"] == before["browser"] and
+            window_pixels(monitor, frame(monitor), MEMO_BOX) == window_pixels(monitor, blank, MEMO_BOX) and
+            fixture.events[-2:] == [("note", 0), ("note", 1)], "Cross-language decision missed the memo")
     run("ai orbit status", "actions=0", "document=0", "shown_document=0")
     run("ai off", "Key and history cleared.")
     run("ai status", "cloud=off key=missing")
@@ -846,7 +930,7 @@ def keyboard_dismiss(run, monitor, fixture, question, covered=None):
         require(not fixture.errors and time.monotonic() < end,
                 "Keyboard dismissal failed " + repr(fixture.errors))
         time.sleep(.1)
-    run("ai status", "last_requests=2", "last_tools=1", "last_commits=1",
+    run("ai status", "last_requests=3", "last_tools=1", "last_commits=1",
         "last_outcome=done", "local_receipt=0", "dismissed_count=1 dismissal=verified")
 
 
@@ -883,7 +967,7 @@ def check_edits(console, monitor, fixture):
     run("ai context status", "selected=0")
     fixture.edit_revision = scene["scene_rev"]
     run("ask " + REMOVE_IT, "Which window?", "AI done. tools=0")
-    run("ai status", "last_requests=1", "last_tools=0", "last_commits=0")
+    run("ai status", "last_requests=2", "last_tools=0", "last_commits=0")
     after = inspect_canvas(run)
     rgb = frame(monitor)
     require(fixture.events == [REMOVE_IT] and after["scene_rev"] == scene["scene_rev"] and
@@ -893,7 +977,7 @@ def check_edits(console, monitor, fixture):
     monitor.move(16, 16)  # Keep the software pointer outside the pixel sample.
     run("ai context status", "selected=" + selected.decode())
     run("ask " + REMOVE_IT, "No change.", "AI done. tools=0")
-    run("ai status", "last_requests=1", "last_tools=0", "last_commits=0")
+    run("ai status", "last_requests=2", "last_tools=0", "last_commits=0")
     require(fixture.events == [REMOVE_IT, REMOVE_IT], "Unexpected selection request count")
     require(inspect_canvas(run)["scene_rev"] == scene["scene_rev"], "Dismissal ran without a model call")
     require(pixels(frame(monitor), EDIT_CARD) == previous, "Selection changed the contents of the card")
@@ -908,14 +992,14 @@ def check_edits(console, monitor, fixture):
             # covers the note, but must not obscure it in the submitted frame.
             keyboard_dismiss(run, monitor, fixture, question, previous)
         else:
-            attempts = 1 + int(i == 2)
+            attempts = EDIT_CALLS[i] - 1
             response = run("ask " + question, "[canvas_inspect ok]", "[canvas_apply committed]",
                            "Edited.", f"AI done. tools={1+attempts}", "presentation=shown evidence=verified")
             require(response.count(b"[canvas_apply rejected]") == attempts-1 and
                     response.count(b"[canvas_apply committed]") == 1, "Repeated or partial edit")
-            run("ai status", f"last_requests={2+attempts}", f"last_applies={attempts}", "last_commits=1",
+            run("ai status", f"last_requests={3+attempts}", f"last_applies={attempts}", "last_commits=1",
                 f"presentation=shown evidence=verified matched={1+int(i == 2)}")
-        require(fixture.events[start:] == [(i, n) for n in range((3, 3, 4, 2)[i])],
+        require(fixture.events[start:] == [(i, n) for n in range(EDIT_CALLS[i]+1)],
                 "Wrong edit tool sequence")
         after = inspect_canvas(run)
         require(after["scene_rev"] == scene["scene_rev"] + 1 and after["browser"] == scene["browser"],
@@ -938,7 +1022,7 @@ def check_edits(console, monitor, fixture):
             "Native edit changed Orbit")
     run("ai off", "Key and history cleared.")
     run("ai status", "cloud=off key=missing")
-    require(not fixture.errors and len(fixture.events) == 14, "Unexpected edit traffic")
+    require(not fixture.errors and len(fixture.events) == 15, "Unexpected edit traffic")
 
 
 def check_dismiss_clocks(console, monitor, fixture):
@@ -975,7 +1059,7 @@ def check_dismiss_clocks(console, monitor, fixture):
     visible = titles(frame(monitor))
     require(all(a != b for a, b in zip(titles(blank), visible)), "Missing initial window pixels")
     run("ask " + DISMISS_CLOCKS, "[canvas_dismiss rejected]", "Nothing was closed.", "AI done. tools=1")
-    run("ai status", "last_requests=2", "last_tools=1", "last_commits=0")
+    run("ai status", "last_requests=3", "last_tools=1", "last_commits=0")
     require(inspect_canvas(run) == before and titles(frame(monitor)) == visible, "Rejected batch changed the scene")
 
     # Both windows must still accept pointer capture after the forged last target.
@@ -991,7 +1075,8 @@ def check_dismiss_clocks(console, monitor, fixture):
         reply = run("ask " + DISMISS_CLOCKS, "[canvas_dismiss committed]", "Both clocks closed.",
                     f"AI done. tools={calls}")
         require(reply.count(b"[canvas_dismiss committed]") == 1, "Repeated batch execution")
-        run("ai status", "last_requests=2", f"last_tools={calls}", "last_applies=1", "last_commits=1")
+        run("ai status", "last_requests=4" if calls == 1 else "last_requests=3",
+            f"last_tools={calls}", "last_applies=1", "last_commits=1", "local_receipt=0")
         after = inspect_canvas(run)
         require(after["scene_rev"] == fixture.dismiss_revision + 1 and after["browser"] == scene["browser"]
                 and titles(frame(monitor)) == [visible[0], *titles(blank)[1:]], "Partial dismissal or changed recipe")
@@ -1013,7 +1098,7 @@ def check_dismiss_clocks(console, monitor, fixture):
                 "Two clocks ready.", "AI done. tools=3", "presentation=shown evidence=verified")
     require(reply.count(b"[canvas_inspect ok]") == reply.count(b"[canvas_apply committed]") == 1,
             "Repeated inspection or creation")
-    run("ai status", "last_requests=3", "last_tools=3", "last_applies=1", "last_commits=1",
+    run("ai status", "last_requests=4", "last_tools=3", "last_applies=1", "last_commits=1",
         "last_apply=committed", "presentation=shown evidence=verified matched=2")
     created = inspect_canvas(run)
     # Larger serial inspections replace ai_nodes with counts and up to three root boxes.
@@ -1127,7 +1212,7 @@ def check_clock(console, monitor, fixture):
     if repair:
         require(response.count(CLOCK_REPLY.encode()) == 1 and b"[canvas_apply rejected]" not in response,
                 "Malformed tool reached dispatch or final clock reply was lost")
-    run("ai status", "last_issue=" + fixture.clock_case, "last_requests=4",
+    run("ai status", "last_issue=" + fixture.clock_case, "last_requests=5",
         "last_tools=2" if repair else "last_tools=3", "last_applies=1" if repair else "last_applies=2",
         "last_commits=1", "last_apply=committed", f"resumed={int(repair)}", f"local_receipt={int(not repair)}")
     after = inspect_canvas(run)
@@ -1180,8 +1265,7 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False):
         fixture.dismiss = dismiss
         fixture.edit = edit
         fixture.recipe = recipe
-        fixture.snapshots = set()
-        fixture.release = threading.Event()
+        checks.prepare_context(fixture)
         checks.cloud.canvas.ROOTFS = vm.verify(arch, orbit=True) / "rootfs.cpio.gz"
         initrd = checks.cloud.test_initrd(Path(tmp), fixture.ca)
         with guest(arch, "WA", initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
@@ -1204,8 +1288,12 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False):
                 check_clock(console, monitor, fixture)
             else:
                 board(console, monitor, fixture)
+            decisions = 10 if recipe else 6 if edit else 7 if dismiss else 1 if clock else 30
+            require(fixture.pending is None and len(fixture.decisions) == decisions and
+                    len(fixture.snapshots) == decisions + len(fixture.events),
+                    "Skipped or repeated decision or execution request")
     if recipe:
-        print("PASS", arch, "WA mock HTTPS, semantic recipe removal after local switch interaction")
+        print("PASS", arch, "WA mock HTTPS, multilingual dismissal, invalid decision, local switch and keyboard")
     elif edit:
         print("PASS", arch, "WA mock HTTPS, Orbit deselection, dragged text and clock edits, stale alias, batch and removal")
     elif dismiss:
@@ -1213,7 +1301,7 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False):
     elif clock:
         print("PASS", arch, "WA mock HTTPS,", clock, "recovery, live clock ticks, no replay or navigation")
     else:
-        print("PASS", arch, "WA HTTPS, 18 board and 7 toolbar requests, verified dismissal and relayout")
+        print("PASS", arch, "WA mock HTTPS, 30 decisions and 35 execution requests, dismissal and relayout")
 
 
 def test(arch, clock_only=False, dismiss_only=False, edit_only=False, recipe_only=False):

@@ -53,11 +53,11 @@ Json tools(Presentation mode=Presentation::Automatic);
 Json parseArguments(const std::string& bytes, size_t limit=maxToolArguments);
 Json combineOperations(const Json& calls);
 Presentation presentation(const demo::Workbench&, std::string question);
+// Renderer and verification requirements for a validated model decision.
 struct Intent {
     bool textOnly=false, review=false, precise=false, effect=false;
     demo::TimeDisplay time=demo::TimeDisplay::None;
 };
-Intent intent(const demo::Workbench&,std::string question);
 std::string adaptivePrompt(const Intent&);
 std::string systemPrompt(Presentation mode=Presentation::Automatic);
 

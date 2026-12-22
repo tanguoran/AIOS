@@ -21,8 +21,10 @@ std::string bridgeDomain();
 std::string bridgeHeaderNotice();
 std::string prepareOrbit(std::string& user);
 void discardOrbit();
-bool layoutRequested();
-std::string bindingContract(const std::string& user, bool* controlsOnly=nullptr);
+// Discovery is read-only. Only the action selected by the agent may start a plan.
+std::string availableNavigation();
+bool offerLayout();
+std::string bindingContract(bool controlsOnly,const std::string& hostname={});
 std::string installBinding(const std::string& json, bool& navigated);
 std::string installLayout(const std::string& args);
 bool layoutPresented();

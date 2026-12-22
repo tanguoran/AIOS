@@ -5,16 +5,18 @@ from pathlib import Path
 import tempfile
 import threading
 
-from cloud_fixture import Fixture, Handler, require
+from cloud_fixture import Fixture, require
 
 
-spec = importlib.util.spec_from_file_location("cloud_test", Path(__file__).with_name("test-cloud.py"))
-cloud = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cloud)
+spec = importlib.util.spec_from_file_location("context_guest", Path(__file__).with_name("test-context-guest.py"))
+checks = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checks)
+cloud = checks.cloud
 
 TIME, INSPECT = "system_time", "canvas_inspect"
 RESUME = "[recovery=resume detail=missing_done]"
-# One entry per HTTP request. A cut always closes TLS cleanly after finish_reason.
+# Each question starts with one decision. The entries below cover execution
+# requests only. A cut closes TLS cleanly after finish_reason.
 CASES = {
     "repair": ("read", "cut", "answer"),
     "duplicate": ("read", "cut", "replay"),
@@ -29,10 +31,13 @@ CASES = {
 }
 
 
-class RecoveryHandler(Handler):
-    def respond(self, prompt, tools, request):
-        fixture = self.server.fixture
+class RecoveryHandler(checks.ContextHandler):
+    def decide(self, prompt, projection):
         require(prompt in CASES, "Unexpected question or extra user message")
+        return {"action": "inspect"}
+
+    def execute(self, prompt, tools, request, projection):
+        fixture = self.server.fixture
         sequence = CASES[prompt]
         stage = fixture.events.count(prompt)
         require(stage < len(sequence), "Unexpected extra request")
@@ -41,14 +46,14 @@ class RecoveryHandler(Handler):
         messages = request["messages"]
         require(messages[0]["role"] == "system", "Missing system prompt")
         recovering = any(s in ("cut", "markup") for s in sequence[:stage])
+        phase = "recovery" if recovering else "tool" if stage else "initial"
+        require(projection["phase"] == phase, "Unexpected phase or repeated decision during recovery")
         require(messages[0]["content"].count("[AIOS recovery]") == int(recovering),
                 "Missing or leaked recovery instruction")
         names = {t["function"]["name"] for t in request.get("tools", [])}
         if recovering:
             require(messages[1:] == fixture.before_cut, "Recovery changed history or receipts")
             require("system_status" not in names, "Recovery advertised a privileged tool")
-        else:
-            require({"system_status", TIME, INSPECT} <= names, "Tool restriction leaked into a new turn")
         # A second inference can only refer to the original tool and its exact receipt.
         previous = sequence[0] if stage else None
         name = {"read": TIME, "large": INSPECT}.get(previous)
@@ -112,9 +117,9 @@ def exercise(serial, fixture):
     run("ai on", "Cloud on:", endpoint)
     for prompt, end in (
         ("repair", "AI done. tools=1"),
-        ("duplicate", "AI error: replay_blocked requests=3 tools=1"),
-        ("mixed", "AI error: replay_blocked requests=3 tools=1"),
-        ("exhausted", "AI error: protocol http=200 detail=missing_done requests=3 tools=1"),
+        ("duplicate", "AI error: replay_blocked requests=4 tools=1"),
+        ("mixed", "AI error: replay_blocked requests=4 tools=1"),
+        ("exhausted", "AI error: protocol http=200 detail=missing_done requests=4 tools=1"),
     ):
         reply = run("ask " + prompt, "[system_time ok]", RESUME, end)
         if reply.count(b"[system_time ok]") != 1 or reply.count(RESUME.encode()) != 1:
@@ -122,7 +127,8 @@ def exercise(serial, fixture):
         if b"[canvas_inspect " in reply:
             raise RuntimeError("Unexpected execution before replay rejection")
         if prompt == "repair":
-            run("ai status", "last_issue=missing_done", "last_requests=3", "last_tools=1",
+            run("ai status", "last_issue=missing_done", "last_requests=4", "last_tools=1",
+                "action=inspect", "decisions=1",
                 "last_commits=0", "resumed=1", "local_receipt=0", "last_outcome=done")
         if prompt in ("duplicate", "mixed"):
             run("ai status", "last_issue=missing_done", "last_outcome=replay_blocked",
@@ -132,22 +138,25 @@ def exercise(serial, fixture):
     if reply.count(b"[system_time ok]") != 1 or b"DSML" in reply:
         raise RuntimeError("Markup leaked or the successful operation was replayed")
     run("ask partial", "Already visible.", "AI error: protocol http=200 detail=missing_done",
-        "requests=1 tools=0")
-    run("ask denied", "AI error: http http=401", "requests=1 tools=0")
+        "requests=2 tools=0")
+    run("ask denied", "AI error: http http=401", "requests=2 tools=0")
     serial.wait(serial.send("ask cancel"), RESUME.encode(), b"Waiting.")
     try:
         run("ai cancel", "AI cancelled.", timeout=4)
     finally:
         fixture.cancelled.set()
     run("ask fresh", "[canvas_inspect ok]", "Finished.", "AI done. tools=1")
-    run("ai status", "last_issue=none", "last_requests=2", "last_tools=1", "resumed=0")
+    run("ai status", "last_issue=none", "last_requests=3", "last_tools=1", "resumed=0",
+        "action=inspect", "decisions=1", "last_commits=0")
     run("ai off", "Cloud off. Key and history cleared.")
     if b"last_issue=" in run("ai status", "cloud=off key=missing", "turns=0 share=off"):
         raise RuntimeError("Recovery diagnostics survived session revocation")
     expected = [prompt for prompt, sequence in CASES.items() for _ in sequence]
-    if fixture.errors or fixture.events != expected:
+    if (fixture.errors or fixture.events != expected or fixture.pending is not None or
+            fixture.decisions != [(prompt, "inspect") for prompt in CASES] or
+            len(fixture.snapshots) != len(expected) + len(CASES)):
         raise RuntimeError(f"Unexpected HTTPS trace {fixture.events!r}, errors {fixture.errors!r}")
-    print(f"PASS {len(expected)} local HTTPS requests, once-only recovery and 32 KiB read-only call")
+    print(f"PASS {len(CASES)} decisions, {len(expected)} execution requests, once-only recovery and 32 KiB read-only call")
 
 
 def main():
@@ -156,6 +165,7 @@ def main():
         directory = Path(tmp)
         with Fixture(directory) as fixture:
             fixture.http.RequestHandlerClass = RecoveryHandler
+            checks.prepare_context(fixture)
             fixture.cancelled = threading.Event()
             with cloud.launch(directory, fixture) as vm:
                 serial = cloud.Serial(vm, fixture)
