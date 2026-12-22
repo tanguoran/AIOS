@@ -1,7 +1,7 @@
 #pragma once
 
 #include "api.hpp"
-#include "viewport_scene.hpp"
+#include "native_binding.hpp"
 #include <array>
 
 namespace orbit {
@@ -9,24 +9,21 @@ namespace orbit {
 // An action can occur at most once in a compiled scene. The address field
 // and its Go button share a single submit route and one local draft.
 enum class Part { None, Back, Forward, Reload, Stop, Home, Address, Go, Page, Start };
-enum class Edge { Top, Bottom, Left, Right };
 
+const canvas::native::Catalog& catalog();
+const std::string& portId(Part part);
+Part resolve(const std::string& id);
 struct Controls {
+    canvas::native::Plan plan;
     std::vector<Part> order;
-    Edge edge = Edge::Top;
     bool compact = false;
     bool free = false;
     bool custom = false, prefab = false;
-    canvas::scene::Viewport viewport;
-    std::string background="neutral";
-    std::vector<canvas::scene::Node> panels;
-    std::array<canvas::scene::Style,10> styles{};
-    // Only allowlisted bindings, geometry and enums. No editable values.
+    // Validated layout metadata only, excluding all editor and surface state.
     std::string declaration;
     // Local design boxes for A. Only the external experiment uses absolute
     // Canvas VU with a trusted outer frame included in the page box.
     std::array<canvas::Rect, 10> boxes{};
-    bool vertical() const { return edge == Edge::Left || edge == Edge::Right; }
 };
 
 struct Layout {
@@ -40,10 +37,11 @@ struct Layout {
 
 // These contracts never contain a page URL or an execution credential.
 std::string schema(char mode);
-std::string sceneParameters();
+std::string sceneParameters(char mode='A');
 inline constexpr canvas::scene::Viewport minimumViewport{700,480};
 bool compileControls(char mode, const std::string& json, Controls& plan, std::string& error,
-                     canvas::scene::Viewport minimum=minimumViewport);
-Layout placeControls(const Controls& plan, int width, int height, bool busy);
+                     canvas::scene::Viewport minimum=minimumViewport,
+                     canvas::native::Json* diagnostic=nullptr);
+
 
 } // namespace orbit

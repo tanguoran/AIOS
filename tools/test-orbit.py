@@ -87,7 +87,7 @@ def chord(monitor, modifier, key):
             monitor.key(key)
 
 
-def exercise(vm, monitor):
+def exercise(vm, monitor, *, first_page_timeout=25):
     def offset():
         return canvas.SERIAL.stat().st_size
 
@@ -119,7 +119,7 @@ def exercise(vm, monitor):
     start = offset()
     monitor.click(484, 492)
     canvas.expect(vm,b"op=navigate",start)
-    first = capture("02-overview",page_visible,25)
+    first = capture("02-overview",page_visible,first_page_timeout)
     canvas.expect(vm,b"Orbit C frame=",start)
     print("PASS web service frame composited into Orbit and the canvas",flush=True)
 

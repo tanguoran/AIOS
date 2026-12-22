@@ -3,23 +3,6 @@
 
 namespace orbit {
 namespace {
-// Stable Linux evdev input codes, also used by the macOS host tests.
-enum Key {
-    Escape = 1, Backspace = 14, Tab = 15, Enter = 28, R = 19, A = 30, L = 38,
-    Space = 57, F5 = 63, F6 = 64, NumEnter = 96, Home = 102, Left = 105, Right = 106,
-    End = 107, Delete = 111
-};
-enum Modifier { Shift = 1, Ctrl = 2, Alt = 4 };
-
-char printable(int key, bool shift) {
-    if (key >= 2 && key <= 13) return (shift ? "!@#$%^&*()_+" : "1234567890-=")[key-2];
-    if (key >= 16 && key <= 27) return (shift ? "QWERTYUIOP{}" : "qwertyuiop[]")[key-16];
-    if (key >= 30 && key <= 41) return (shift ? "ASDFGHJKL:\"~" : "asdfghjkl;'\x60")[key-30];
-    if (key >= 43 && key <= 53) return (shift ? "|ZXCVBNM<>?" : "\\zxcvbnm,./")[key-43];
-    if (key == Space) return ' ';
-    return 0;
-}
-
 bool visibleAddress(const std::string& url) {
     return std::all_of(url.begin(), url.end(), [](unsigned char c) { return c > 32 && c < 127; });
 }
@@ -69,426 +52,279 @@ const char* webDestinationIssue(std::string& text) {
     }
     return publicAddressIssue(text);
 }
+struct Notice {
+    const char* title;
+    const char* brief;
+    const char* hint;
+};
+
+// Only fixed local strings may appear in browser chrome.
+Notice describe(const std::string& code) {
+    if (code == "popup") return {"Pop-up blocked","No pop-up","Open the link in this tab."};
+    if (code == "method") return {"Method blocked","GET only","Only GET requests are allowed."};
+    if (code == "scheme") return {"HTTPS required","Use HTTPS","Use an https:// address."};
+    if (code == "host") return {"Public domain required","Bad domain","Enter a public site name."};
+    if (code == "port") return {"Only port 443 allowed","Port 443","Remove the port or use 443."};
+    if (code == "forbidden") return {"HTTP 403 Forbidden","HTTP 403","Access was refused."};
+    if (code == "invalid_url") return {"Invalid address","Bad URL","Check the address and try again."};
+    if (code == "too_long") return {"Address is too long","Too long","Shorten the address."};
+    if (code == "local_url") return {"Enter an HTTP or HTTPS address","Bad URL","Check the address."};
+    if (code == "denied") return {"Permission denied","Denied","Orbit could not get permission."};
+    if (code == "policy") return {"Navigation blocked","Policy","This navigation is not allowed."};
+    if (code == "network") return {"Connection failed","Network","Check the network or try again."};
+    if (code == "unsupported") return {"Unsupported response","Format","Orbit cannot display this response."};
+    if (code == "tls") return {"Certificate error","TLS error","Orbit could not verify this site."};
+    if (code == "http") return {"HTTP error","HTTP","The site returned an error."};
+    if (code == "process") return {"Service unavailable","Service","Restart the browser."};
+    if (code == "renderer") return {"Rendering failed","Renderer","Try reloading the page."};
+    return {"Unable to load","Load error","Try reloading the page."};
+}
+
+
 } // namespace
 
-bool Browser::configure(char mode, const std::string& json, std::string& error, bool publicWeb) {
-    publicWeb = publicWeb || mode == 'W';
-    if ((publicWeb && mode == 'C') || (mode_ && (mode != mode_ || publicWeb != publicWeb_))) {
-        error = "separate_session_required";
+namespace native=canvas::native;
+Browser::Browser(){
+    ui_.resized=[this](const auto&,int w,int h){if(pageSize)pageSize(w,h);};
+    auto& input=ui_.interaction;
+    input.forward=[this](const auto&,const auto& event){if(pageInput)pageInput(event);};
+    input.activate=[this](const auto& id){activate(resolve(id));};
+    input.escape=[this](const auto&){
+        restoreAddress();
+        ui_.interaction.focus(ui_.view,hasFrame()?portId(Part::Page):"");
+    };
+    input.blur=[this](const auto&){
+        if(publicWeb_&&editor().edited&&!state_.url.empty())restoreAddress();
+    };
+    ui_.view.shortcuts={{38,2,portId(Part::Address)},{63,0,portId(Part::Reload)},
+        {19,2,portId(Part::Reload)},{105,4,portId(Part::Back)},{106,4,portId(Part::Forward)},
+        {102,4,portId(Part::Home)}};
+}
+bool Browser::configure(char mode,const std::string& json,std::string& error,bool publicWeb){
+    publicWeb=publicWeb||mode=='W';
+    if((publicWeb&&mode=='C')||(mode_&&(mode!=mode_||publicWeb!=publicWeb_))){
+        error="separate_session_required";
         return false;
     }
-    Controls updated;
-    if (!compileControls(mode == 'W' ? 'C' : mode, json, updated, error)) return false;
-    cancel(true);
-    if (updated.custom && !updated.boxes[size_t(Part::Address)].w) {
-        // No invisible editor or stale draft may survive an unbind. Merely
-        // moving or restyling the same input preserves its selection.
-        focus(Part::None);
-        restoreAddress();
-    }
-    plan_ = std::move(updated);
-    mode_ = mode;
-    publicWeb_ = publicWeb;
-    arrange();
+    Controls plan;
+    if(!compileControls(mode=='W'?'C':mode,json,plan,error))return false;
+    install(mode,plan,publicWeb);
     return true;
 }
-
-void Browser::bindExternal(const Controls& plan, const Layout& projected) {
-    const auto page = projected[Part::Page];
-    const auto old = pageRect();
-    cancel(true);
-    if (!projected[Part::Address].w) {
-        focus(Part::None);
-        restoreAddress();
-    }
-    mode_ = 'A';
-    publicWeb_ = true;
-    plan_ = plan;
-    layout_ = projected;
-    width_ = page.w;
-    height_ = page.h;
-    if (page.w != old.w || page.h != old.h) {
-        image_.clear();
-        if (pageSize) pageSize(page.w,page.h);
-    }
+void Browser::install(char mode,const Controls& plan,bool publicWeb){
+    mode_=mode;
+    publicWeb_=publicWeb;
+    ui_.install(catalog(),plan.plan,flags());
+    if(std::find(plan.order.begin(),plan.order.end(),Part::Address)==plan.order.end())restoreAddress();
+    refresh();
 }
-
-void Browser::drawExternal(canvas::Raster& r, canvas::Rect bounds) {
-    if (plan_.free && bounds.w == width_ && bounds.h == height_)
-        paintBar(r,bounds);
+void Browser::bindExternal(const Controls& plan,const Layout& layout){
+    mode_='A';
+    publicWeb_=true;
+    std::vector<native::Item> items;
+    auto append=[&](Part part){
+        auto item=catalog().port(portId(part))->item;
+        item.box=layout[part];
+        if(part!=Part::Page)item.skin=native::Skin::Floating;
+        items.push_back(std::move(item));
+    };
+    append(Part::Page);
+    for(auto p:plan.order)append(p);
+    ui_.installExternal(std::move(items));
+    if(!ui_.view.find(portId(Part::Address)))restoreAddress();
+    refresh();
 }
-
-void Browser::arrange() {
-    if (plan_.free) return; // Loading state changes availability, never model geometry.
-    auto previous = pageRect();
-    layout_ = placeControls(plan_, width_, height_, state_.busy);
-    auto page = pageRect();
-    if (page.w != previous.w || page.h != previous.h) {
-        image_.clear();
-        if (page.w && pageSize) pageSize(page.w, page.h);
-    }
-    if (page.w && (mode_ == 'C' || mode_ == 'W'))
-        layout_[Part::Start] = {page.cx() - 88, page.cy() + 44, 176, 40};
+void Browser::resize(int width,int height){
+    ui_.resize(width,height);
+    refresh();
 }
-
-void Browser::resize(int width, int height) {
-    if (plan_.free) return; // Only a validated projection can resize this surface.
-    if (width == width_ && height == height_) return;
-    cancel(true);
-    width_ = std::clamp(width, 0, 4096);
-    height_ = std::clamp(height, 0, 4096);
-    arrange();
+native::Flags Browser::flags()const{
+    native::Flags f{state_.busy?"busy":"idle"};
+    if(state_.canBack)f.insert("canBack");
+    if(state_.canForward)f.insert("canForward");
+    if(state_.url.empty()&&state_.error.empty()&&!state_.busy&&!hasFrame())f.insert("empty");
+    return f;
 }
-
-void Browser::sendPage(Input event) {
-    auto page = pageRect();
-    if (event.type == Input::Move || event.type == Input::Down ||
-        event.type == Input::Up || event.type == Input::Wheel) {
-        event.x -= page.x;
-        event.y -= page.y;
-    }
-    if (pageInput) pageInput(event);
-}
-
-void Browser::focus(Part target) {
-    // Returning to a public document must also restore its trusted address.
-    // The Go button takes focus on pointer-down, before reading the draft.
-    if (publicWeb_ && edited_ && !state_.url.empty() &&
-        target != Part::Address && target != Part::Go) restoreAddress();
-    bool next = target == Part::Page && hasFrame();
-    focused_ = target;
-    if (next == pageFocused_) return;
-    if (!next)
-        for (auto& owner : keys_)
-            if (owner == Page) owner = Local;
-    pageFocused_ = next;
-    sendPage({Input::Focus, 0, 0, next ? 1 : 0});
-}
-
-void Browser::cancel(bool relayout) {
-    if (pageFocused_ || held_ == Part::Page) sendPage({Input::Cancel});
-    // Replacing a toolbar cancels gestures, never submits or discards an
-    // address being edited. Actual focus loss restores the committed origin.
-    if (!(relayout && publicWeb_ && focused_ == Part::Address)) focus(Part::None);
-    stops_.clear();
-    hover_ = held_ = Part::None;
-    dragging_ = false;
-    keys_.fill(Free);
-}
-
-void Browser::restoreAddress() {
-    const auto& url = state_.url;
-    draft_ = url.size() <= addressLimit && visibleAddress(url) ? url : std::string{};
-    caret_ = anchor_ = draft_.size();
+void Browser::restoreAddress(){
+    auto& e=editor();
+    e.draft=state_.url.size()<=addressLimit&&visibleAddress(state_.url)?state_.url:std::string{};
+    e.caret=e.anchor=e.draft.size();
+    e.overflow=e.edited=false;
+    e.stops.clear();
     editError_.clear();
-    edited_ = false;
-    if (publicWeb_) submitted_ = revision_;
-    stops_.clear();
+    if(publicWeb_)e.submitted=e.revision;
+}
+void Browser::state(const State& next){
+    if(!ready())return;
+    const bool committed=next.url!=state_.url;
+    const bool busyChanged=next.busy!=state_.busy;
+    state_=next;
+    if(committed)ui_.frame(portId(Part::Page),nullptr,0,0);
+    auto& e=editor();
+    const bool settled=publicWeb_&&!next.busy&&(busyChanged||!next.error.empty());
+    if(committed||settled)stopRequested_=false;
+    if((committed||settled)&&(!e.edited||e.revision==e.submitted)){
+        if(settled&&next.url.empty()&&!next.error.empty()&&!e.draft.empty())++e.revision;
+        else{restoreAddress();e.submitted=e.revision;}
+    }
+    if(busyChanged){
+        if(next.busy)ui_.view.shortcuts.push_back({1,0,portId(Part::Stop)});
+        else ui_.view.shortcuts.pop_back();
+        if(ui_.view.held!=portId(Part::Page))ui_.view.held.clear();
+        ui_.view.hover.clear();
+    }
+    ui_.observe(flags());
+    refresh();
+}
+void Browser::frame(const uint32_t* pixels,int w,int h){
+    if(!ready())return;
+    const bool before=hasFrame();
+    ui_.frame(portId(Part::Page),pixels,w,h);
+    if(before!=hasFrame()){
+        ui_.observe(flags());
+        refresh();
+    }
+}
+void Browser::draw(canvas::Raster& r,canvas::Rect bounds){ui_.draw(r,bounds);}
+void Browser::drawExternal(canvas::Raster& r,canvas::Rect bounds){ui_.draw(r,bounds,true);}
+std::string Browser::headerNotice()const{
+    if(ui_.view.find(portId(Part::Address))||!hasFrame()||state_.error.empty())return {};
+    return describe(state_.error).brief;
 }
 
-void Browser::state(const State& next) {
-    if (!ready()) return;
-    bool committed = next.url != state_.url;
-    bool busyChanged = next.busy != state_.busy;
-    state_ = next;
-    if (committed) frame(nullptr, 0, 0);
-    // A failed provisional navigation or stop can leave the previous page in
-    // place. Do not label that page with the failed destination or erase an
-    // edit the user began while the request was in flight.
-    const bool settled = publicWeb_ && !next.busy && (busyChanged || !next.error.empty());
-    if (committed || settled) stopRequested_ = false;
-    if ((committed || settled) && (!edited_ || submitted_ == revision_)) {
-        if (settled && next.url.empty() && !next.error.empty() && !draft_.empty()) {
-            ++revision_; // Keep the first failed address editable for an explicit retry.
-        } else {
-            restoreAddress();
-            submitted_ = revision_;
+// Publish semantic values, never coordinates or pixels for app controls.
+void Browser::refresh(){
+    auto& v=ui_.view;
+    const auto& e=editor();
+    const bool input=v.find(portId(Part::Address))!=nullptr;
+    const bool empty=!hasFrame()&&state_.url.empty()&&!state_.busy&&state_.error.empty();
+    v.typeToFocus=publicWeb_&&empty&&input?portId(Part::Address):"";
+    for(auto& item:v.items){
+        switch(resolve(item.id)){
+        case Part::Go:
+            item.enabled=input&&!e.draft.empty()&&!e.overflow&&e.submitted!=e.revision;
+            break;
+        case Part::Back:item.enabled=state_.canBack;break;
+        case Part::Forward:item.enabled=state_.canForward;break;
+        case Part::Reload:item.enabled=!state_.busy&&!state_.url.empty();break;
+        case Part::Stop:item.enabled=state_.busy&&!stopRequested_;break;
+        case Part::Start:
+            item.enabled=empty;
+            item.label=publicWeb_?"www.kernel.org":"Open local site";
+            break;
+        case Part::Address:{
+            item.hint=publicWeb_?"Search DuckDuckGo or enter a web address":"Enter an address";
+            item.shortHint=publicWeb_?"Search or enter a URL":"Enter an address";
+            item.narrowHint="Address";
+            item.shortcut="Ctrl L";
+            item.warning.clear();
+            item.brief.clear();
+            item.status=publicWeb_&&state_.busy?(stopRequested_?"Stopping":"Loading"):"";
+            const bool fresh=publicWeb_&&v.focus==item.id&&e.edited&&e.revision!=e.submitted;
+            if(e.overflow||!editError_.empty()||(!state_.error.empty()&&!fresh)){
+                auto n=describe(e.overflow?"too_long":editError_.empty()?state_.error:editError_);
+                item.warning=n.title;
+                item.brief=n.brief;
+            }
+            break;
+        }
+        case Part::Page:{
+            item.enabled=hasFrame();
+            auto& f=v.surfaces[item.id];
+            if(item.enabled)break;
+            f.warning=!state_.error.empty();
+            f.waiting=state_.busy||!state_.url.empty();
+            f.icon=native::Symbol::Globe;
+            f.detail.clear();
+            if(f.warning){
+                auto notice=describe(state_.error);
+                f.title=notice.title;
+                f.subtitle=publicWeb_?notice.hint:"Check the address and try again.";
+            }else if(f.waiting){
+                f.title=state_.busy?(stopRequested_?"Stopping":"Loading"):"Waiting for page";
+                f.subtitle=state_.busy&&v.find(portId(Part::Stop))?"Press Esc to stop":"";
+            }else{
+                f.title="Orbit";
+                f.subtitle=!input?"No page open":publicWeb_?"Type to search or open an HTTPS site":
+                    "Press Ctrl L to enter a web address";
+                if(input&&!v.find(portId(Part::Start)))
+                    f.detail=publicWeb_?"Search with DuckDuckGo":std::string("Local site   ")+home;
+            }
+            break;
+        }
+        default:break;
         }
     }
-    if (busyChanged) {
-        if (held_ != Part::Page) held_ = Part::None;
-        hover_ = Part::None;
-        arrange();
-    }
 }
-
-void Browser::frame(const uint32_t* pixels, int width, int height) {
-    if (!ready()) return;
-    if (!pixels) {
-        if (pageFocused_ || held_ == Part::Page) sendPage({Input::Cancel});
-        if (pageFocused_) focus(Part::None);
-        held_ = hover_ = Part::None;
-        image_.clear();
-        return;
-    }
-    if (width != pageRect().w || height != pageRect().h || width <= 0 || height <= 0) return;
-    image_.assign(pixels, pixels + size_t(width) * height);
+bool Browser::input(const Input& event){
+    if(!ready())return false;
+    const auto rev=editor().revision;
+    const auto oldFocus=ui_.view.focus;
+    const bool changed=ui_.input(event);
+    if(rev!=editor().revision)editError_.clear();
+    if(changed&&(event.type!=Input::Move||oldFocus!=ui_.view.focus))refresh();
+    return changed;
 }
-
-bool Browser::startVisible() const {
-    return layout_[Part::Start].w && !hasFrame() && state_.url.empty() &&
-           state_.error.empty() && !state_.busy;
-}
-
-Part Browser::hit(int x, int y) const {
-    if (plan_.custom) {
-        // The last drawn control wins. Decorative panels have no hit regions.
-        for (auto it = plan_.order.rbegin(); it != plan_.order.rend(); ++it) {
-            const auto box = layout_[*it];
-            if (!box.contains(x,y)) continue;
-            const int radius = plan_.styles[size_t(*it)].radius(box);
-            const double dx = std::max(0.,radius-.5-std::min(x-box.x,box.x+box.w-1-x));
-            const double dy = std::max(0.,radius-.5-std::min(y-box.y,box.y+box.h-1-y));
-            if (dx*dx+dy*dy <= radius*radius) return *it;
-        }
-        return hasFrame() && pageRect().contains(x,y) ? Part::Page : Part::None;
-    }
-    if (startVisible() && layout_[Part::Start].contains(x, y)) return Part::Start;
-    auto part = layout_.hit(x, y);
-    if (part == Part::Page && !hasFrame()) return Part::None;
-    return part;
-}
-
-bool Browser::enabled(Part part) const {
-    if ((plan_.free || plan_.custom) && part == Part::Go && layout_[Part::Address].w)
-        return !draft_.empty() && submitted_ != revision_; // Enter works without a Go node.
-    if (part != Part::Start && !layout_[part].w) return false;
-    switch (part) {
-    case Part::Back: return state_.canBack;
-    case Part::Forward: return state_.canForward;
-    case Part::Reload: return !state_.busy && !state_.url.empty();
-    case Part::Stop: return state_.busy && !stopRequested_;
-    case Part::Home: return mode_ == 'C' || mode_ == 'W';
-    case Part::Start: return startVisible();
-    case Part::Go: return !draft_.empty() && submitted_ != revision_;
-    case Part::Page: return hasFrame();
-    default: return part == Part::Address;
-    }
-}
-
-void Browser::replaceDraft(const std::string& value) {
-    draft_ = value;
-    caret_ = anchor_ = draft_.size();
-    ++revision_;
-    edited_ = true;
-    stops_.clear();
+void Browser::replaceDraft(const std::string& value){
+    auto& e=editor();
+    e.draft=value;
+    e.caret=e.anchor=e.draft.size();
+    ++e.revision;
+    e.edited=true;
+    e.overflow=false;
+    e.stops.clear();
     editError_.clear();
 }
-
-void Browser::submit(const std::string& url) {
-    submitted_ = revision_;
-    stopRequested_ = false;
+void Browser::submit(const std::string& url){
+    editor().submitted=editor().revision;
+    stopRequested_=false;
     editError_.clear();
-    focus(Part::None);
-    command("navigate", url);
+    ui_.interaction.focus(ui_.view,{});
+    command("navigate",url);
 }
-
-void Browser::navigatePublic(const std::string& url) {
-    // Never turn a malformed intent into a search or use text from the user's
-    // draft. The session still performs its own permission and URL checks.
-    if (!publicWeb_ || (mode_ != 'A' && mode_ != 'B') || !command || !publicAddress(url)) return;
+void Browser::navigatePublic(const std::string& url){
+    if(!publicWeb_||(mode_!='A'&&mode_!='B')||!command||!publicAddress(url))return;
     replaceDraft(url);
     submit(url);
+    refresh();
 }
-
-void Browser::activate(Part part) {
-    if (!enabled(part) || !command) return;
-    switch (part) {
+void Browser::activate(Part part){
+    if(!command)return;
+    auto& e=editor();
+    switch(part){
     case Part::Home:
-    case Part::Start: {
-        const auto* target = publicWeb_ ? webHome : home;
-        if (draft_ != target) replaceDraft(target);
+    case Part::Start:{
+        const auto* target=publicWeb_?webHome:home;
+        if(e.draft!=target)replaceDraft(target);
         [[fallthrough]];
     }
-    case Part::Go: {
-        if (submitted_ == revision_) return;
-        auto url = draft_;
-        if (publicWeb_) {
-            if (!editError_.empty()) {
-                focus(Part::Address);
-                return; // Never submit a prefix after the draft exceeded its limit.
-            }
-            const char* issue = webDestinationIssue(url);
-            if (issue || url.size() > addressLimit) {
-                editError_ = url.size() > addressLimit ? "too_long" : issue;
-                focus(Part::Address);
+    case Part::Address:
+    case Part::Go:{
+        if(e.submitted==e.revision||e.draft.empty()||e.overflow)return;
+        auto url=e.draft;
+        if(publicWeb_){
+            const auto* issue=webDestinationIssue(url);
+            if(issue||url.size()>addressLimit){
+                editError_=url.size()>addressLimit?"too_long":issue;
+                ui_.interaction.focus(ui_.view,portId(Part::Address));
                 return;
             }
-        } else {
-            if (url.rfind("127.0.0.1:", 0) == 0) url = "http://" + url;
-            if (!visibleAddress(url) || (url.rfind("http://", 0) && url.rfind("https://", 0))) {
-                editError_ = "local_url";
-                focus(Part::Address);
+        }else{
+            if(url.rfind("127.0.0.1:",0)==0)url="http://"+url;
+            if(!visibleAddress(url)||(url.rfind("http://",0)&&url.rfind("https://",0))){
+                editError_="local_url";
+                ui_.interaction.focus(ui_.view,portId(Part::Address));
                 return;
             }
         }
-        // The runtime independently validates destinations and every redirect.
         submit(url);
         break;
     }
-    case Part::Back: command("back", {}); break;
-    case Part::Forward: command("forward", {}); break;
-    case Part::Reload: command("reload", {}); break;
-    case Part::Stop:
-        stopRequested_ = publicWeb_;
-        command("stop", {});
-        break;
-    default: break;
+    case Part::Back:command("back",{});break;
+    case Part::Forward:command("forward",{});break;
+    case Part::Reload:command("reload",{});break;
+    case Part::Stop:stopRequested_=publicWeb_;command("stop",{});break;
+    default:break;
     }
 }
-
-size_t Browser::indexAt(int x) const {
-    if (stops_.size() != draft_.size() + 1) return draft_.size();
-    for (size_t i = 0; i < draft_.size(); ++i)
-        if (x < (stops_[i] + stops_[i + 1]) / 2) return i;
-    return draft_.size();
-}
-
-void Browser::edit(const Input& event) {
-    const int key = event.value;
-    const bool shift = event.mods & Shift;
-    auto first = std::min(caret_, anchor_), last = std::max(caret_, anchor_);
-    if (key == Escape) {
-        restoreAddress();
-        focus(hasFrame() ? Part::Page : Part::None);
-        return;
-    }
-    if ((event.mods & Ctrl) && key == A) {
-        anchor_ = 0;
-        caret_ = draft_.size();
-        return;
-    }
-    if (key == Left || key == Right || key == Home || key == End) {
-        if (key == Home) caret_ = 0;
-        if (key == End) caret_ = draft_.size();
-        if (key == Left) caret_ = !shift && first != last ? first : (caret_ ? caret_-1 : 0);
-        if (key == Right) caret_ = !shift && first != last ? last : std::min(draft_.size(), caret_+1);
-        if (!shift) anchor_ = caret_;
-        return;
-    }
-    if (event.mods & (Ctrl | Alt)) return;
-    if (key == Enter || key == NumEnter) {
-        activate(Part::Go);
-        return;
-    }
-    char ch = printable(key, shift);
-    if (!ch && key != Backspace && key != Delete) return;
-    if (!ch && first == last) {
-        if (key == Backspace && first > 0) --first;
-        else if (key == Delete && last < draft_.size()) ++last;
-        else return;
-    }
-    if (ch && first == last && draft_.size() >= addressLimit) {
-        editError_ = "too_long";
-        return;
-    }
-    draft_.replace(first, last-first, ch ? 1 : 0, ch);
-    caret_ = anchor_ = first + (ch ? 1 : 0);
-    ++revision_;
-    edited_ = true;
-    editError_.clear();
-    stops_.clear();
-}
-
-void Browser::key(const Input& event) {
-    int key = event.value;
-    if (key < 0 || size_t(key) >= keys_.size()) return;
-    if (event.type == Input::KeyUp) {
-        if (keys_[key] == Page && pageFocused_) sendPage(event);
-        keys_[key] = Free;
-        return;
-    }
-    bool repeat = keys_[key] != Free || (event.mods & 8);
-    if (repeat && (keys_[key] == Free || ((keys_[key] == Page) != pageFocused_))) return;
-    if (repeat && (key == Enter || key == NumEnter || key == F5 || key == Escape ||
-        event.mods & (Ctrl | Alt) || (key == Space && !pageFocused_ && focused_ != Part::Address)))
-        return;
-    keys_[key] = Local;
-    if ((event.mods & Ctrl) && key == L && layout_[Part::Address].w) {
-        focus(Part::Address);
-        caret_ = draft_.size();
-        anchor_ = 0;
-    } else if (key == F5 || ((event.mods & Ctrl) && key == R)) activate(Part::Reload);
-    else if ((event.mods & Alt) && key == Left) activate(Part::Back);
-    else if ((event.mods & Alt) && key == Right) activate(Part::Forward);
-    else if ((event.mods & Alt) && key == Home) activate(Part::Home);
-    else if (key == Escape && focused_ != Part::Address && state_.busy) activate(Part::Stop);
-    // F6 returns from the document to custom controls even if the scene has
-    // no address bar. Ordinary Tab inside the document still belongs to WebKit.
-    else if (pageFocused_ && !(plan_.custom && key == F6)) {
-        keys_[key] = Page;
-        sendPage(event);
-    }
-    else if (key == Tab || (plan_.custom && key == F6)) {
-        auto parts = plan_.order;
-        if (startVisible()) parts.push_back(Part::Start);
-        if (hasFrame()) parts.push_back(Part::Page);
-        if (event.mods & Shift) std::reverse(parts.begin(), parts.end());
-        auto it = std::find(parts.begin(), parts.end(), focused_);
-        for (size_t n = 0; n < parts.size(); ++n) {
-            if (it == parts.end() || ++it == parts.end()) it = parts.begin();
-            if (enabled(*it)) { focus(*it); break; }
-        }
-    } else if (focused_ == Part::Address) edit(event);
-    else if (key == Enter || key == NumEnter || key == Space) activate(focused_);
-    else if (publicWeb_ && layout_[Part::Address].w && !hasFrame() && state_.url.empty() && !state_.busy &&
-             state_.error.empty() && focused_ == Part::None &&
-             !(event.mods & (Ctrl | Alt)) && printable(key,event.mods & Shift)) {
-        focus(Part::Address);
-        edit(event);
-    }
-}
-
-bool Browser::input(const Input& event) {
-    if (!ready() || !pageRect().w) return false;
-    if (event.type == Input::Cancel || (event.type == Input::Focus && !event.value)) {
-        cancel();
-        return true;
-    }
-    if (event.type == Input::KeyDown || event.type == Input::KeyUp) {
-        key(event);
-        return event.type == Input::KeyDown;
-    }
-    if (event.type == Input::Focus) return false;
-    auto previous = hover_;
-    const bool held = held_ != Part::None;
-    hover_ = hit(event.x, event.y);
-    if (previous == Part::Page && hover_ != Part::Page && held_ != Part::Page)
-        sendPage({Input::Cancel});
-    if (event.type == Input::Down) {
-        if (held_ != Part::None) cancel();
-        held_ = enabled(hover_) ? hover_ : Part::None;
-        if (held_ == Part::Address) {
-            bool select = focused_ != Part::Address;
-            caret_ = select ? draft_.size() : indexAt(event.x);
-            anchor_ = select ? 0 : caret_;
-            anchorX_ = event.x;
-            dragging_ = false;
-        }
-        focus(held_);
-        if (held_ == Part::Page) sendPage(event);
-    } else if (event.type == Input::Move) {
-        if (held_ == Part::Address) {
-            if (!dragging_ && std::abs(static_cast<long long>(event.x) - anchorX_) > 3) {
-                anchor_ = indexAt(anchorX_);
-                dragging_ = true;
-            }
-            if (dragging_) caret_ = indexAt(event.x);
-        } else if (held_ != Part::None && held_ != hover_) {
-            // A drag across the toolbar/content boundary cannot be completed
-            // as a click, even after re-entering the original region.
-            if (held_ == Part::Page) sendPage({Input::Cancel});
-            held_ = Part::None;
-        } else if (hover_ == Part::Page)
-            sendPage(event);
-    } else if (event.type == Input::Up) {
-        Part released = held_;
-        held_ = Part::None;
-        if (released == Part::Page && hover_ != Part::Page) sendPage({Input::Cancel});
-        else if (released == Part::Page) sendPage(event);
-        else if (released != Part::None && released == hover_) activate(released);
-    } else if (event.type == Input::Wheel && hover_ == Part::Page) sendPage(event);
-    return event.type != Input::Move || held || previous != hover_;
-}
-
 } // namespace orbit

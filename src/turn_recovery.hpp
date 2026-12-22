@@ -31,7 +31,7 @@ struct TurnRecovery {
 
     void receipt(const std::string& tag, const std::string& status) {
         used.insert(tag);
-        if (tag != "canvas_apply" && tag != "canvas_dismiss" && tag != "orbit_layout") return;
+        if (tag != "canvas_apply" && tag != "canvas_dismiss" && tag != "canvas_layout") return;
         if(!applies)firstApply=status;
         ++applies;
         lastApply = status;

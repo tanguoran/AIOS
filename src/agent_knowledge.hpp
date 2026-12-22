@@ -66,9 +66,9 @@ public:
         if(dismiss)add("canvas.dismiss",1,"Dismiss close remove 删除 关闭. Choose exactly the requested whole "
             "windows by ref, across tasks and languages. A batch is atomic. Stored data stays intact. "
             "Use an edit for a child of a window.");
-        if(layout)add("orbit.layout",1,"Orbit browser toolbar layout 浏览器 布局. "
-            "Browser UI styling, page view, address and buttons. In A compose local scene nodes or choose "
-            "the navigation prefab. B offers only its variants. Layout never navigates or changes website content.");
+        if(layout)add("canvas.layout",1,"Window layout 布局 样式 颜色 控件. Use canvas_layout to compose "
+            "the internal scene of the window marked layout_provider. Use its viewport_vu, displayed scene "
+            "and offered nodes or prefabs. A layout commit cannot execute application actions or read contents.");
         if(!navigation.empty())add("orbit.open",1,"Orbit browser navigation 打开 网站. Mode "+navigation+
             ". Only use the target of an explicit user request. Window titles are never destinations.");
     }

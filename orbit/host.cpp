@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include "bridge.hpp"
 #include "scene-view.hpp"
+#include "native_frame.hpp"
 #include "protocol_ui.hpp"
 #include "workspace.hpp"
 
@@ -23,8 +24,6 @@ constexpr cp::Box initial{2, 12, 117, 72};
 bool sameBox(cp::Box a, cp::Box b) {
     return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
 }
-constexpr canvas::RGB blue = 0x315eee, green = 0x128375, dim = 0x526781;
-constexpr canvas::RGB paper = 0xffffff, ink = 0x142440, line = 0xcfdae9;
 int snap(int value, int origin, int low, int high) {
     // Keep the original grid phase in the interior and allow flush edges.
     if (value <= low) return low;
@@ -41,18 +40,6 @@ cp::Box available(const demo::UI& ui, int x = 0, int y = workspace::top) {
     const int maxW = (surfaceMaxWidth + 2*px(ui,.5)) / ui.unit;
     const int maxH = (surfaceMaxHeight + px(ui,5) + px(ui,1)) / ui.unit;
     return {x, y, std::min(workspace::width-x, maxW), std::min(workspace::bottom-y, maxH)};
-}
-void compose(canvas::Raster& dst, Rect r, const uint32_t* src, int width, int height) {
-    if (!src || width < 1 || height < 1 || r.w < 1 || r.h < 1 ||
-        r.x < 0 || r.y < 0 || r.x > dst.W-r.w || r.y > dst.H-r.h) return;
-    // Resizing is a preview, and never changes the client's viewport until
-    // release. Use the same full rectangle for sampling and hit conversion.
-    for (int y = 0; y < r.h; ++y) {
-        const auto* from = src + (y * height / r.h) * width;
-        auto* to = dst.pixels.data() + (r.y + y) * dst.W + r.x;
-        if (width == r.w) std::copy_n(from, width, to);
-        else for (int x = 0; x < r.w; ++x) to[x] = from[x * width / r.w];
-    }
 }
 }
 
@@ -329,18 +316,8 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
 
 void Host::drawRestore(demo::UI& ui) {
     if (visible) return;
-    const auto r = staged.restore;
-    const auto u = [&](double n) { return px(ui,n); };
-    const bool hover = r.contains(ui.mx,ui.my);
-    const auto fill = hover ? 0xd6e6ff : 0xeaf2ff;
-    const int cy = r.cy(), x = r.x + u(2.6), radius = u(1);
-    ui.box({r.x+u(.4),r.y+u(.9),r.w-2*u(.4),r.h-2*u(.9)},fill,u(2.1));
-    ui.box({x-radius,cy-radius,2*radius,2*radius},blue,radius);
-    const int inner = u(.52);
-    ui.box({x-inner,cy-inner,2*inner,2*inner},fill,inner);
-    ui.text("Orbit",r.x+u(4.25),cy,u(1.75),0x204da7,0,true);
-    ui.text("F1",r.x+r.w-u(1.65),cy,u(1.55),dim,2);
-    ui.hits.push_back({r,"surface"});
+    canvas::native::FramePainter(ui).restore(staged.restore,"Orbit","F1");
+    ui.hits.push_back({staged.restore,"surface"});
 }
 
 void Host::draw(demo::UI& ui) {
@@ -348,82 +325,36 @@ void Host::draw(demo::UI& ui) {
     if (frame.w) bounds = frame;
     auto& l = staged = layout(ui);
     if (!visible) return;
-    const auto w = l.window;
-    auto u = [&](double n) { return px(ui,n); };
-    auto hover = [&](Rect r) { return r.contains(ui.mx,ui.my); };
-    ui.shade({w.x,w.y+u(1),w.w,w.h},u(3),34);
-    ui.box(w,focused ? 0x9dbaf9 : 0xb4c6dc,u(2));
-    ui.box({w.x+1,w.y+1,w.w-2,w.h-2},paper,u(1.9));
-    ui.hits.push_back({w,"surface"});
-    const Rect oldClip = ui.clip;
-    ui.clip = l.content;
-    ui.box(l.content,0xf1f5fc);
-    // This is the only application-provided region. Keep it below all trusted
-    // decoration, system controls, modal prompts and the compositor's cursor.
-    l.bridge = bridgeDraw(ui,l.content);
-    if (l.bridge) l.ready = bridgeReady() && capture != Capture::Resize;
-    else if (client.pixels()) {
-        compose(ui,l.content,client.pixels(),client.width(),client.height());
-        l.ready = client.ready() && client.width() == l.content.w && client.height() == l.content.h;
-    } else {
-        ui.text("Waiting for Orbit", l.content.cx(),l.content.cy(),u(2),dim,1);
-    }
-    ui.clip = oldClip;
-    auto headerY = w.y + u(2.5);
-    ui.line(w.x+2,l.content.y-1,w.x+w.w-3,l.content.y-1,line,1);
-    const int x = w.x+u(3);
-    ui.box({x-u(1.18),headerY-u(1.18),u(2.36),u(2.36)},blue,u(1.18));
-    ui.box({x-u(.66),headerY-u(.66),u(1.32),u(1.32)},paper,u(.66));
-    ui.text("Orbit",w.x+u(5.4),headerY,u(2.12),ink,0,true);
-    ui.line(w.x+u(13.7),headerY-u(.9),w.x+u(13.7),headerY+u(.9),line,1);
-    const int left=w.x+u(17.4), right=(l.scene?w.x+w.w:l.fit.x)-u(1);
-    int space=std::max(0,right-left);
-    if (l.bridge) {
-        const auto notice=bridgeHeaderNotice();
-        if (!notice.empty()) {
-            space=std::max(0,space-u(ui.textWidthVU(notice,1.65,true)+3));
-            ui.text(notice,right-u(1),headerY,u(1.65),0xb45121,2,true);
+    canvas::native::FramePainter painter(ui);
+    ui.hits.push_back({l.window,"surface"});
+    painter.window(l.window,l.content,focused,[&] {
+        l.bridge = bridgeDraw(ui,l.content);
+        if (l.bridge) {
+            l.ready = bridgeReady() && capture != Capture::Resize;
+        } else {
+            const auto* pixels = client.pixels();
+            painter.surface(l.content,pixels,client.width(),client.height(),"Waiting for Orbit");
+            l.ready = pixels && client.ready() && client.width()==l.content.w && client.height()==l.content.h;
         }
-    }
-    auto host=l.bridge?bridgeDomain():client.frameLabel();
-    const bool committed=online && (l.bridge?bridgeReady():client.ready()) && publicName(host);
-    ui.box({w.x+u(15.6),headerY-u(.39),u(.78),u(.78)},online&&!committed?blue:green,u(.39));
-    std::string label=online?"Web   |   Temporary session":"Local only   |   127.0.0.1:8777";
-    if(committed){
-        size_t limit=std::max(0,space/u(1.9)-10);
-        if(host.size()>limit)host="..."+host.substr(host.size()-limit);
-        label="HTTPS   |   "+host;
-    }
-    ui.clip={left,w.y,space,l.content.y-w.y};
-    ui.text(label,left,headerY,u(1.78),dim);
-    ui.clip=oldClip;
+    });
+
+    // Only this trusted adapter can decide which origin is safe to display.
+    const auto host = l.bridge ? bridgeDomain() : client.frameLabel();
+    const bool committed = online && (l.bridge ? bridgeReady() : client.ready()) && publicName(host);
+    const auto notice = l.bridge ? bridgeHeaderNotice() : std::string{};
+    painter.caption(l.window,l.content,l.fit,"Orbit",notice,online&&!committed,[&](int columns) {
+        if (!committed) return std::string(online ? "Web   |   Temporary session" : "Local only   |   127.0.0.1:8777");
+        const size_t limit = std::max(0,columns-10);
+        return "HTTPS   |   " + (host.size()>limit ? "..."+host.substr(host.size()-limit) : host);
+    });
     if (l.scene) {
-        // Only WebKit pixels are clipped to the page. Each independent control
-        // owns its displayed shape, never the space between it and the window.
         bridgeDrawWidgets(ui,l.content);
         for (auto box : bridgeWidgets()) {
             const auto r = ui.physical(box);
             ui.hits.push_back({r,"external",0,0,0,std::min({r.w/2,r.h/2,14})});
         }
-        return;
-    }
-    const int cy = l.fit.cy();
-    if (l.close.w && !l.bridge) {
-        if (hover(l.close)) ui.box(l.close,0xffeded,u(1));
-        int q = u(.65), x0 = l.close.cx();
-        for (int sign : {-1,1})
-            ui.line(x0-q,cy-q*sign,x0+q,cy+q*sign,hover(l.close) ? 0xbc3645 : dim,1.7);
-    }
-    if (hover(l.hide)) ui.box(l.hide,0xe9f0fd,u(1));
-    if (hover(l.fit)) ui.box(l.fit,0xe9f0fd,u(1));
-    ui.line(l.hide.cx()-u(.8),cy,l.hide.cx()+u(.8),cy,dim,1.8);
-    auto k = u(.74);
-    ui.box({l.fit.cx()-k,cy-k,2*k,2*k},dim,2);
-    ui.box({l.fit.cx()-k+2,cy-k+2,2*k-4,2*k-4},hover(l.fit)?0xe9f0fd:paper,1);
-    const int ex = w.x+w.w-u(.68), ey = w.y+w.h-u(.68);
-    for (int n = 1; n <= 3; ++n) {
-        int d = u(.56*n);
-        ui.line(ex-d,ey,ex,ey-d,hover(l.grip)?blue:dim,1.5);
+    } else {
+        painter.controls(l.window,l.fit,l.hide,l.bridge ? Rect{} : l.close,l.grip);
     }
 }
 

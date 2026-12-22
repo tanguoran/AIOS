@@ -182,7 +182,7 @@ def test(arch):
             extra.canvas.LOGS = serial.path.parent
             serial.wait("Orbit WPE started mode=C", timeout=150)
             serial.command("ai orbit status", "Orbit mode=C private=1")
-            orbit.exercise(console(serial), monitor)
+            orbit.exercise(console(serial), monitor, first_page_timeout=90)
             serial.wait("Orbit probe: private network and devices, isolated PID, "
                         "uid=1002 seccomp=2 no_new_privs=1", timeout=30)
             trial = Lifecycle(1)

@@ -8,6 +8,7 @@
 #include "context_engine.hpp"
 #include "presentation_plan.hpp"
 #include "agent_turn.hpp"
+#include "native_provider.hpp"
 
 #include <mutex>
 #include <pthread.h>
@@ -102,9 +103,14 @@ private:
     long long awaitFrameUntil=0;
     std::atomic_bool done{false},cancel{false};
     bool probing=false,share=false,granted=false,wipeAfterJoin=false;
+    // Identity only. Reacquire the attached provider before using it.
+    canvas::native::Provider* layoutOffer=nullptr;
+    canvas::native::Provider* canvasLayout() const;
+    void projectLayout(Json&) const;
+    bool layoutPresented() const;
+    Json applyCanvasLayout(const std::string&);
 #ifdef AIOS_ORBIT
-    bool orbitPlan=false,orbitLayout=false;
-    Json applyOrbitLayout(const std::string&);
+    bool orbitPlan=false;
 #endif
     Presentation mode=Presentation::Automatic;
     bool reviewPending=false,reviewed=false;

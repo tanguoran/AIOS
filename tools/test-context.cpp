@@ -108,7 +108,7 @@ void historyAndRecovery() {
     auto blocked=request(e,"text only",17);
     assert(e.allowMessages(blocked,17));
     auto controls=call;
-    controls["function"]["name"]="orbit_layout";
+    controls["function"]["name"]="canvas_layout";
     blocked.push_back({{"role","assistant"},{"tool_calls",Json::array({controls})}});
     blocked.push_back({{"role","tool"},{"tool_call_id","c1"},{"content","{}"}});
     assert(!e.allowMessages(blocked,17));

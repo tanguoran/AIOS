@@ -6,7 +6,7 @@ LIB := $(SYSROOT)/usr/lib/aarch64-linux-gnu
 PKG := PKG_CONFIG_LIBDIR=$(LIB)/pkgconfig:$(SYSROOT)/usr/share/pkgconfig PKG_CONFIG_SYSROOT_DIR=$(SYSROOT) $(LIB)/ld-linux-aarch64.so.1 --library-path $(LIB) $(SYSROOT)/usr/bin/pkgconf
 WPE := $(shell $(PKG) --cflags --libs wpe-webkit-2.0 wpe-platform-headless-2.0)
 HOST := protocol_main inference ai_tools conversation conversation_context protocol protocol_scenes protocol_ui raster display
-BROWSER := browser controls controls-paint surface session
+BROWSER := browser controls native_binding native_input native_paint surface session
 objects = $(addprefix obj/,$(addsuffix .o,$1))
 BIN := bin/aios-protocol bin/aios-core bin/orbit bin/orbit-launch bin/web-runtime bin/orbit-site bin/orbit-egress
 all: $(BIN)
@@ -30,6 +30,6 @@ bin/orbit-site: obj/site.o | bin
 	$(CXX) -static $^ -o $@
 bin/orbit-egress: obj/egress.o | bin
 	$(CXX) -static $^ -o $@
-bin/web-runtime: $(addprefix project/orbit/,runtime.cpp engine.cpp surface.cpp api.hpp engine.hpp surface.hpp site.hpp Build.mk) | bin
+bin/web-runtime: $(addprefix project/orbit/,runtime.cpp engine.cpp surface.cpp api.hpp engine.hpp surface.hpp site.hpp Build.mk) project/src/native_event.hpp | bin
 	g++ --sysroot=$(SYSROOT) $(COMMON) -Wl,-rpath-link,$(LIB) $(filter %.cpp,$^) $(LIB)/libstdc++.so.6 $(WPE) -o $@
 -include $(wildcard obj/*.d)

@@ -43,7 +43,7 @@ AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建�
 
 **用户确认的 A 模式定义。** 个人 AI 通过同一套 Canvas Protocol 0.3 决定图元、控件、分组与 App Surface 的几何、层叠、样式、显隐和交互，再把事件绑定到获准的真实业务端口。明确禁止 App 专属布局限制。App 可以声明数据、能力、事件、状态和表面技术要求，不能规定工具栏方位、必选按钮、布局模板、控件顺序、专属绘制指令或专用布局求解器。通用的权限、可信来源、可访问性、实际显示与输入保护仍生效。B 保留开发者预绑定，C 保留自主整窗。
 
-**实现边界。** 常规 Orbit A/WA 是受限导航栏实验。它允许选择四个方向、按钮子集和顺序，尺寸与绘制由 Orbit 决定。不得称为完整 A 或当作通用协议范例。[A 模式重构设计](docs/canvas-a-refactor.md)为详细设计，独立外置控件实验只覆盖其中一部分。将来验收要证实跨 App 复用、非条状自由组合、真实业务回传、最小权限和重排不重放。
+**实现边界。** [原生 Canvas](docs/learning/35-native-canvas.md) 已在常规 A/WA 支持 0.3 局部坐标、端口、可选预绑定、图元和条件控件。共享绘制与输入由 `src/native_*` 提供。禁止恢复 Orbit 专属绘制或四向布局。来宾仍只有一个活动提供方，不得报告为完整通用 A。[A 模式重构设计](docs/canvas-a-refactor.md)中的多应用复用、真实业务、最小权限和重排不重放需分别验收。
 
 **用户已确定同时支持 A 和 B。** [0.3 详细设计](docs/canvas-protocol-0.3.md)与 [Bubble 收发推演](docs/canvas-protocol-0.3-bubble.md)供评审。已批准并实现 Orbit 验证需要的单标签最小子集。通用绑定、安装与 Bubble 业务仍待评审。当前基线仍为 v0.0.6，禁止把提案写成可用接口。
 
@@ -68,9 +68,9 @@ AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建�
 
 **用户已确定使用 WPE WebKit，Orbit 是 AIOS 第一个系统自带 App。** 先读[总设计与三种接入验收](docs/orbit.md)、[App Surface](docs/app-surface.md)与[Web Runtime](docs/web-runtime.md)。用户已批准 O1 至 O4。**WPE 只承载系统自带 App 的浏览服务。** 不要求原生应用使用 HTML，不把网页当作 Canvas 协议，不向普通构建添加 WPE。先读[构建、调试与实测](docs/learning/26-orbit.md)。
 
-- `make orbit-build` 使用项目 Lima 中独立的 `orbit-build`，固定 WPE 2.54.5-1 和 ARM64 依赖。C 由独立 Orbit 客户端合成整窗，B 为预绑定的 `NavigationBar@1.0.0`，常规 A 仅能在 Orbit 规定的四个方位中安排一条导航栏，选择允许的控件、顺序与动作。三者使用独立 UTM 包 `out/AIOS-Orbit{C,B,A}.utm` 和对象盘。区分静态系统、只读浏览卷、临时会话和云端推理。禁止用已有 Canvas 机试装。
+- `make orbit-build` 使用项目 Lima 中独立的 `orbit-build`，固定 WPE 2.54.5-1 和 ARM64 依赖。C 由独立客户端调用私有预绑定合成整窗，B 可安排预绑定组件，常规 A 可自由绑定公开端口并混用预制件。三者使用独立 UTM 包 `out/AIOS-Orbit{C,B,A}.utm` 和对象盘。区分静态系统、只读浏览卷、临时会话和云端推理。禁止用已有 Canvas 机试装。
 - 用户已要求实际公网浏览。用 `make utm-orbit-web` 构建 **AIOS Orbit Web**（W），独立包 `out/AIOS-OrbitWeb.utm`。W 沿用 C 的自主界面，仅一个控制台，不注入模型密钥。只允许用户主动发起的公开浏览，域名 HTTPS 443，临时单标签。WPE 保留私有网络和沙箱。UID 1003 代理检查 DNS 结果并连接同一公网 IPv4 地址，禁止扩大到内网、明文、任意端口或忽略 TLS 错误。收起可以继续运行，确认关闭才销毁会话。先读[学习记录 27](docs/learning/27-orbit-web.md)。
-- **用户已批准 A/B 接入公网浏览和真实 DeepSeek 验证。** 采用独立的 WA、WB 配置。UTM 名称为 AIOS Orbit Web A、AIOS Orbit Web B，包名分别为 `out/AIOS-OrbitWebA.utm`、`out/AIOS-OrbitWebB.utm`。用 `make utm-orbit ORBIT_MODE=WA` 更新已关机的对应包，`make connect-orbit ORBIT_MODE=WA` 只向选中实例的第二串口注入，WB 同理。首轮支持一起布局和导航，后续可仅重排或仅打开新站。只在首次与变更布局时安装控件，常规 A 在四边中选定一边并排列受控按钮，B 只选预绑定变体。见[实测与调试](docs/learning/28-orbit-public-bindings.md)。
+- **用户已批准 A/B 接入公网浏览和真实 DeepSeek 验证。** 采用独立的 WA、WB 配置。UTM 名称为 AIOS Orbit Web A、AIOS Orbit Web B，包名分别为 `out/AIOS-OrbitWebA.utm`、`out/AIOS-OrbitWebB.utm`。用 `make utm-orbit ORBIT_MODE=WA` 更新已关机的对应包，`make connect-orbit ORBIT_MODE=WA` 只向选中实例的第二串口注入，WB 同理。首轮支持一起布局和导航，后续可仅重排或仅打开新站。只在首次与变更布局时安装控件，A 和 B 通过 `canvas_layout` 申请重排，B 不公开内部端口。见[实测与调试](docs/learning/28-orbit-public-bindings.md)。
 - WA/WB 在本机把识别出的地址换成本轮 targetA。明确要求打开具名官网时允许模型提出一个候选主页域名，不能用它替换字面地址。网页、截图、Cookie、手动草稿和历史不向推理端开放。Core 单独核发和消费本轮一次导航授权。安装 UI、重排、恢复或回执重放不能自行导航。检查 actions、document、shown_document 和真实像素。运行 `make test-orbit-intent`、`make test-orbit`、`make test-orbit-extra` 和 `make test-orbit-web`。授权的真实测试结束后 `ai off` 并确认凭据已清除。
 - 原配置 A/B/C 继续只允许隔离网络内的受控站点。禁止以关闭沙箱、加载宿主网页、离屏截图或脚本代写模型布局代替验收。`make test-orbit`、`make test-orbit-extra` 均不读取凭据。A/B 实测需取得真实推理授权，只向运行中的对应第二串口注入，结束后 `ai off`。
 
