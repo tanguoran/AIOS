@@ -96,7 +96,7 @@ void Session::submit(const string& text) {
     ui.draft.clear();
     auto reply=chat.command("?"+text);
     if(!reply.empty()){
-        ui.answer=reply;ui.page=0;ui.localReceipt=false;
+        ui.answer=reply;ui.page=0;ui.localReceipt=true;
     }
     ui.reading=false;
 }
@@ -415,7 +415,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
             }
             auto answer=chat.command(question,&questions);
             if(ui.cloud&&!answer.empty()&&question[0]=='?'&&!ui.working){
-                ui.answer=answer;ui.page=0;ui.localReceipt=false;
+                ui.answer=answer;ui.page=0;ui.localReceipt=true;
             }
             if(!s.notice.empty())noticeUntil=std::time(nullptr)+3;
             return answer;

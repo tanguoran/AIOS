@@ -303,6 +303,23 @@ bool Workbench::close(const string& name) {
     if(!submit(std::move(ops)))return false;
     dismissed=true;runtime.suppress(true);selected={};return true;
 }
+bool Workbench::removeView(Id id) {
+    // A local user may dismiss one displayed AI root, including a manually
+    // placed one. Never clear the workspace or change the assistant policy.
+    if(!id||!frameReady||presentedRevision!=view.revision||presentedInteraction!=interactionSerial||
+       runtime.captured()||runtime.revision()!=view.revision||runtime.discover().viewport!=view.viewport||
+       std::find(aiRoots.begin(),aiRoots.end(),id)==aiRoots.end())return false;
+    const auto& roots=view.root.children;
+    auto root=std::find_if(roots.begin(),roots.end(),[id](const Node& n){return n.id==id;});
+    if(root==roots.end()||!root->visible||root->internal||root->pinned)return false;
+    auto visible=root->bindings.find("visible");
+    if(visible!=root->bindings.end()&&!localValue(visible->second))return false;
+    if(!submit({target("remove",id)})||view.get(id))return false;
+    for(auto ids:{&aiRoots,&adaptedRoots})
+        ids->erase(std::remove(ids->begin(),ids->end(),id),ids->end());
+    ++interactionSerial;
+    return true;
+}
 bool Workbench::clear() {
     cancel();
     auto chart=view.find("analysis");

@@ -71,7 +71,11 @@ struct PresentationPlan {
             "ai_nodes lists editable nodes only. Check the latest layout.views for protected windows "
             "and [x,y,width,height] in VU. A mention number identifies a matching caption in the user's "
             "question, in order starting at 1. A protected view still exists. Never claim a widget is absent "
-            "from a filtered or unavailable list. If needed, ask for one-question context sharing via K. "
+            "from a filtered or unavailable list. Scope is task-related, never a complete inventory. "
+            "Use only the latest frame_ready layout for current positions, even after tool calls. "
+            "Protected means no automatic repositioning. Editable describes model access only. "
+            "K shares context only, never edit or removal rights. Users can dismiss one native view "
+            "locally by typing remove followed by its exact visible title. "
 #ifdef AIOS_ORBIT
             "layout.browser describes only the Orbit window. It reveals nothing about the page. "
 #endif

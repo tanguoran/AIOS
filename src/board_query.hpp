@@ -57,6 +57,57 @@ public:
     std::map<cp::Id,size_t> order;
 };
 
+// Parse the raw imperative before matching a title. A caption supplied by a
+// model must never hide a negation, an application name or a second command.
+inline std::string boardRemoval(std::string text){
+    using Word=std::string_view;
+    for(char& c:text)if(c>='A'&&c<='Z')c+='a'-'A';
+    Word q=text;
+    auto trim=[&]{
+        while(!q.empty()&&q.front()==' ')q.remove_prefix(1);
+        while(!q.empty()&&q.back()==' ')q.remove_suffix(1);
+    };
+    auto strip=[&](std::initializer_list<Word> choices,bool tail=false){
+        for(Word w:choices){
+            if(q.size()<w.size()||q.substr(tail?q.size()-w.size():0,w.size())!=w)continue;
+            if(tail)q.remove_suffix(w.size());
+            else q.remove_prefix(w.size());
+            trim();
+            return true;
+        }
+        return false;
+    };
+    trim();
+    strip({".","。","!","！"},true);
+    strip({"please ","请","帮我"});
+    if(strip({"remove ","close ","delete "})){
+        strip({"the "});
+        strip({" from the whiteboard"," from the canvas"," from the board"},true);
+        strip({" widget"," window"," card"," tile"," container"},true);
+    }else{
+        const bool after=strip({"把","将"});
+        if(!strip({"移除","移走","删除","关闭","去掉","删掉"},after))return {};
+        if(after)strip({"从白板上","从画布上"},true);
+        strip({"白板上的","画布上的","白板上","画布上"});
+        strip({"小组件","组件","窗口","容器","卡片","控件"},true);
+    }
+    if(q.empty()||q.size()>64||q.find_first_of(".,!?/:;|&+")!=q.npos)return {};
+    for(Word word:{"，","。","？","、","！","；","全部","所有","每个","和","以及","或者","浏览器","白板","画布","文件","不要"})
+        if(q.find(word)!=q.npos)return {};
+    for(Word word:{"它","这个","那个","窗口","按钮","卡片","组件","小组件","容器","控件","对象"})
+        if(q==word)return {};
+    for(auto rest=q;!rest.empty();){
+        const auto pos=rest.find(' ');
+        const auto part=rest.substr(0,pos);
+        for(Word word:{"all","every","both","and","or","then","any","a","an","one","from","on","in","not","it","this","that",
+                       "orbit","browser","file","files","disk","canvas","whiteboard","widget","window","widgets","windows"})
+            if(part==word)return {};
+        if(pos==rest.npos)break;
+        rest.remove_prefix(pos+1);
+    }
+    return std::string(q);
+}
+
 // Only whole, read-only questions about window placement. Never intercept
 // navigation, page questions, compound instructions or a request to draw.
 inline BoardQuery boardQuery(std::string text){

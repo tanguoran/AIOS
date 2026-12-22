@@ -25,7 +25,10 @@ class ContextHandler(Handler):
         test.events.append(prompt)
         if prompt == "audit":
             require("task" in projection and "layout" in projection, "Missing shared task")
-            require(projection["layout"]["positions"]["options"], "No measured positions")
+            layout = projection["layout"]
+            require(layout["scope"] == "related" and layout["frame_ready"], "Unverified board context")
+            require(layout["display_revision"] == layout["scene_rev"], "Layout ahead of the display")
+            require(layout["positions"]["options"], "No measured positions")
             require(projection["preferences"]["density"] == "compact", "No preference")
             require(projection["phase"] == ("tool" if tools else "initial"), "Wrong phase")
             require("occupied" not in str(tools), "Unfiltered occupied areas")

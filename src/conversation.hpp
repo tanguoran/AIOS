@@ -64,6 +64,15 @@ private:
     std::string contextCommand(const std::string&,long long);
     std::string layoutCommand(const std::string&,long long);
     std::string boardAnswer(const std::string&) const;
+    std::string dismissView(const std::string& title,bool chinese);
+    bool boardReady() const;
+    bool beginQuestion(long long);
+    struct Removal {
+        cp::Id root=0, frame=0;
+        bool chinese=false;
+        std::string caption;
+    } removal;
+    bool settleRemoval();
 #ifdef AIOS_ORBIT
     Json browserWindow() const;
 #endif
@@ -84,6 +93,8 @@ private:
     std::string canvasCommand(const std::string&);
     std::mutex lock;
     pthread_t worker{};
+    bool workerRunning=false;
+    long long awaitFrameUntil=0;
     std::atomic_bool done{false},cancel{false};
     bool probing=false,share=false,granted=false,wipeAfterJoin=false;
 #ifdef AIOS_ORBIT

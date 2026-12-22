@@ -249,7 +249,8 @@ public:
             }
         }
     }
-    bool begin(const Text& question,Id number,Time now,Id selected=0) {
+    bool begin(const Text& question,Id number,Time now,Id selected=0,
+               const std::map<Id,std::size_t>& named={}) {
         if (turn) finish(now);
         if (!number || question.empty() || question.size()>maxQuestion || !aios::valid_text(question)) {
             discard();
@@ -265,16 +266,26 @@ public:
         stale=uncertain=false;
         focus=selected ? selected : selection;
         auto keys=terms(question);
+        std::set<std::size_t> ordinals;
+        for (const auto& match:named) ordinals.insert(match.second);
+        // Explicit names outrank an unrelated click. Two views with the
+        // same caption cannot be disambiguated by an old pointer selection.
+        if (!named.empty() && !named.count(focus)) focus=0;
         taskId=focus ? 0 : resumeId;
-        if (focus) {
+        if (ordinals.size()!=named.size()) {
+            uncertain=true;
+            focus=taskId=0;
+        } else if (focus) {
             taskId=ownerOf(focus);
-        } else if (lostSelection) {
+        } else if (lostSelection && named.empty()) {
             uncertain=true;
             taskId=0;
-        } else if (!taskId) {
+        } else if (!taskId || !named.empty()) {
+            taskId=0;
             for (const auto& entry : tasks) {
                 const auto& t=entry.second;
                 if (t.ended() || t.state=="paused" || t.shownQuestion!=question) continue;
+                if (!named.empty() && !named.count(t.shownRoot)) continue;
                 if (taskId) {
                     uncertain=true;
                     focus=taskId=0;
@@ -283,7 +294,13 @@ public:
                 taskId=t.id;
                 focus=t.shownRoot;
             }
-            if (!taskId && !uncertain) infer(question,keys);
+            if (!taskId && !uncertain) {
+                // Like keyword hints, a fresh name match creates a read-only
+                // association. It does not resume another task or its grant.
+                if (named.empty()) infer(question,keys);
+                else if (named.size()==1) focus=named.begin()->first;
+                else uncertain=true;
+            }
         }
         if (!taskId) {
             if (tasks.size()>=maxTasks) {
@@ -599,6 +616,11 @@ public:
                     Json base=safeLayout;
                     base.erase("views");
                     base.erase("positions");
+                    const bool pendingFrame=!base.value("frame_ready",true);
+                    if (pendingFrame) {
+                        clipped=true;
+                        base.erase("browser");
+                    }
                     if (fits(out,"layout",base)) {
                         categories+=",layout";
                         auto& layout=out["layout"];
@@ -609,7 +631,7 @@ public:
                             views->front().is_object()&&(views->front().value("selected",false)||
                                                        views->front().contains("mention"));
                         for (auto key : {selected?"views":"positions",selected?"positions":"views"}) {
-                            if (!safeLayout.contains(key)) continue;
+                            if (pendingFrame || !safeLayout.contains(key)) continue;
                             const auto& items=safeLayout[key];
                             if (!items.is_array()) {fits(layout,key,items);continue;}
                             if (!fits(layout,key,Json::array())) continue;
