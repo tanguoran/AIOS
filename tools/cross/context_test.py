@@ -9,7 +9,8 @@ import threading
 import time
 
 import vm
-from orbit_test_vm import guest
+from orbit_test_vm import frame, guest
+from smoke import inspect_canvas
 from cloud_fixture import Fixture, require
 
 spec = importlib.util.spec_from_file_location("context_guest", "tools/test-context-guest.py")
@@ -21,11 +22,66 @@ DISMISS = "remove memo"
 DENY = "do not remove memo"
 ORBIT = "Where is Orbit?"
 PLAN = "open Orbit"
+TOOLBAR = "change the layout"
+TOOLBAR_REPLIES = {
+    "clarify": "Which layout would you like to change?",
+    "bottom": "I moved the toolbar to the bottom.",
+    "left": "I moved the toolbar to the left.",
+    "reject": "The layout request was rejected. Nothing changed.",
+}
 
 
 class BoardHandler(checks.ContextHandler):
+    def toolbar(self, tools, request, board):
+        test = self.server.fixture
+        case = test.toolbar_case
+        messages = request["messages"]
+        latest = next(m for m in reversed(messages) if m["role"] == "user")
+        require(latest["content"] == TOOLBAR and "response_format" not in request,
+                "Rewritten layout prompt or JSON planner")
+        functions = [t["function"] for t in request.get("tools", [])]
+        require([f["name"] for f in functions] == ([] if tools else ["orbit_layout"]),
+                "Unexpected layout permissions")
+        browsers = [w for w in board["windows"] if w["role"] == "browser"]
+        require(len(browsers) == 1 and browsers[0]["title"] == "Orbit" and
+                browsers[0]["protected"] and browsers[0]["bounds"] == test.orbit_bounds and
+                all("title" not in w for w in board["windows"] if w["role"] != "browser"),
+                "Wrong toolbar target or unrelated window names")
+        if tools:
+            require(case != "clarify" and len(tools) == 1 and
+                    tools[0]["tool_call_id"] == "call_orbit_layout", "Unexpected layout receipt")
+            receipt = json.loads(tools[0]["content"])
+            if case == "reject":
+                require(receipt["status"] == "rejected" and browsers[0]["toolbar"] == "left",
+                        "Layout with a navigation field was not rejected atomically")
+            else:
+                require(receipt["status"] == "committed" and receipt["layout"] == case
+                        and receipt["navigation"] is False and browsers[0]["toolbar"] == case
+                        and browsers[0]["controls_displayed"] is True,
+                        "Missing layout commit or displayed controls")
+        else:
+            schema = functions[0]["parameters"]
+            require(set(schema["properties"]) == set(schema["required"]) == {"tab", "layout", "controls"}
+                    and schema["additionalProperties"] is False, "Invalid toolbar schema")
+        test.events.append("layout-final" if tools else "layout-initial")
+        self.headers_for(200, "text/event-stream")
+        if tools or case == "clarify":
+            self.event({"content": TOOLBAR_REPLIES[case]}, "stop")
+        else:
+            args = dict(tab="tabA", layout="bottom" if case == "reject" else case, controls=[
+                dict(type="text_input", id="address", submit="Web.Navigate"),
+                dict(type="button", action="Web.Back"),
+                dict(type="button", action="Web.Navigate", source="address"),
+                dict(type="surface", source="Web.PageView"),
+            ])
+            if case == "reject":
+                args["open"] = "targetA"
+            self.call("orbit_layout", args)
+            self.event({}, "tool_calls")
+        self.wfile.write(b"data: [DONE]\n\n")
+
     def respond(self, prompt, tools, request):
-        if prompt not in (QUESTION, INVENTORY, DISMISS, DENY, ORBIT, PLAN):
+        if prompt not in (QUESTION, INVENTORY, DISMISS, DENY, ORBIT, PLAN, TOOLBAR):
             return super().respond(prompt, tools, request)
         test = self.server.fixture
         messages = request["messages"]
@@ -39,10 +95,12 @@ class BoardHandler(checks.ContextHandler):
         test.snapshots.add(ctx["snapshot"])
         require(all(word not in block for word in ("private-body", "timeA.", "https://", "http://")),
                 "Raw board content leaked")
-        phase = "initial" if not tools else "final" if prompt == DISMISS else "tool"
+        phase = "initial" if not tools else "final" if prompt in (DISMISS, TOOLBAR) else "tool"
         require(ctx["phase"] == phase, "Incorrect request phase")
         board = ctx["board"]
         require(board["complete"] and board["frame_ready"], "Unconfirmed window list")
+        if prompt == TOOLBAR:
+            return self.toolbar(tools, request, board)
         if prompt == PLAN:
             require(request["response_format"]["type"] == "json_object", "Expected Orbit planning")
             require(len(board["windows"]) == 3 and "Clock" not in block, "Wrong planner scope")
@@ -150,6 +208,47 @@ class Console:
         return data
 
 
+def check_toolbar(console, monitor, fixture):
+    run = console.command
+
+    def state(edge):
+        bound = int(edge != "none")
+        status = run("ai orbit status").decode().split()
+        require({"mode=A", "layout=" + edge, f"bound={bound}", f"displayed={bound}",
+                 "actions=0", "document=0", "shown_document=0"} <= set(status),
+                "Unexpected navigation or binding state for " + edge)
+        canvas = inspect_canvas(run)
+        require(canvas["browser"] == dict(state="visible", protected=True, bounds=fixture.orbit_bounds),
+                "Toolbar change moved the browser")
+        canvas.pop("display_input", None)
+        return canvas
+
+    original = state("none")
+    for case, reply in TOOLBAR_REPLIES.items():
+        fixture.toolbar_case = case
+        start = len(fixture.events)
+        calls = int(case != "clarify")
+        data = run("ask " + TOOLBAR, reply, f"AI done. tools={calls}")
+        require(data.count(reply.encode()) == 1 and b"[presentation=" not in data,
+                "Model response replaced or obscured by a canvas receipt")
+        require(fixture.events[start:] == ["layout-initial"] + ["layout-final"] * calls,
+                "Unexpected layout requests")
+        edge = {"clarify": "none", "reject": "left"}.get(case, case)
+        require(state(edge) == original, "Toolbar change altered the whiteboard")
+        if calls:
+            # At 8 px/VU this moved window's content spans (4,184)..(932,712).
+            # The first control is the address field, inset 8 px from the bar.
+            rgb = frame(monitor)
+            for side, y in (("bottom", 656), ("left", 184)):
+                def row(dy):
+                    offset = ((y + dy) * monitor.width + 30) * 3
+                    return rgb[offset:offset + 144*3]
+                visible = (row(4).count(b"\xf4\xf7\xfb") >= 130 and
+                           row(13).count(b"\xff\xff\xff") >= 130 and
+                           row(43).count(b"\xff\xff\xff") >= 130)
+                require(visible == (side == edge), "Wrong address bar pixels for " + case)
+
+
 def board(console, monitor, fixture):
     # Only synthetic windows on a disposable disk are used for tool calls.
     cards = [
@@ -216,6 +315,7 @@ def board(console, monitor, fixture):
     run("ask " + DISMISS, "Provider made no change.")
     run("ask " + INVENTORY, "Provider sees Clock, Orbit.")
     run("ask " + PLAN, "AI error: orbit_no_plan")
+    check_toolbar(console, monitor, fixture)
     run("ai off", "Key and history cleared.")
     run("ai status", "cloud=off key=missing")
     run("ask " + INVENTORY, "Inference unavailable. Connect a model.")
@@ -235,7 +335,7 @@ def test(arch):
             console.wait(console.send("ai key"), b"API key (hidden, session only): ")
             console.wait(console.send(fixture.key), b"Key loaded for ", b"AIOS > ")
             board(console, monitor, fixture)
-    print("PASS", arch, "WA HTTPS, 18 model requests, live inventory, filtered tools and verified dismissal")
+    print("PASS", arch, "WA HTTPS, 18 board and 7 toolbar requests, verified dismissal and relayout")
 
 
 if __name__ == "__main__":

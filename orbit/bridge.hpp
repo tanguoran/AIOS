@@ -21,6 +21,12 @@ std::string bridgeDomain();
 std::string bridgeHeaderNotice();
 std::string prepareOrbit(std::string& user);
 void discardOrbit();
-std::string bindingContract(const std::string& user);
+bool layoutRequested();
+std::string bindingContract(const std::string& user, bool* controlsOnly=nullptr);
 std::string installBinding(const std::string& json, bool& navigated);
+std::string installLayout(const std::string& args);
+bool layoutPresented();
+char layoutMode();
+std::string layoutName();
+std::string layoutOrder();
 }

@@ -59,6 +59,8 @@ python3 -B tools/utm-orbit.py WA --scene --media console 'ai off'
 
 ### 用自然语言打开公网网页
 
+在常规 WA 或 WB 中，输入 `change the layout` 可以只调整 Orbit 的地址栏和按钮。工具栏尚未安装时也能用。WA 可指定 `Move the Orbit toolbar to the bottom`，WB 可选紧凑或普通样式。控件重排保留浏览会话、窗口外框和白板上的其他对象。若模型需要澄清，界面会显示模型的追问。
+
 **常规 AIOS Orbit Web A 目前能选导航栏的四个方向、按钮子集与顺序。AIOS Orbit Web B 让 AI 挑选预绑定的导航栏变体。** 两者都使用真实 WPE，W 保留独立手动浏览。A/B 启动时先等一次浏览请求。[目标 A 模式](docs/canvas-a-refactor.md)允许自由布置图元、控件和内容表面，独立实验已实现外置控件，通用入口仍待迁移。以下命令在 Mac 的项目根目录执行。按实际使用的模式选一组，真实推理可能计费。
 
 如果虚拟机已在运行，直接连接并提问。中文通过第一串口输入，UTM 窗口里也可以点底部小球输入英文。焦点在网页内时先按 Ctrl+Esc 交还画布。

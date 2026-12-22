@@ -17,6 +17,7 @@ struct Bridge {
     uint64_t interaction=0, pending=0;
     uint64_t drawn=0, shown=0, pendingDocument=0;
     bool online=false, planning=false, opening=false;
+    bool controlsOnly=false;
     bool scene=false;
     double scale=0;
     SceneView view;
@@ -69,6 +70,7 @@ void bridgePresented(){
 }
 void bridgeVisibility(bool visible){
     auto& b=bridge();
+    if(!visible)b.drawn=0;
     b.visible=visible;
     ++b.interaction;
     if(b.active)b.tab.web.visibility(visible);
@@ -111,7 +113,7 @@ std::string bridgeStatus(){
     if(b.mode=='C')return "Orbit mode=C private=1";
     if(b.mode=='W')return "Orbit mode=W private=1";
     return std::string("Orbit mode=")+b.mode+" layout="+b.layout+
-        (b.order.empty()?"":" order="+b.order)+" displayed="+
+        (b.mode!='A'||b.order.empty()?"":" order="+b.order)+" displayed="+
         std::to_string(b.visible&&b.drawn>0)+b.tab.status()+
         (b.online?" public=1 shown_document="+std::to_string(b.shown):"");
 }
@@ -132,26 +134,64 @@ void discardOrbit(){
     b.intent={};
     b.planning=false;
     b.opening=false;
+    b.controlsOnly=false;
+}
+bool layoutRequested(){
+    const auto& b=bridge();
+    return b.intent.layoutTopic&&b.intent.target==WebIntent::None&&(!b.scene||!b.intent.layout);
+}
+char layoutMode(){
+    const auto& b=bridge();
+    return !b.scene&&(b.mode=='A'||b.mode=='B')?b.mode:0;
+}
+std::string layoutName(){return layoutMode()?bridge().layout:"";}
+std::string layoutOrder(){return layoutMode()?bridge().order:"";}
+bool layoutPresented(){
+    const auto& b=bridge();
+    return layoutMode()&&b.active&&b.visible&&b.tab.web.connected()&&b.tab.browser.ready()&&b.drawn>0;
 }
 std::string prepareOrbit(std::string& user){
     discardOrbit();
     auto& b=bridge();
-    if(b.mode!='A'&&b.mode!='B')return {};
+    if(b.mode!='A'&&b.mode!='B'){
+        // Keep private clients out of discovery and binding altogether.
+        WebIntent readOnly;
+        auto prompt=user;
+        if(readOnly.prepare(prompt,false).empty()&&readOnly.layoutTopic){
+            b.intent.layoutTopic=true;
+            user=std::move(prompt);
+        }
+        return {};
+    }
     auto issue=b.intent.prepare(user,b.online);
     if(!issue.empty()){b.intent={};return issue;}
-    if(b.intent.relevant&&(!b.active||!b.tab.web.connected()||!b.visible)){
+    if(!layoutRequested()&&b.intent.relevant&&(!b.active||!b.tab.web.connected()||!b.visible)){
         b.intent={};
         return "Orbit unavailable. Restore with F1 and try again.";
     }
     return {};
 }
-std::string bindingContract(const std::string&){
+std::string bindingContract(const std::string&,bool* controlsOnly){
     auto& b=bridge();
+    const bool layout=layoutRequested();
+    if(controlsOnly)*controlsOnly=layout;
+    if(layout&&(!b.intent.layout||!layoutMode()))return {};
+    if(b.controlsOnly||b.planning)return {};
     if(!b.active||!b.visible||!b.tab.web.connected())return {};
     if(!b.intent.needsBinding(b.tab.browser.ready())||!bridgeDiscover())return {};
     b.pending=b.interaction;
     b.pendingDocument=b.tab.document;
     b.planning=true;
+    if(layout&&controlsOnly){
+        b.controlsOnly=true;
+        return std::string("Only arrange the Orbit address bar and buttons inside the existing browser window. ")+
+            "No navigation, page access, outer window changes or other canvas edits. "
+            "Current toolbar bound="+(b.tab.browser.ready()?"true":"false")+
+            ", layout="+b.layout+", controls="+(b.order.empty()?"none":b.order)+
+            ". For a general layout change choose a DIFFERENT arrangement, or install the first one if unbound. "
+            "Use orbit_layout once with the following object directly as its arguments, without ui or open. "
+            "If the request is unclear or unsupported, ask for clarification instead. "+schema(b.mode);
+    }
     if(b.online){
         if(b.intent.target!=WebIntent::None){
             if(b.turn==UINT32_MAX||!canvas::CoreClient{}.webAccess(b.mode,"reserve "+std::to_string(++b.turn),"reserved")){
@@ -174,12 +214,35 @@ std::string bindingContract(const std::string&){
            "Current toolbar layout="+b.layout+", controls="+b.order+". "+schema(b.mode);
 }
 namespace {
+bool consumePlan(Bridge& b,bool controlsOnly){
+    if(!b.planning||b.controlsOnly!=controlsOnly)return false;
+    b.planning=false;
+    return b.active&&b.visible&&b.tab.web.connected()&&b.pending==b.interaction&&
+        b.pendingDocument==b.tab.document&&b.w>=512&&b.h>=320;
+}
 std::string applyControls(Bridge& b,const std::string& json){
     Controls plan;
     std::string error;
     if(!compileControls(b.scene?'S':b.mode,json,plan,error))return error;
     SceneView view;
     if(b.scene&&!view.project(plan,b.scale))return "unsupported_projection";
+    const char* edge=plan.edge==Edge::Top?"top":plan.edge==Edge::Bottom?"bottom":plan.edge==Edge::Left?"left":"right";
+    const std::string layout=b.scene?"canvas03":b.mode=='B'?(plan.compact?"compact":"normal"):edge;
+    // Only compiled enum names. Do not copy strings from the model or page.
+    constexpr const char* names[]={"none","back","forward","reload","stop","home","address","go","page","start"};
+    std::string order;
+    auto nodes=plan.order;
+    if(b.scene)nodes.insert(nodes.begin(),Part::Page);
+    for(Part part:nodes){
+        if(!order.empty())order+=b.scene?';':',';
+        order+=names[static_cast<size_t>(part)];
+        if(b.scene){
+            const auto box=plan.boxes[size_t(part)];
+            order+="@"+std::to_string(box.x)+","+std::to_string(box.y)+","+
+                   std::to_string(box.w)+","+std::to_string(box.h);
+        }
+    }
+    if(b.controlsOnly&&b.tab.browser.ready()&&layout==b.layout&&order==b.order)return "unchanged";
     // A layout edit reuses the original session. Never reset its action cursor.
     auto binding=b.tab.browser.ready()?"relayout":"bind";
     if(!canvas::CoreClient{}.webAccess(b.mode,binding,"bound"))return "denied";
@@ -194,36 +257,23 @@ std::string applyControls(Bridge& b,const std::string& json){
     }
     b.tab.dirty=true;
     b.drawn=b.shown=0;
-    b.order.clear();
+    b.layout=layout;
+    b.order=std::move(order);
     ++b.interaction;
-    const char* edge=plan.edge==Edge::Top?"top":plan.edge==Edge::Bottom?"bottom":plan.edge==Edge::Left?"left":"right";
-    b.layout=b.scene?"canvas03":b.mode=='B'?(plan.compact?"compact":"normal"):edge;
-    if(b.mode=='A'){
-        // Only compiled enum names. Do not copy strings from the model or page.
-        constexpr const char* names[]={"none","back","forward","reload","stop","home","address","go","page","start"};
-        auto nodes=plan.order;
-        if(b.scene)nodes.insert(nodes.begin(),Part::Page);
-        for(Part part:nodes){
-            if(!b.order.empty())b.order+=b.scene?';':',';
-            b.order+=names[static_cast<size_t>(part)];
-            if(b.scene){
-                const auto box=plan.boxes[size_t(part)];
-                b.order+="@"+std::to_string(box.x)+","+std::to_string(box.y)+","+
-                         std::to_string(box.w)+","+std::to_string(box.h);
-            }
-        }
-    }
     std::fprintf(stderr,"Orbit binding mode=%c layout=%s controls=%zu\n",b.mode,b.layout.c_str(),plan.order.size());
     return {};
 }
 }
+std::string installLayout(const std::string& args){
+    auto& b=bridge();
+    if(!consumePlan(b,true))return "stale";
+    if(!layoutMode()||!layoutRequested()||!b.intent.layout||b.grant||!bridgeDiscover())return "denied";
+    return applyControls(b,args);
+}
 std::string installBinding(const std::string& json,bool& navigated){
     navigated=false;
     auto& b=bridge();
-    if(!b.planning)return "stale";
-    b.planning=false;
-    if(!b.active||!b.visible||!b.tab.web.connected()||b.pending!=b.interaction||
-       b.pendingDocument!=b.tab.document||b.w<512||b.h<320)return "stale";
+    if(!consumePlan(b,false))return "stale";
     if(!b.online)return applyControls(b,json);
     WebIntent::Plan plan;
     auto error=b.intent.validate(json,b.tab.browser.ready(),plan);

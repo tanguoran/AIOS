@@ -31,6 +31,10 @@
 
 **让 AI 打开网页**。已完成一键配置并构建 Orbit 时，双击 **AIOS.cmd** 或 **AIOS-DeepSeek.cmd** 使用与 Mac 日常机对应的 WA。等云端启用，按 / 后输入 `open www.kernel.org in orbit` 并回车。AI 入口先显示画布，收到请求后才会布置控件和导航。用户主动提问可能计费。未配置云端时 **AIOS.cmd** 继续启动基础离线画布。显式 `.\AIOS.cmd run --base --deepseek` 可继续在原基础盘上使用云端。
 
+**只换地址栏和按钮的布局**　常规 WA 中，保持 Orbit 可见，按 / 输入 `change the layout`。可以在初始空白页直接试。模型会收到当前工具栏方位和控件顺序，首次可安装控件，后续可选择其他方位或顺序。也可以指定 `Move the Orbit toolbar to the bottom`。若模型需要澄清，回答面板会显示它的追问。重排不移动窗口，不加载网址，不刷新网页，不调整其他白板内容。WB 只支持紧凑和普通两种预绑定样式。
+
+调试时看 `ai orbit status`。核对 `layout`、`order`、`bound` 和 `displayed`，并确认重排没有增加 `actions` 或更换 `document`。常规模式的纯布局请求只开放一次 `orbit_layout`，模型收到提交结果和已显示的实际状态后再作答。网页可能因可用宽度改变而自行重新排版。
+
 | 用途 | 在项目根目录运行 |
 | --- | --- |
 | 首次构建或更新 Orbit，两种架构 | `.\AIOS.cmd orbit-build all` |

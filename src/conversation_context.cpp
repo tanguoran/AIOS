@@ -204,10 +204,15 @@ Json Conversation::boardState()const{
         if(orbit::bridgeDiscover()){
             const auto window=ui.appHost->window();
             const auto b=window.bounds;
-            if(window.state=="visible")
-                windows.push_back({{"role","browser"},{"title","Orbit"},{"bounds",{b.x,b.y,b.w,b.h}},
-                                   {"protected",true}});
-            else if(window.state=="pending")state["complete"]=false;
+            if(window.state=="visible"){
+                Json browser={{"role","browser"},{"title","Orbit"},{"bounds",{b.x,b.y,b.w,b.h}},
+                              {"protected",true}};
+                if(orbit::layoutMode()&&(orbitLayout||orbit::bridgeReady())){
+                    browser["toolbar"]=orbit::layoutName();
+                    browser["controls_displayed"]=orbit::layoutPresented();
+                }
+                windows.push_back(std::move(browser));
+            }else if(window.state=="pending")state["complete"]=false;
             else state["orbit"]=window.state;
         }else state["complete"]=false;
     }
@@ -451,7 +456,10 @@ bool Conversation::prepareRequest(long long now){
     context.sync(s.aiRoots);
     if(!context.covered()||!context.allowMessages(request.messages,now))return false;
     if(compat)return true;
-    const bool visual=mode==Presentation::Compose&&!request.jsonMode;
+    bool visual=mode==Presentation::Compose&&!request.jsonMode;
+#ifdef AIOS_ORBIT
+    if(orbitLayout)visual=false;
+#endif
     if(visual)planLayout();
     if(context.shared()&&!request.jsonMode)context.observeNetwork(rounds+1,now,ui.connected);
     const char* phase=!rounds?"initial":recovery.hasFinalReceipt(request)?"final":
@@ -462,8 +470,8 @@ bool Conversation::prepareRequest(long long now){
 #ifdef AIOS_ORBIT
         // The browser planner needs current geometry, never names from a
         // different window that could be mistaken for a navigation target.
-        else if(orbitPlan){
-            board=boardState();
+        if(orbitPlan||orbitLayout){
+            if(orbitPlan)board=boardState();
             for(auto& window:board["windows"])
                 if(window.at("role")!="browser")window.erase("title");
         }
@@ -488,6 +496,12 @@ void Conversation::retireContext(long long now){
         auto outcome=presentationOutcome();
         cp::Id root=outcome=="reused"?planning.reuse:
                     (outcome=="shown"||outcome=="presented")?assistance.focus:0;
+#ifdef AIOS_ORBIT
+        // A toolbar receipt can never make a selected native view the
+        // result of this task or confer ownership of it.
+        if(orbitLayout&&recovery.applies)
+            outcome=!recovery.commits?"rejected":orbit::layoutPresented()?"shown":"unconfirmed";
+#endif
         if(layouts.preview){
             outcome="waiting";
             previewTask=context.task();
