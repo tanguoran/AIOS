@@ -225,12 +225,10 @@ struct Planner {
         return best;
     }
 
-    // Enumerate continuous rectangles, never multiplying independent maxima.
-    // For each width keep a feasible height, then select distinct aspect ratios.
-    std::vector<Placement> options()const{
-        std::vector<Placement> result;
+    // Maximum stationary height for each outer width, on the placement grid.
+    // Keep this private geometry independent of the slots shared with a model.
+    std::array<int,maxWidth+1> stationaryHeights()const{
         const int budget=std::min(maxFootprint,remaining());
-        if(budget<32||nodes>=24)return result;
         std::array<int,maxWidth+1> height{};
         for(int y=top;y+4<=end;y+=step)for(int x=gridX;x+8<=right;x+=step){
             std::array<int,maxWidth+1> limit{};
@@ -248,6 +246,13 @@ struct Planner {
                 height[w]=std::max(height[w],h);
             }
         }
+        return height;
+    }
+
+    std::vector<Placement> options()const{
+        std::vector<Placement> result;
+        if(remaining()<32||nodes>=24)return result;
+        const auto height=stationaryHeights();
         auto add=[&](Placement p){
             if(!p||result.size()>=3)return;
             for(const auto& other:result)

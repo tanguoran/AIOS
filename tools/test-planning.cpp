@@ -42,6 +42,16 @@ int main(){
         assert(names.resolve()!="\1");
     }
     Intent intent;
+    intent.time=demo::TimeDisplay::Live;
+    auto live=PresentationPlan::make("show me a \1",intent,8,false,true,true);
+    assert(live.primary&&intent.review&&live.goal("").required);
+    assert(live.goal("").time==demo::TimeDisplay::Live&&live.prompt().find("timeA.hms")!=std::string::npos);
+    intent.time=demo::TimeDisplay::Analog;
+    auto analog=PresentationPlan::make("show me an analog clock",intent,0,false,true);
+    assert(analog.goal("").graphic&&analog.goal("").time==demo::TimeDisplay::Analog);
+    auto blocked=PresentationPlan::make("show me an analog clock",intent,0,false,false);
+    assert(blocked.textOnly&&!blocked.goal("").required&&blocked.goal("").time==demo::TimeDisplay::None);
+    intent={};
     auto plan=PresentationPlan::make("东京在日本哪里",intent,42,false,true);
     assert(plan.anchor==42&&plan.schematic&&plan.primary&&intent.review&&plan.relation=="nearby");
     for(auto question:{"Where is Orbit?", "浏览器在哪里？", "Where is MEMO?"}){

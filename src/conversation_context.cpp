@@ -393,6 +393,9 @@ void Conversation::planLayout(){
         if(context.owns(id)&&id!=ui.lastControlOwner)policy.movable.push_back(id);
         policy.previewable.push_back(id);
     }
+    // The answer bubble appears during inference and survives the commit.
+    // Its hit region must not cover the very output we are verifying.
+    policy.exclusions.push_back(ui.answerPreview());
     if(ui.reading)policy.exclusions.push_back({42,34,76,52});
 #ifdef AIOS_ORBIT
     for(const auto& external:ui.externalAreas())

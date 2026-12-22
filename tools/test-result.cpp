@@ -139,6 +139,45 @@ void rendered(){
     assert(result.outcome=="invalidated");
 }
 
+void liveEvidence(){
+    demo::UI ui(1280,800);
+    ui.cloud=true;
+    auto& s=ui.model;
+    auto root=node(7,"window",{15,18,36,35});
+    auto text=node(8,"text",{17,20,31,6});
+    text.text="12:34:56";
+    root.children={text};
+    auto unrelated=node(10,"text",{80,20,30,6});
+    unrelated.bindings["text"]="timeA.hms";
+    s.aiRoots={7,10};
+    s.view.root.children={root,unrelated};
+    s.view.revision=4;
+    ResultVerification check;
+    ResultGoal goal;
+    goal.required=true;
+    goal.time=demo::TimeDisplay::Live;
+    check.begin(16,s.view,goal);
+    check.attempt(s.view,"committed","",{7},false,100);
+    auto verify=[&](){
+        present(ui,true);
+        check.check(s.view,ui.frame(),0,true,120,1000);
+    };
+    verify();
+    assert(check.outcome=="partial"&&check.reason=="missing_live_time");
+    assert(ui.frame().views.at(10).hms&&!ui.frame().views.at(7).hms);
+    goal.reuse=7;
+    check.begin(17,s.view,goal);
+    verify();
+    assert(check.outcome=="not_submitted"&&check.reason=="missing_live_time");
+    s.view.root.children.front().children.front().bindings["text"]="timeA.hms";
+    verify();
+    assert(check.outcome=="reused"&&check.matched==1);
+    goal.time=demo::TimeDisplay::Analog;
+    check.begin(18,s.view,goal);
+    verify();
+    assert(check.outcome=="not_submitted"&&check.reason=="missing_hands");
+}
+
 void captions(){
     demo::UI ui(1280,800);
     ui.cloud=true;
@@ -298,6 +337,7 @@ void graphics(){
 int main(){
     rejected();
     rendered();
+    liveEvidence();
     captions();
     removeView();
     graphics();

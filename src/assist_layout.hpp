@@ -328,9 +328,9 @@ struct Measurer {
 };
 } // namespace sizing
 
-inline std::string layout(cp::Node& root,const demo::UI& ui,cp::Box area,bool precise,int pass) {
+inline std::string layout(cp::Node& root,const demo::UI& ui,cp::Box area,bool precise,int pass,int maxOuterWidth) {
     if(precise)return {};
-    const int width=area.w*45/100,height=area.h*60/100;
+    const int width=std::min(area.w*45/100,maxOuterWidth),height=area.h*60/100;
     if(auto error=sizing::Measurer{ui,pass}.measure(root,width,true);!error.empty())return error;
     auto& b=root.box;
     if(root.prefab.empty()) {

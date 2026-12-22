@@ -131,7 +131,11 @@ public:
             result.message = finish(jsonMode);
             if (result.message.is_null()) result.error = "protocol";
         }
-        if (result.error == "protocol") result.detail = detail_;
+        if (result.error == "protocol") {
+            result.detail = detail_;
+            result.malformedCanvas = done_ && finished_ && count_ == 1 &&
+                detail_ == "args_json" && calls_[0].name == "canvas_apply";
+        }
         result.testDropped = dropped_;
     }
 

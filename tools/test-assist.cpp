@@ -16,6 +16,17 @@ void checkIntent() {
     demo::Workbench s;
     const auto fact=ai::intent(s,"What is a byte?");
     assert(!fact.review && !fact.textOnly && !fact.precise);
+    using demo::TimeDisplay;
+    for(const char* q:{"show me a clock","Please show the current time!","请显示一个时钟。",
+                       "Show me a clock, please.","Show a live clock on the whiteboard","在白板上画个时钟"})
+        assert(ai::intent(s,q).time==TimeDisplay::Live);
+    assert(ai::intent(s,"Show me an analog clock").time==TimeDisplay::Analog);
+    assert(ai::intent(s,"Show me an analog clock on the canvas").time==TimeDisplay::Analog);
+    assert(ai::intent(s,"画个指针钟").time==TimeDisplay::Analog);
+    assert(ai::intent(s,"Display a digital clock").time==TimeDisplay::Digital);
+    for(const char* q:{"What time is it?", "Show me the time in Berlin","Show me a timer",
+                       "Do not show a clock","Explain the word clock","只用文字说说时钟","remove Clock"})
+        assert(ai::intent(s,q).time==TimeDisplay::None);
     assert(!ai::intent(s,"请帮我逐项核对这三个物品").effect);
     assert(ai::intent(s,"我想转动它看看会怎样").effect);
     assert(!ai::intent(s,"只用文字，先别揭晓").effect);
@@ -108,9 +119,141 @@ void checkContract() {
     std::puts("PASS composition schema, read-only inspection, VU budgets and quiet mode");
 }
 
-void checkMetrics(double unit) {
+void checkNarrowLayout(demo::UI& ui) {
+    using namespace ai::layout;
+    const auto node=Json::parse(R"({
+        "type":"column","children":[
+            {"type":"title","text":"Sample"},
+            {"type":"graphic","w":40,"h":16,"marks":[
+                {"type":"line","key":"spin","x1":12,"y1":8,"x2":12,"y2":2,
+                 "stroke":"ink","width":0.5,"pivot":[12,8]},
+                {"type":"text","x":24,"y":8,"size":2,"text":"12 ms"}],
+             "bindings":{"mark/spin/rotation":"timeA.second"}}]})");
+    auto check=[&](cp::Box obstacle,int expectedWidth){
+        demo::Workbench s;
+        ai::Assistance a;
+        a.layout.exclusions={obstacle};
+        a.layout.direct=true;
+        a.layout.shareGeometry=false;
+        a.active=[](){return true;};
+        int proofs=0,limited=0;
+        a.measure=[&](cp::Node& n,int pass,int width){
+            if(width<maxWidth)++limited;
+            return ai::assist::layout(n,ui,{0,6,160,94},false,pass,width);
+        };
+        a.proof=[&](const auto& candidate,const auto& roots,const auto& adapted){
+            ++proofs;
+            return ui.proof(candidate,roots,false,adapted);
+        };
+        auto inspect=ai::execute(s,"canvas_inspect",Json::object(),{},Presentation::Compose,&a);
+        assert(!inspect.contains("options")&&!inspect.contains("occupied"));
+        const Json op={{"kind","create"},{"node",node}};
+        const Json request={{"base_rev",s.view.revision},{"viewport_rev",s.view.viewport},
+                            {"catalog_rev",s.catalogRev},{"ops",Json::array({op})}};
+        const auto result=ai::execute(s,"canvas_apply",request,{},Presentation::Compose,&a);
+        if(!expectedWidth){
+            assert(result.at("issue")=="continuous_space"&&!proofs&&!s.view.revision);
+            return;
+        }
+        assert(result.at("status")=="committed"&&result.at("layout_pass")==0);
+        assert(!result.contains("bounds")&&a.shiftedRoots.empty()&&proofs==1);
+        const auto& root=s.view.root.children.at(0);
+        assert(onGrid(root.bounds)&&!close(root.bounds,obstacle)&&root.bounds.w==expectedWidth);
+        assert((limited>0)==(expectedWidth<44));
+        const auto& graphic=root.children.at(1);
+        const auto& line=graphic.marks.at(0);
+        const double scale=(expectedWidth-4)/40.;
+        assert(std::abs(line.x-12*scale)<1e-6&&std::abs(line.y2-2*scale)<1e-6);
+        assert(line.px==line.x&&line.py==line.y&&graphic.marks.at(1).size>=1.75);
+        assert(graphic.bindings.at("mark/spin/rotation")=="timeA.second");
+    };
+    check({2,12,117,72},38); // Right gap after the surface and grid alignment.
+    check({42,6,118,94},38); // A left gap is equally usable.
+    check({2,12,117,54},44); // Enough room underneath for the original design.
+    check({2,12,137,72},0);  // Leave a very thin strip unused.
+}
+
+void checkContent(demo::UI& ui){
+    using demo::TimeDisplay;
+    ai::ResultGoal goal;
+    goal.time=TimeDisplay::Live;
+    cp::Request req;
+    req.request=1;req.version="0.2";
+    auto& op=req.ops.emplace_back();
+    op.kind="create";
+    auto& root=op.node;
+    root.type="window";root.box={20,20,32,30};
+    cp::Node text;
+    text.type="text";text.box={2,2,28,5};text.text="Clock test";
+    root.children={text};
+    auto proof=[&](){
+        auto candidate=ui.model.runtime;
+        assert(candidate.apply(req).status=="committed");
+        const auto id=candidate.inspect().root.children.front().id;
+        return ui.proof(candidate,{id},false,{id},{},goal);
+    };
+    assert(proof()=="missing_live_time");
+    root.children.front().text="12:34:56";
+    assert(proof()=="missing_live_time");
+    goal={};
+    assert(proof().empty()); // Static labels are still legal when requested.
+    goal.graphic=true;
+    assert(proof()=="graphic");
+    goal={};goal.control=true;
+    assert(proof()=="control");
+    goal={};goal.time=TimeDisplay::Live;
+    text.text.clear();text.bindings["text"]="timeA.hms";
+    text.box.y=10;
+    root.state["off"]={true,0,0};
+    text.bindings["visible"]="off";
+    root.children.push_back(text);
+    assert(proof()=="missing_live_time");
+    root.children.back().bindings.erase("visible");
+    ui.secondsOfDay=86399;
+    assert(proof().empty()&&ui.secondsOfDay==86399);
+    goal.time=TimeDisplay::Analog;
+    assert(proof()=="missing_hands");
+    cp::Node g;
+    g.type="graphic";g.box={2,7,22,22};
+    cp::Mark hand;
+    hand.type="line";hand.key="H";hand.stroke="blue";hand.width=.5;
+    hand.x=hand.px=hand.x2=hand.y=hand.py=11;hand.y2=6;
+    g.marks.push_back(hand);
+    hand.key="M";hand.y2=2;
+    g.marks.push_back(hand);
+    g.bindings["mark/H/rotation"]="timeA.hour";
+    g.bindings["mark/M/rotation"]="timeA.second";
+    root.children.back()=g;
+    assert(proof()=="missing_hands");
+    auto& face=root.children.back();
+    face.bindings["mark/M/rotation"]="timeA.minute";
+    ui.secondsOfDay=0; // Hands may fully overlap at the actual sample.
+    assert(proof().empty());
+    face.marks.front().py-=2;
+    assert(proof()=="missing_hands");
+    face.marks.front().py+=2;
+    face.marks.front().rotation=90;
+    assert(proof()=="missing_hands");
+    face.marks.front().rotation=0;
+    goal.time=TimeDisplay::Digital;
+    assert(proof()=="missing_live_time");
+    goal.time=TimeDisplay::Live;
+    assert(proof().empty());
+    face.marks.front().opacity=0;
+    assert(proof()=="missing_live_time");
+    face.marks.front().opacity=1;
+    cp::Mark mask;
+    mask.type="rect";mask.fill="ink";mask.w=mask.h=22;
+    face.marks.push_back(mask);
+    assert(proof()=="missing_live_time");
+    assert(!ui.secondsOfDay&&ui.model.view.root.children.empty());
+}
+
+void checkMetrics(double unit,const char* atlas) {
     demo::UI ui(int(160*unit),int(100*unit));
-    assert(ui.openType("build/native-assets/type.bin") && ui.unit==unit);
+    assert(ui.openType(atlas) && ui.unit==unit);
+    checkNarrowLayout(ui);
+    checkContent(ui);
     // Sum independent atlas advances before rounding to whole VU. Mixed scripts
     // and proportional Latin text catch byte counts and fixed-cell estimates.
     for(bool bold:{false,true}) {
@@ -163,7 +306,7 @@ void checkMetrics(double unit) {
     separateLabels(dynamic,ui);
     assert(dynamic.marks[0].y==6&&dynamic.marks[1].y==6);
     auto exact=plot;
-    assert(ai::assist::layout(exact,ui,{0,6,160,94},true,0).empty()&&exact.marks[1].y==6);
+    assert(ai::assist::layout(exact,ui,{0,6,160,94},true,0,12).empty()&&exact.marks[1].y==6);
     cp::Request req;
     req.request=1;req.version="0.2";
     auto& op=req.ops.emplace_back();
@@ -201,7 +344,7 @@ void checkMetrics(double unit) {
     op.node.marks.front().text="Other";
     assert(probe()=="label");
     assert(ui.model.view.root.children.empty() && !ui.model.view.revision);
-    std::printf("PASS %g px/VU metrics, overlap rejection, label separation and pixel proof\n",unit);
+    std::printf("PASS %g px/VU metrics, narrow layouts, overlap rejection, label separation and pixel proof\n",unit);
 }
 
 // Only rectangles and test labels. The measurement seam lets us specify
@@ -242,7 +385,7 @@ struct Fixture {
         a.layout.restrictEdits=true;
         a.layout.relation="nearby";
         a.layout.anchor=anchor;
-        a.measure=[](cp::Node& n,int){n.box={0,0,40,30};return std::string{};};
+        a.measure=[](cp::Node& n,int,int){n.box={0,0,40,30};return std::string{};};
         a.proof=[](const auto&,const auto&,const auto&){return std::string{};};
     }
     Json apply(Json op=Json{{"kind","create"},{"node",{{"type","text"},{"text","test"}}}}){
@@ -316,7 +459,7 @@ void checkTransactions(){
     using namespace ai::layout;
     Fixture t;
     t.movable();
-    t.a.measure=[](cp::Node& n,int pass){
+    t.a.measure=[](cp::Node& n,int pass,int){
         n.box=pass==1?cp::Box{0,0,32,26}:cp::Box{0,0,40,30};
         return std::string{};
     };
@@ -415,12 +558,13 @@ void checkRemeasure(){
 }
 } // namespace
 
-int main() {
+int main(int argc,char** argv) {
     checkIntent();
     checkContract();
     checkPlacement();
     checkTransactions();
     checkConfirmation();
     checkRemeasure();
-    for(double unit:{8.,8.5,16.})checkMetrics(unit);
+    const char* atlas=argc>1?argv[1]:"build/native-assets/type.bin";
+    for(double unit:{8.,8.5,16.})checkMetrics(unit,atlas);
 }

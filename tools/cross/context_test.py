@@ -23,6 +23,12 @@ DENY = "do not remove memo"
 ORBIT = "Where is Orbit?"
 PLAN = "open Orbit"
 TOOLBAR = "change the layout"
+CLOCK = "show me a clock"
+CLOCK_REPLY = "Clock ready."
+CLOCK_STEPS = {
+    "missing_done": ["inspect", "placeholder", "repair", "drop-done"],
+    "args_json": ["inspect", "bad-args", "json-repair", "answer"],
+}
 TOOLBAR_REPLIES = {
     "clarify": "Which layout would you like to change?",
     "bottom": "I moved the toolbar to the bottom.",
@@ -32,6 +38,93 @@ TOOLBAR_REPLIES = {
 
 
 class BoardHandler(checks.ContextHandler):
+    def clock(self, tools, request, ctx):
+        """A malformed sample and its repair are one turn, never a real model test."""
+        test = self.server.fixture
+        step = len(test.events)
+        repair = test.clock_case == "args_json"
+        phases = ("initial", "tool", "recovery" if repair else "tool", "final")
+        require(step < 4 and ctx["phase"] == phases[step], "Repeated or skipped clock request")
+        require(ctx["coverage"] == "board" and "layout" not in ctx and "task" not in ctx,
+                "Clock request unexpectedly shared task details")
+        board = ctx["board"]
+        require(board["revision"] == int(step == 3), "Rejected clock changed the scene")
+        require(len(board["windows"]) == 1 + int(step == 3) and
+                any(w.get("title") == "Orbit" and w["role"] == "browser" and w["protected"]
+                    and w["bounds"] == test.orbit_bounds for w in board["windows"]),
+                "Missing Orbit or leaked placeholder window")
+        names = {entry["function"]["name"] for entry in request.get("tools", [])}
+        expected = ["call_canvas_inspect"] if repair else ["call_canvas_inspect"] + ["call_canvas_apply"] * 2
+        require([t["tool_call_id"] for t in tools] == expected[:step],
+                "Unexpected clock tool sequence")
+        require("orbit_layout" not in names, "Clock request entered Orbit planning")
+        if repair and step == 2:
+            require(not names and request.get("response_format") == {"type": "json_object"},
+                    "Clock repair must request a single JSON object without tools")
+        else:
+            require("response_format" not in request, "Clock response stuck in JSON mode")
+        if repair:
+            messages = request["messages"]
+            require([m["content"] for m in messages if m["role"] == "user"] == [CLOCK],
+                    "Clock repair changed the original question")
+            system = messages[0]["content"]
+            require(system.count("[AIOS drawing recovery]") == int(step == 2) and "bad_clock" not in system,
+                    "Clock recovery instruction escaped its phase or leaked a discarded call")
+            if step == 1:
+                test.clock_chain = messages[1:]
+            if step >= 2:
+                require(messages[1:] == test.clock_chain,
+                        "Clock repair lost the inspect receipt or added an invented tool call")
+            require(system.count("[AIOS canvas result] committed") == int(step == 3),
+                    "Wrong structured clock receipt")
+        if step == 0:
+            require("canvas_inspect" in names, "Clock inspection unavailable")
+            name, args = "canvas_inspect", {}
+        elif step < 3:
+            inspect = json.loads(tools[0]["content"])
+            require(inspect["status"] == "ok" and inspect["scene_rev"] == board["revision"],
+                    "Missing clock inspection")
+            if step == 1 or not repair:
+                require("canvas_apply" in names, "Missing canvas_apply opportunity")
+            if step == 2 and not repair:
+                rejected = json.loads(tools[-1]["content"])
+                require(rejected["status"] == "rejected" and rejected["issue"] == "missing_live_time",
+                        "Static clock content did not fail the live time check")
+            title = dict(type="title", text="Clock test" if step == 1 else "Clock")
+            value = (dict(type="text", text="test") if step == 1 else
+                     dict(type="text", bindings={"text": "timeA.hms"}))
+            name = "canvas_apply"
+            args = dict(base_rev=inspect["scene_rev"], viewport_rev=inspect["viewport_rev"],
+                        catalog_rev=inspect["catalog_rev"],
+                        ops=[dict(kind="create", node=dict(type="column", children=[title, value]))])
+        else:
+            require(not names, "Clock completion still offered tools")
+            if not repair:
+                receipt = json.loads(tools[-1]["content"])
+                require(receipt["status"] == "committed" and receipt["scene_rev"] == 1,
+                        "Clock correction did not commit exactly once")
+            clocks = [w for w in board["windows"] if w["role"] == "clock"]
+            require(len(clocks) == 1 and not clocks[0].get("obscured"),
+                    "No unobstructed clock on the final frame")
+            test.clock_bounds = clocks[0]["bounds"]
+        test.events.append(CLOCK_STEPS[test.clock_case][step])
+        self.headers_for(200, "text/event-stream")
+        if repair and step == 1:
+            # The SSE and its terminal marker are valid. Only arguments are incomplete.
+            self.event({"role": "assistant", "tool_calls": [
+                {"index": 0, "id": "bad_clock", "type": "function",
+                 "function": {"name": name, "arguments": '{"ops":['}}]}, "tool_calls")
+        elif repair and step == 2:
+            self.event({"content": json.dumps(args, separators=(",", ":"))}, "stop")
+        elif step == 3:
+            self.event({"content": CLOCK_REPLY}, "stop")
+            if not repair:
+                return  # Drop only the final DONE in the post-commit failure case.
+        else:
+            self.call(name, args)
+            self.event({}, "tool_calls")
+        self.wfile.write(b"data: [DONE]\n\n")
+
     def toolbar(self, tools, request, board):
         test = self.server.fixture
         case = test.toolbar_case
@@ -81,7 +174,7 @@ class BoardHandler(checks.ContextHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
     def respond(self, prompt, tools, request):
-        if prompt not in (QUESTION, INVENTORY, DISMISS, DENY, ORBIT, PLAN, TOOLBAR):
+        if prompt not in (QUESTION, INVENTORY, DISMISS, DENY, ORBIT, PLAN, TOOLBAR, CLOCK):
             return super().respond(prompt, tools, request)
         test = self.server.fixture
         messages = request["messages"]
@@ -95,10 +188,12 @@ class BoardHandler(checks.ContextHandler):
         test.snapshots.add(ctx["snapshot"])
         require(all(word not in block for word in ("private-body", "timeA.", "https://", "http://")),
                 "Raw board content leaked")
-        phase = "initial" if not tools else "final" if prompt in (DISMISS, TOOLBAR) else "tool"
-        require(ctx["phase"] == phase, "Incorrect request phase")
         board = ctx["board"]
         require(board["complete"] and board["frame_ready"], "Unconfirmed window list")
+        if prompt == CLOCK:
+            return self.clock(tools, request, ctx)
+        phase = "initial" if not tools else "final" if prompt in (DISMISS, TOOLBAR) else "tool"
+        require(ctx["phase"] == phase, "Incorrect request phase")
         if prompt == TOOLBAR:
             return self.toolbar(tools, request, board)
         if prompt == PLAN:
@@ -322,28 +417,120 @@ def board(console, monitor, fixture):
     require(not fixture.errors and fixture.events.count("board") == 18, "Unexpected provider traffic")
 
 
-def test(arch):
+def check_clock(console, monitor, fixture):
+    run = console.command
+    run("ai on", "Cloud on:")
+    run("ai context default", "Default context policy restored.")
+    before = inspect_canvas(run)
+    require(before["scene_rev"] == 0 and not before["ai_nodes"] and
+            before["browser"] == dict(state="visible", bounds=[2, 12, 117, 72], protected=True),
+            "Expected a fresh WA desktop")
+    fixture.orbit_bounds = before["browser"]["bounds"]
+
+    def orbit_unchanged():
+        status = run("ai orbit status").decode().split()
+        require({"mode=A", "layout=none", "bound=0", "actions=0", "document=0",
+                 "shown_document=0"} <= set(status), "Clock request affected Orbit")
+
+    orbit_unchanged()
+    repair = fixture.clock_case == "args_json"
+    markers = (("[recovery=resume detail=args_json]", CLOCK_REPLY, "AI done. tools=2") if repair else
+               ("[canvas_apply rejected]", "[missing_live_time]", "AI recovered. recovery=local detail=missing_done"))
+    response = run("ask " + CLOCK, "[canvas_inspect ok]", "[canvas_apply committed]",
+                   "presentation=shown evidence=verified", *markers)
+    require(response.count(b"[canvas_inspect ok]") == response.count(b"[canvas_apply committed]") == 1
+            and response.count(b"[recovery=resume") == int(repair), "Unexpected clock replay")
+    if repair:
+        require(response.count(CLOCK_REPLY.encode()) == 1 and b"[canvas_apply rejected]" not in response,
+                "Malformed tool reached dispatch or final clock reply was lost")
+    run("ai status", "last_issue=" + fixture.clock_case, "last_requests=4",
+        "last_tools=2" if repair else "last_tools=3", "last_applies=1" if repair else "last_applies=2",
+        "last_commits=1", "last_apply=committed", f"resumed={int(repair)}", f"local_receipt={int(not repair)}")
+    after = inspect_canvas(run)
+    require(after["scene_rev"] == 1 and after["browser"] == before["browser"]
+            and len(after["ai_nodes"]) == 3, "Unexpected scene after clock recovery")
+    root, title, digits = after["ai_nodes"]
+    require(root["parent"] == 0 and title["parent"] == digits["parent"] == root["id"] and
+            digits["type"] == "text" and
+            [root["bounds"][k] for k in ("x", "y", "w", "h")] == fixture.clock_bounds,
+            "Mismatch between final board and local clock")
+
+    # Sample only the actual clock children. A changing OS header, answer
+    # preview, pointer or unrelated web surface cannot count as a ticking clock.
+    def crop(rgb, node):
+        x, y, w, h = (node["bounds"][k] * 8 for k in ("x", "y", "w", "h"))
+        return b"".join(rgb[(row * monitor.width + x) * 3:(row * monitor.width + x + w) * 3]
+                        for row in range(y, y + h))
+
+    rgb = frame(monitor)
+    if repair:
+        # The UI preview starts at (88, 95) VU. Check that the brief model
+        # reply produced text there, without a long JSON or recovery notice.
+        def ink(x, w):
+            return sum(channel < 190 for y in range(93*8, 97*8)
+                       for channel in rgb[(y*monitor.width + x*8)*3:(y*monitor.width + (x+w)*8)*3:3])
+        require(ink(88, 15) > 24 and ink(108, 6) == 0, "Expected a short visible clock reply")
+    heading = crop(rgb, title)
+    values = {crop(rgb, digits)}
+    end = time.monotonic() + 8
+    while len(values) < 3 and time.monotonic() < end:
+        time.sleep(.3)
+        rgb = frame(monitor)
+        require(crop(rgb, title) == heading, "Clock heading moved between ticks")
+        sample = crop(rgb, digits)
+        if all(sum(a != b for a, b in zip(sample, prior)) > 48 for prior in values):
+            values.add(sample)
+    require(len(values) == 3, "No two distinct clock ticks in the live text region")
+    orbit_unchanged()
+    require(inspect_canvas(run) == after, "Clock ticks changed the scene or Orbit")
+    run("ai off", "Key and history cleared.")
+    run("ai status", "cloud=off key=missing")
+    require(not fixture.errors and fixture.events == CLOCK_STEPS[fixture.clock_case],
+            "Unexpected clock provider traffic")
+
+
+def run_guest(arch, clock):
     with tempfile.TemporaryDirectory(dir="build") as tmp, Fixture(Path(tmp)) as fixture:
         fixture.http.RequestHandlerClass = BoardHandler
+        fixture.clock_case = clock
         fixture.snapshots = set()
         fixture.release = threading.Event()
         checks.cloud.canvas.ROOTFS = vm.verify(arch, orbit=True) / "rootfs.cpio.gz"
         initrd = checks.cloud.test_initrd(Path(tmp), fixture.ca)
         with guest(arch, "WA", initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
             console = Console(serial, fixture)
-            checks.exercise(console, fixture)
+            if clock:
+                console.wait(0, b"Protocol ready 1280x800 uid=1000", b"AIOS: eth0 ready ip=",
+                             checks.cloud.PROMPT, timeout=40)
+                console.command(f"ai endpoint https://10.0.2.2:{fixture.port}", "Endpoint changed.")
+            else:
+                checks.exercise(console, fixture)
             console.wait(console.send("ai key"), b"API key (hidden, session only): ")
             console.wait(console.send(fixture.key), b"Key loaded for ", b"AIOS > ")
-            board(console, monitor, fixture)
-    print("PASS", arch, "WA HTTPS, 18 board and 7 toolbar requests, verified dismissal and relayout")
+            if clock:
+                check_clock(console, monitor, fixture)
+            else:
+                board(console, monitor, fixture)
+    if clock:
+        print("PASS", arch, "WA mock HTTPS,", clock, "recovery, live clock ticks, no replay or navigation")
+    else:
+        print("PASS", arch, "WA HTTPS, 18 board and 7 toolbar requests, verified dismissal and relayout")
+
+
+def test(arch, clock_only=False):
+    if not clock_only:
+        run_guest(arch, clock=None)
+    for case in CLOCK_STEPS:
+        run_guest(arch, clock=case)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arch", choices=(*vm.ARCHES, "all"), nargs="?", default="all")
+    parser.add_argument("--clock-only", action="store_true", help="Run only the isolated clock regressions")
     args = parser.parse_args()
     openssl = vm.PROJECT / ".cache/win/debug/mingw64/bin"
     if (openssl / "openssl.exe").is_file():
         os.environ["PATH"] = str(openssl) + os.pathsep + os.environ["PATH"]
     for target in vm.ARCHES if args.arch == "all" else (args.arch,):
-        test(target)
+        test(target, args.clock_only)

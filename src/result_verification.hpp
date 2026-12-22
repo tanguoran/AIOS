@@ -1,7 +1,8 @@
 #pragma once
 
-#include "protocol.hpp"
+#include "protocol_scenes.hpp"
 #include <algorithm>
+#include <cmath>
 
 // Local evidence only. Do not put labels, samples, tool arguments or pixels
 // in the session summary. A successful write is not proof of user attention.
@@ -21,6 +22,23 @@ struct ViewIdentity {
 struct VisibleView {
     ViewIdentity id;
     bool clear=false,body=false,control=false,marker=false,red=false;
+    // Sources reached while painting this root, after visibility and clipping.
+    bool hms=false,pairedHands=false;
+    std::map<std::pair<int,int>,unsigned> rotationAxes;
+    void rotation(const cp::Mark& m,const std::string& source,double unit,int x,int y){
+        const unsigned part=source=="timeA.hour"?1:source=="timeA.minute"?2:0;
+        if(!part||!m.opacity||(m.type!="line"&&m.type!="rect"))return;
+        // At zero source angle the hand points up. Match axes in screen
+        // pixels so a design may split the hands across different nodes.
+        const double dx=(m.type=="line"?(m.x+m.x2)*.5:m.x+m.w*.5)-m.px;
+        const double dy=(m.type=="line"?(m.y+m.y2)*.5:m.y+m.h*.5)-m.py;
+        const double a=std::remainder(m.rotation,360.)*.017453292519943295;
+        if((std::sin(a)*dx+std::cos(a)*dy)*unit>=-1||
+            std::abs(std::cos(a)*dx-std::sin(a)*dy)*unit>1)return;
+        auto& axis=rotationAxes[{x,y}];
+        axis|=part;
+        pairedHands|=axis==3;
+    }
     // A zero index is a text node. Otherwise it is a one-based mark index.
     std::vector<std::pair<cp::Id,size_t>> labels;
     unsigned shapes=0;
@@ -65,6 +83,22 @@ struct ResultGoal {
     bool required=false,graphic=false,control=false,marker=false,schematic=false;
     bool requiresNew=false,red=false;
     cp::Id reuse=0;
+    demo::TimeDisplay time=demo::TimeDisplay::None;
+
+    // One contract for private trial renders, actual frames and reuse. Frame
+    // identity, overlying windows and input-map freshness are checked separately.
+    const char* missing(const VisibleView& v) const {
+        using demo::TimeDisplay;
+        if(time!=TimeDisplay::None){
+            const bool digital=time!=TimeDisplay::Analog&&v.hms;
+            const bool hands=time!=TimeDisplay::Digital&&v.pairedHands&&(v.shapes||v.marker);
+            if(!digital&&!hands)return time==TimeDisplay::Analog?"missing_hands":"missing_live_time";
+        }
+        if(graphic&&!v.shapes&&!v.marker)return "graphic";
+        if(marker&&(!v.marker||(red&&!v.red)))return "marker";
+        if(control&&!v.control)return "control";
+        return nullptr;
+    }
 };
 
 struct ResultVerification {
@@ -145,10 +179,9 @@ struct ResultVerification {
             const auto& v=it->second;
             if(!v.clear)return "obscured";
             if(!v.body&&!v.shapes&&!v.marker&&!v.control)return "empty";
-            if(goal.graphic&&!v.shapes&&!v.marker)return "graphic";
             if(goal.schematic)if(auto issue=schematicIssue(v,scene,question))return issue;
-            if(goal.marker&&(!v.marker||(goal.red&&!v.red)))return "marker";
-            if(goal.control&&(!v.control||shown.hits!=shown.serial))return "control";
+            if(auto issue=goal.missing(v))return issue;
+            if(goal.control&&shown.hits!=shown.serial)return "control";
             ++matched;
             return nullptr;
         };
@@ -178,6 +211,10 @@ struct ResultVerification {
             return "部分更新已提交，未能确认全部要求。";
         }
         if(outcome=="not_submitted"){
+            if(reason=="missing_live_time"||reason=="missing_hands")
+                return "云端方案未通过走时检查，原画面已保留。";
+            if(reason=="graphic"||reason=="marker"||reason=="control")
+                return "云端方案缺少所需的可见图形或可操作控件，原画面已保留。";
             if(reason=="approval_required")return "画布尚未更新。按 G 查看布局调整建议。";
             if(reason=="missing_glyph")return "部分文字无法显示，本次未提交，原有画面已保留。";
             if(reason=="text_contrast")return "文字与背景对比不足，本次未提交。";

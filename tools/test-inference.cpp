@@ -76,6 +76,37 @@ void receiptPolicy() {
     assert(ai::TurnRecovery::repairable({{}, "protocol",200,"tool_markup"}));
 }
 
+void drawingRecovery(){
+    Json bad={{"index",0},{"id","bad"},{"type","function"},
+              {"function",{{"name","canvas_apply"},{"arguments","{\"ops\":["}}}};
+    Json other={{"index",1},{"id","second"},{"type","function"},
+                {"function",{{"name","system_time"},{"arguments","{}"}}}};
+    auto one=event({{"tool_calls",Json::array({bad})}},"tool_calls");
+    const auto result=decode(one+done);
+    assert(result.detail=="args_json"&&result.malformedCanvas&&result.message.is_null());
+    assert(!decode(one).malformedCanvas);
+    assert(!decode(event({{"tool_calls",Json::array({bad,other})}},"tool_calls")+done).malformedCanvas);
+    bad["function"]["name"]="canvas_dismiss";
+    assert(!decode(event({{"tool_calls",Json::array({bad})}},"tool_calls")+done).malformedCanvas);
+    ai::Request base;
+    base.messages.push_back({{"role","system"},{"content","initial"}});
+    for(auto name:{"canvas_inspect","canvas_apply","system_status","system_time"})
+        base.tools.push_back({{"function",{{"name",name}}}});
+    for(auto prior:{"none","committed","rejected","suppressed","withdrawn","ok"}){
+        auto req=base;
+        ai::TurnRecovery ledger;
+        if(std::string(prior)!="none")ledger.receipt("canvas_inspect","ok");
+        if(std::string(prior)=="withdrawn")req.tools.clear();
+        else if(std::string(prior)!="none"&&std::string(prior)!="ok")ledger.receipt("canvas_apply",prior);
+        ledger.resume(req,true);
+        assert(ledger.canvasProposal==(std::string(prior)=="ok"));
+        if(ledger.canvasProposal){
+            assert(req.tools.size()==1&&req.tools[0]["function"]["name"]=="canvas_apply");
+            assert(!ledger.allows(req,Json::array({other})));
+        }
+    }
+}
+
 void wireBudgets() {
     std::atomic_bool cancel{false};
     ai::OnText none;
@@ -260,6 +291,7 @@ int main() {
     argumentBudgets();
     dropTerminalMarker();
     receiptPolicy();
+    drawingRecovery();
     invalid();
     std::puts("Inference: config, cancellation, SSE fragments, tool budgets, diagnostics and [DONE] loss passed.");
 }
