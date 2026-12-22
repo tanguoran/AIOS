@@ -48,14 +48,22 @@ struct BoardItem {
     bool clear;
 };
 
-// Both local queries and the opt-in projection use the same frame. Never
-// infer that a window disappeared because it is absent from editable nodes.
+// Queries, local actions and every provider round must agree on which
+// scene, viewport and pointer interaction actually reached the display.
+bool currentFrame(const demo::UI& ui){
+    const auto& s=ui.model;
+    const auto& frame=ui.frame();
+    return s.frameReady&&frame.ready&&!ui.drag.owner&&
+           s.presentedRevision==s.view.revision&&s.presentedInteraction==s.interactionSerial&&
+           frame.revision==s.view.revision&&frame.viewport==s.view.viewport&&
+           frame.interaction==s.interactionSerial;
+}
+
 std::vector<BoardItem> boardItems(const demo::UI& ui){
     const auto& s=ui.model;
     const auto& frame=ui.frame();
     std::vector<BoardItem> items;
-    if(!s.frameReady||!frame.ready||ui.drag.owner||frame.revision!=s.view.revision||
-       frame.viewport!=s.view.viewport||frame.interaction!=s.interactionSerial)return items;
+    if(!currentFrame(ui))return items;
     for(const auto& root:s.view.root.children){
         if(!root.visible||root.internal)continue;
         BoardItem item{root,{}, {},true};
@@ -65,6 +73,14 @@ std::vector<BoardItem> boardItems(const demo::UI& ui){
             item.caption=found->second.captionText(s.view);
             item.clear=found->second.clear;
             item.summary.scan(root);
+            // A timestamp in an otherwise named window is not its identity.
+            if(item.summary.clock&&!item.caption.empty()){
+                BoardMentions title(item.caption);
+                title.add(root.id,"Clock");
+                title.add(root.id,"时钟");
+                title.resolve();
+                item.summary.clock=!title.order.empty();
+            }
         }else{
             if(!std::any_of(ui.hits.begin(),ui.hits.end(),[&](const demo::Hit& h){
                 return h.owner==root.id&&h.action=="drag";
@@ -129,18 +145,72 @@ Json Conversation::browserWindow()const{
 }
 #endif
 
+bool Conversation::boardReady()const{
+#ifdef AIOS_ORBIT
+    if(ui.appHost&&ui.appHost->placing())return false;
+#endif
+    return ui.panel==demo::Panel::None&&!ui.model.runtime.captured()&&currentFrame(ui);
+}
+
+bool Conversation::beginQuestion(long long now){
+    const auto& s=ui.model;
+    context.sync(s.aiRoots);
+    BoardMentions names(current);
+    if(!compat&&!request.jsonMode){
+        if(!boardReady())return false;
+        for(const auto& item:boardItems(ui))
+            if(includes(s.aiRoots,item.root.id))names.add(item.root.id,item.caption);
+        names.resolve();
+    }
+    return context.begin(current,turn,now,0,names.order);
+}
+
+// Only the original local submission may dismiss a view. No tool, alias,
+// stored message or inferred role enters this path.
+string Conversation::dismissView(const string& title,bool zh){
+    auto& s=ui.model;
+    auto items=boardItems(ui);
+    BoardMentions targets(title);
+    for(const auto& item:items)targets.add(item.root.id,item.caption);
+    if(targets.resolve()!="\1"){
+        if(title.find(' ')!=string::npos)return {};
+        return zh?"未找到标题完全匹配的白板窗口，未移除。":
+                  "No matching window title on the whiteboard. Nothing removed.";
+    }
+    if(targets.order.size()!=1)
+        return zh?"有多个同名窗口，未移除。":"Multiple windows have that name. Nothing removed.";
+    const auto id=targets.order.begin()->first;
+    const auto match=std::find_if(items.begin(),items.end(),[&](const BoardItem& i){return i.root.id==id;});
+    if(match==items.end())return {};
+    if(match->root.pinned)
+        return zh?"窗口已固定，请先取消固定。":"That window is pinned. Unpin it first.";
+    // removeView replaces the scene. Do not retain a node reference.
+    const auto caption=match->caption;
+    if(!boardReady()||!s.removeView(id))
+        return zh?"未移除窗口，请核对白板。":"Window not removed. Check the whiteboard.";
+    dropPreview();
+    layouts={};
+    if(selection==id){selection=0;context.select(0);}
+    ++attentionEpoch;
+    context.sync(s.aiRoots);
+    if(assistance.focus==id)assistance.focus=0;
+    if(ui.lastControlOwner==id)ui.lastControlOwner=0;
+    for(const auto& h:ui.hits)if(h.owner==id&&h.action==ui.focus)ui.focus.clear();
+    removal={id,ui.frame().serial,zh,caption};
+    return {};
+}
+
 string Conversation::boardAnswer(const string& text)const{
     auto query=boardQuery(text);
     auto items=boardItems(ui);
     BoardMentions names(text);
+    const bool zh=std::any_of(text.begin(),text.end(),[](unsigned char c){return c>=0x80;});
     if(query==BoardQuery::None){
         for(const auto& item:items)mention(names,item);
         query=boardQuery(names.resolve());
         if(query!=BoardQuery::Named)return {};
     }
-    const auto& s=ui.model;
-    const bool zh=std::any_of(text.begin(),text.end(),[](unsigned char c){return c>=0x80;});
-    if(!s.frameReady||!ui.frame().ready||s.presentedRevision!=s.view.revision||s.presentedInteraction!=s.interactionSerial)
+    if(!currentFrame(ui))
         return zh?"白板正在更新，请稍后再查。":"The whiteboard is updating. Check again shortly.";
     string out;
     auto append=[&](const string& label,cp::Box b){
@@ -310,8 +380,9 @@ Json Conversation::snapshot(bool full){
         {"catalog_rev",s.catalogRev},{"interaction",s.interactionSerial},{"selection_rev",attentionEpoch}};
     if(!full)return data;
     data["display_revision"]=s.presentedRevision;
-    data["frame_ready"]=s.frameReady&&s.presentedRevision==s.view.revision&&
-                        s.presentedInteraction==s.interactionSerial;
+    data["scope"]="related";
+    data["frame_ready"]=boardReady();
+    if(!data["frame_ready"].get<bool>())return data;
     namespace ws=canvas::workspace;
     data["area_vu"]={0,ws::top,ws::width,ws::height};
     data["grid_vu"]={ws::gridX,ws::top,ws::gridStep};
@@ -334,7 +405,10 @@ Json Conversation::snapshot(bool full){
         if(ref.empty())continue;
         auto b=n.bounds;
         Json view={{"ref",ref},{"role",item.summary.role()},
-            {"bounds",{b.x,b.y,b.w,b.h}},{"protected",!includes(local.movable,n.id)}};
+            {"bounds",{b.x,b.y,b.w,b.h}},{"protected",!includes(local.movable,n.id)},
+            {"editable",includes(local.editable,n.id)}};
+        if(s.runtime.manual(n.id))view["manual"]=true;
+        if(n.pinned)view["pinned"]=true;
         // Only an ordinal relative to this user's question crosses the
         // boundary. No caption, private text, persistent ID or edit token.
         auto match=names.order.find(n.id);

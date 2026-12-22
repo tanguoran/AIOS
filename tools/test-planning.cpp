@@ -34,6 +34,25 @@ int main(){
         names.add(7,"Memos");
         assert(boardQuery(names.resolve())==BoardQuery::None);
     }
+    for(auto text:{"remove memo"," REMOVE  MeMo ","please remove the memo widget from the whiteboard.",
+                   "close Team Notes","delete memo card","移除 MEMO","请把白板上的 MEMO 卡片移除",
+                   "把 Team Notes 从画布上删掉","帮我关闭 MEMO 窗口。"}){
+        BoardMentions names(boardRemoval(text));
+        names.add(7,"MEMO");
+        names.add(8,"Team Notes");
+        assert(names.resolve()=="\1"&&names.order.size()==1);
+    }
+    for(auto text:{"do not remove memo","remove Memos","remove MemoPro","remove all widgets","remove it",
+                   "remove memo and Clock","delete memo from disk","how to remove memo","remove memo?",
+                   "remove Orbit","不要删除 MEMO","移除 MEMO 里的时钟","能否删掉 MEMO？","把 memo 和 clock 移除"}){
+        BoardMentions names(boardRemoval(text));
+        names.add(7,"MEMO");
+        names.add(8,"Clock");
+        names.add(9,"Orbit");
+        names.add(10,"all widgets");
+        names.add(11,"memo and Clock");
+        assert(names.resolve()!="\1");
+    }
     Intent intent;
     auto plan=PresentationPlan::make("东京在日本哪里",intent,42,false,true);
     assert(plan.anchor==42&&plan.schematic&&plan.primary&&intent.review&&plan.relation=="nearby");

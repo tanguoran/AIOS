@@ -1,5 +1,6 @@
 #include "conversation.hpp"
 #include "ai_limits.hpp"
+#include "board_query.hpp"
 #include "canvas_core.hpp"
 #include "prefab.hpp"
 #include "composition.hpp"
@@ -76,7 +77,7 @@ Conversation::Conversation(demo::UI& u,Boot& boot,IInferenceBackend& api)
 }
 Conversation::~Conversation(){
     stop();
-    if(ui.working&&waitingForFrame.empty())pthread_join(worker,nullptr);
+    if(workerRunning)pthread_join(worker,nullptr);
     if(peer>=0)close(peer);
     wipe(cfg.key);
 }
@@ -327,17 +328,35 @@ string Conversation::command(const string& line,demo::Questions* terminal){
         return "Key loaded for "+cfg.endpoint+". Type ai on to enable.";
     }
     string text=line.substr(1);
+#ifdef AIOS_ORBIT
+    if(ui.appHost&&ui.appHost->placing()&&isQuestion(line))return "Busy. Finish the current interaction first.";
+#endif
     if(line[0]=='?'&&ui.cloud&&!compat){
-        if(auto answer=boardAnswer(text);!answer.empty()){
-            // Local inspection consumes one-question consent without changing
-            // the user's pointer selection or starting a new model turn.
+        // Resolve names before choosing a task, its history or its grant.
+        // A later refresh cannot repair a task chosen from a stale frame.
+        if(!boardReady())return "The whiteboard is updating. Try again shortly.";
+        const auto target=boardRemoval(text);
+        auto answer=target.empty()?boardAnswer(text):dismissView(target,
+            std::any_of(text.begin(),text.end(),[](unsigned char c){return c>=0x80;}));
+        if(!answer.empty()||removal.root){
+            // Local board requests consume one-question consent, including
+            // when the selected view belonged to a different task.
             context.discard(true);
             consent.unused=false;
+            ui.localReceipt=true;
+            if(removal.root){
+                ui.answer.clear();
+                ui.page=0;
+                ui.reading=false;
+                ui.working=true;
+                cancel=false;
+                deadline=ms()+2000;
+                if(terminal)peer=terminal->take();
+            }
             return answer;
         }
     }
 #ifdef AIOS_ORBIT
-    if(ui.appHost&&ui.appHost->placing()&&isQuestion(line))return "Busy. Finish the current interaction first.";
     if(line[0]=='?' && (text=="帮我后退"||text=="帮我在浏览器后退"||
        text=="浏览器后退"||text=="go back in Orbit"||text=="go back in the browser"))
         return "Use Back in Orbit. AIOS cannot click inside the browser for you.";
@@ -414,8 +433,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     planning={};
     aliases=ViewAliases(turn);
     if(!probing){
-        context.sync(s.aiRoots);
-        context.begin(current,turn,ms());
+        if(!beginQuestion(ms()))return "Invalid question.";
         consent.unused=false;
         startAttention=attentionEpoch;
         if(!compat&&!structured){
@@ -525,6 +543,24 @@ string Conversation::command(const string& line,demo::Questions* terminal){
 
 bool Conversation::launch(){
     if(!active())return false;
+    // A tool can commit between two POSTs, before the compositor runs.
+    // Yield to it without blocking input or creating a second worker.
+    if(!probing&&!compat&&!request.jsonMode&&mode==Presentation::Compose&&
+       context.canvasAllowed()&&!boardReady()){
+        const auto now=ms();
+        if(!awaitFrameUntil)awaitFrameUntil=now+500;
+        if(now<awaitFrameUntil){ui.working=true;return true;}
+        // The display can remain unavailable. Continue with a partial
+        // response, without offering tools for an unverified scene.
+        auto& tools=request.tools;
+        for(auto it=tools.begin();it!=tools.end();){
+            const auto& name=it->at("function").at("name").get_ref<const string&>();
+            if(name.rfind("canvas_",0)==0)it=tools.erase(it);
+            else ++it;
+        }
+        reviewPending=false;
+    }
+    awaitFrameUntil=0;
     if(!probing&&!prepareRequest(ms())){cancel=true;return false;}
     // Opt-in serial experiment, armed for exactly one real post-commit response.
     request.testDropDone=recovery.verify&&recovery.commits>0;
@@ -544,7 +580,7 @@ bool Conversation::launch(){
         static_cast<Conversation*>(arg)->work();return nullptr;
     },this);
     pthread_attr_destroy(&attr);
-    ui.working=!err;
+    workerRunning=ui.working=!err;
     if(!err)++rounds;
     return !err;
 }
@@ -788,7 +824,9 @@ const char* Conversation::dispatchCalls(){
                 planLayout();
                 assistance.remeasure=context.validate(snapshot(false))==ContextEngine::Validity::Remeasure;
             }
-            if(apply&&(!context.covered()||planning.reuse||mode!=Presentation::Compose||
+            if(!compat&&(apply||tag=="canvas_inspect")&&!boardReady()){
+                reply={{"status","rejected"},{"error","frame_pending"}};
+            }else if(apply&&(!context.covered()||planning.reuse||mode!=Presentation::Compose||
                     context.validate(snapshot(false))==ContextEngine::Validity::Stale||
                     !planning.suggest(args,assistance.layout)||!aliases.resolve(args))){
                 reply={{"status","rejected"},{"error","invalid_or_stale_target"}};
@@ -849,6 +887,26 @@ const char* Conversation::dispatchCalls(){
     return repetitions>=repeatedBatchLimit?"AI error: tool_loop":nullptr;
 }
 
+bool Conversation::settleRemoval(){
+    const auto& frame=ui.frame();
+    const auto id=removal.root;
+    const bool written=boardReady()&&frame.serial>removal.frame;
+    if(!cancel&&!written&&ms()<deadline)return false;
+    const bool gone=written&&!ui.model.view.get(id)&&!frame.views.count(id)&&
+        std::none_of(ui.hits.begin(),ui.hits.end(),[id](const demo::Hit& h){return h.owner==id;});
+    string answer=gone?(removal.chinese?"已从白板移除 "+removal.caption+"。":
+                         "Removed "+removal.caption+" from the whiteboard."):
+        (removal.chinese?"移除已提交，尚未确认画面。":"Removal committed. Display not confirmed.");
+    sendPacket(cancel?"Cancelled.":answer);
+    if(peer>=0)close(peer);
+    peer=-1;
+    if(!cancel)ui.answer=std::move(answer);
+    if(wipeAfterJoin){wipe(cfg.key);wipeAfterJoin=false;}
+    removal={};
+    ui.working=false;
+    return true;
+}
+
 bool Conversation::tick(){
     if(expires&&ms()>=expires){
         expires=0;wipe(upload);uploadSize=0;wipe(saveData);saveName.clear();
@@ -861,6 +919,14 @@ bool Conversation::tick(){
         ui.connected=up;
     }
     if(!ui.working)return (approvedRoot&&settleApproval(ms()))||change;
+    if(removal.root)return settleRemoval()||change;
+    if(awaitFrameUntil){
+        if(!launch()){
+            awaitFrameUntil=0;
+            finish(cancel?interrupted():"AI error: worker");
+        }
+        return change||!awaitFrameUntil;
+    }
     if(!waitingForFrame.empty()){
         const auto message=waitingForFrame;
         bool notice=waitingNotice;
@@ -876,6 +942,7 @@ bool Conversation::tick(){
     }
     if(complete){
         pthread_join(worker,nullptr);
+        workerRunning=false;
         if(result.error.empty()&&reviewPending&&!result.message.contains("tool_calls")&&review())
             return true;
         if(result.error.empty()&&holdResponse&&!verification.action()&&!probing&&

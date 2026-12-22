@@ -212,6 +212,13 @@ void movedWindow() {
     assert(e.validate(layout)==Validity::Stale);
     auto next=e.prepare(layout,"tool",7);
     assert(next["layout"]["browser"]==layout["browser"]);
+    layout["frame_ready"]=false;
+    auto pending=e.prepare(layout,"tool",7);
+    assert(pending["coverage"]=="partial"&&pending["layout"]["frame_ready"]==false);
+    for(auto key:{"views","positions","browser"})assert(!pending["layout"].contains(key));
+    layout["frame_ready"]=true;
+    auto fresh=e.prepare(layout,"final",8);
+    assert(fresh["snapshot"]!=pending["snapshot"]&&fresh["layout"]["views"]==layout["views"]);
     e.finish(8);
     e.select(12);
     e.command("share once",9);
@@ -219,6 +226,38 @@ void movedWindow() {
     assert(e.begin("check",3,9));
     assert(e.anchor()==12&&!e.shared());
     assert(!e.prepare(layout,"initial",10).contains("layout"));
+}
+
+void namedWindow() {
+    ContextEngine e;
+    e.command("share session",1);
+    assert(e.begin("Clock",1,2));
+    e.record("shown",1,1,3,11,2);
+    e.finish(4);
+    assert(e.select(11));
+    assert(e.begin("Explain Memo",2,5,0,{{22,1}}));
+    assert(e.anchor()==22&&!e.shared()&&!e.owns(22)&&!e.related(11));
+    e.finish(6);
+    e.command("share once",7);
+    assert(e.select(11)&&e.begin("Explain Memo",3,8,0,{{22,1}}));
+    assert(e.shared()&&e.related(22)&&!e.owns(22)&&!e.related(11));
+    e.finish(9);
+    assert(e.begin("Explain Clock",4,10,0,{{11,1}}));
+    assert(e.anchor()==11&&!e.shared()&&!e.owns(11));
+    e.finish(11);
+    assert(e.begin("Explain Memo",5,12,0,{{22,1},{33,1}}));
+    assert(e.ambiguous()&&!e.anchor()&&!e.shared());
+    e.finish(13);
+    assert(e.select(11));
+    e.command("share session",14); // A one-question grant replaced the old session.
+    assert(e.begin("Explain Clock",6,15,0,{{11,1}}));
+    assert(e.shared()&&e.owns(11));
+    e.finish(16);
+    assert(e.select(11)&&e.begin("Explain Clock",7,17,0,{{11,1},{22,1}}));
+    assert(e.ambiguous()&&!e.shared()&&!e.owns(11));
+    e.finish(18);
+    assert(e.begin("Clock",8,19,0,{{11,1}}));
+    assert(e.repeatRoot()==11);
 }
 
 void lifetimes() {
@@ -388,6 +427,7 @@ int main() {
     historyAndRecovery();
     referencesAndVersions();
     movedWindow();
+    namedWindow();
     lifetimes();
     interruptAndRegrant();
     limits();

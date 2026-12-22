@@ -182,6 +182,74 @@ void captions(){
     assert(!ui.frame().ready);
 }
 
+void removeView(){
+    demo::UI ui(1280,800);
+    ui.cloud=true;
+    auto& s=ui.model;
+    cp::Request req;
+    req.request=s.next++;
+    req.version="0.2";
+    for(auto name:{"memo","other","fixed","system","hidden","bound"}){
+        auto& op=req.ops.emplace_back();
+        op.kind="create";
+        auto& root=op.node;
+        root.name=name;
+        root.type="window";
+        root.box={int(req.ops.size())*22,18,20,16};
+        auto& title=root.children.emplace_back();
+        title.type="text";title.text=name;title.box={1,1,18,5};
+        if(root.name=="other")root.state["kept"]={true,1,1};
+        if(root.name=="hidden")root.visible=false;
+        if(root.name=="bound"){
+            root.state["shown"]={true,0,0};
+            root.bindings["visible"]="shown";
+        }
+    }
+    auto receipt=s.runtime.apply(req);
+    assert(receipt.status=="committed");
+    auto id=[&](const char* name){return receipt.created.at(name);};
+    const auto memo=id("memo"),other=id("other"),fixed=id("fixed");
+    s.aiRoots={memo,other,fixed,id("hidden"),id("bound")};
+    s.adaptedRoots={memo,other};
+    assert(s.runtime.pin(fixed,true));
+    s.view=s.runtime.inspect();
+    present(ui,true);
+    assert(!s.removeView(0)&&!s.removeView(id("system"))&&!s.removeView(fixed));
+    assert(!s.removeView(id("hidden"))&&!s.removeView(id("bound")));
+    const auto child=s.view.get(memo)->children.front().id;
+    assert(!s.removeView(child));
+    assert(s.move(other,62,50)&&s.move(memo,22,50));
+    assert(!s.removeView(memo)); // The new placement has not reached the display.
+    present(ui,false);
+    assert(!s.removeView(memo));
+    present(ui,true);
+    s.runtime.busy(other);
+    assert(!s.removeView(memo));
+    s.runtime.busy(0);
+    ++s.interactionSerial;
+    assert(!s.removeView(memo));
+    present(ui,true);
+    const auto before=s.view;
+    const auto serial=ui.frame().serial;
+    assert(ui.frame().views.at(memo).placed);
+    assert(s.removeView(memo));
+    assert(!s.view.get(memo)&&!s.view.get(child)&&!s.runtime.manual(memo));
+    assert(s.view.revision==before.revision+1&&s.presentedRevision==before.revision);
+    assert(s.aiRoots==std::vector<cp::Id>({other,fixed,id("hidden"),id("bound")}));
+    assert(s.adaptedRoots==std::vector<cp::Id>{other});
+    assert(s.runtime.manual(other)&&s.view.get(fixed)->pinned&&s.localValue("kept")==1);
+    for(const auto& n:before.root.children)if(n.id!=memo){
+        auto kept=s.view.get(n.id);
+        assert(kept&&ai::ViewIdentity::from(n).matches(*kept));
+        assert(kept->bounds.x==n.bounds.x&&kept->bounds.y==n.bounds.y);
+    }
+    present(ui,true);
+    assert(ui.frame().ready&&ui.frame().serial>serial&&ui.frame().revision==s.view.revision);
+    assert(!ui.frame().views.count(memo)&&ui.frame().views.at(other).placed);
+    for(const auto& hit:ui.hits)assert(hit.owner!=memo);
+    assert(!s.removeView(memo)&&!s.dismissed&&!s.runtime.suppressed());
+}
+
 void graphics(){
     demo::UI ui(1280,800);
     ui.cloud=true;
@@ -231,6 +299,7 @@ int main(){
     rejected();
     rendered();
     captions();
+    removeView();
     graphics();
     std::puts("PASS result evidence, rejection, frame failure, identity, visibility, controls and reuse");
 }

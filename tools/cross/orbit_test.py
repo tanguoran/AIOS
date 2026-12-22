@@ -127,14 +127,15 @@ def check_drag(monitor, serial):
 
 
 def check_named_widgets(monitor, serial):
-    # Offline Canvas fixture beside the open browser. One heading with a
-    # separate body, one plain text tile. Neither has an implementation name.
+    # A timestamp in a named memo must not make it another clock. Neither
+    # object has an implementation name. The clock will be selected last.
     serial.command("ai status", "net=offline ip=- cloud=off key=missing")
     cards = [
-        dict(type="window", x=122, y=9, w=27, h=24, children=[
-            dict(type="title", x=2, y=2, w=23, h=5, text="Clock"),
-            dict(type="text", x=2, y=10, w=23, h=5, text="Sample body")]),
-        dict(type="text", x=125, y=48, w=18, h=9, text="Memos"),
+        dict(type="text", x=122, y=9, w=27, h=12, text="Clock"),
+        dict(type="window", x=125, y=48, w=27, h=24, children=[
+            dict(type="title", x=2, y=2, w=23, h=5, text="MEMO"),
+            dict(type="text", x=2, y=9, w=23, h=5, text="Sample body"),
+            dict(type="text", x=2, y=16, w=23, h=5, bindings={"text": "timeA.hms"})]),
     ]
     data = json.dumps(dict(base_rev=0, viewport_rev=1, catalog_rev=1,
                           ops=[dict(kind="create", node=node) for node in cards]),
@@ -143,7 +144,7 @@ def check_named_widgets(monitor, serial):
     for offset in range(0, len(data), 96):
         serial.command("ai canvas chunk " + data[offset:offset+96].hex(), "CP chunk")
     serial.command("ai canvas apply", '"status":"committed"')
-    serial.command("ask Where is Memos?", "Memos on the whiteboard at (125, 48)")
+    serial.command("ask Where is Memo?", "MEMO on the whiteboard at (125, 48)")
     start = serial.offset()
     for node in reversed(cards):
         x, y = (node["x"]+4)*8, (node["y"]+3)*8
@@ -153,14 +154,25 @@ def check_named_widgets(monitor, serial):
         monitor.move(x+48, y+96)
         monitor.button(False)
         serial.wait("CP move view-", offset, timeout=10)
-        serial.command("ask Do you see a memos widget on the whiteboard?", "Memos on the whiteboard at (131, 60)")
+        serial.command("ask Do you see a memo widget on the whiteboard?", "MEMO on the whiteboard at (131, 60)")
+    reply = serial.command("ask Where is Clock?", "AIOS > ")
+    if b"MEMO" in reply or b"Clock on the whiteboard at (128, 21)" not in reply:
+        raise RuntimeError("Clock lookup collided with a time binding")
+    for line in ("do not remove memo", "remove memo and Clock"):
+        serial.command("ask " + line, "AIOS > ")
     reply = serial.command("ask 白板上有什么？", "AIOS > ")
-    if not all(x in reply for x in (b"Memos", b"(131, 60)", b"Clock", b"(128, 21)", b"Orbit")) or b"Sample body" in reply:
+    if not all(x in reply for x in (b"MEMO", b"(131, 60)", b"Clock", b"(128, 21)", b"Orbit")) or b"Sample body" in reply:
         raise RuntimeError("Incomplete or overbroad local board inventory")
+    serial.command("ask remove memo", "Removed MEMO from the whiteboard.")
+    serial.command("ask remove memo", "No matching window title on the whiteboard. Nothing removed.")
+    reply = serial.command("ask 白板上有什么？", "AIOS > ")
+    if b"MEMO" in reply or not all(x in reply for x in (b"Clock", b"(128, 21)", b"Orbit")):
+        raise RuntimeError("Named dismissal changed the wrong view")
+    check_window(serial, "visible", [2, 12, 117, 72])
     serial.command("ai context status", "requests=0")
     if b"Orbit submit" in serial.path.read_bytes()[start:]:
         raise RuntimeError("A widget lookup triggered navigation")
-    print("PASS local widget names after both manual moves with Orbit visible", flush=True)
+    print("PASS moved widgets, named removal and preserved Orbit window", flush=True)
 
 
 def test(arch):
