@@ -59,6 +59,11 @@ int main(){
     turn={};
     turn.deciding=turn.canvas=true;
     turn.layout=true;
+    assert(turn.prompt().find("Orbit's internal UI")!=std::string::npos);
+    turn.prefabOnly=true;
+    assert(turn.prompt().find("normal or compact navigation prefab")!=std::string::npos);
+    assert(turn.prompt().find("Orbit's internal UI")==std::string::npos);
+    turn.prefabOnly=false;
     assert(!turn.correctFormat({{"action","dismiss"},{"targets",{"forged"}}}));
     assert(turn.correctFormat({{"action","canvas"},{"extra","no"}}));
     assert(!turn.correctFormat({{"action","canvas"}})&&!decide({{"action","orbit_layout"}}));

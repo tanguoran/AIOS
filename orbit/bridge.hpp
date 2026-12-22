@@ -25,10 +25,13 @@ void discardOrbit();
 std::string availableNavigation();
 bool offerLayout();
 std::string bindingContract(bool controlsOnly,const std::string& hostname={});
-std::string installBinding(const std::string& json, bool& navigated);
+std::string installBinding(const std::string& json, bool& navigated, bool& canRepair);
 std::string installLayout(const std::string& args);
 bool layoutPresented();
 char layoutMode();
 std::string layoutName();
 std::string layoutOrder();
+std::string layoutScene();
+cp::Box layoutViewport();
+bool retryableLayout(const std::string& error);
 }

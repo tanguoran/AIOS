@@ -1,5 +1,11 @@
 # AIOS 研发记录
 
+## 2026-12-22 · Orbit 窗内自由组合与导航前校验
+
+常规 A/WA 现在能由模型提交页面、输入框、按钮及装饰的局部场景，也可直接使用普通或紧凑的导航预制件。原生应用设计只完成单标签子集。几何与样式校验已共享，专用入口、端口和编辑器的差距见[实现和验收记录](learning/34-orbit-viewport.md)与[当前架构](agent-architecture.md)。
+
+Windows 原生 Zig 编译的 `test-scene`、`test-controls`、`test-intent`、`test-agent`、`test-context`、`test-planning`、`test-result` 均通过。启动工具 34 项单测、`.\AIOS.cmd test all`、x86-64 与 ARM64 临时 WA 模拟回归通过，覆盖原有白板编辑、批量关闭、时钟、菜谱与新布局流程。两架构 `.\AIOS.cmd orbit-test all` 的 C 模式离线网页与沙箱测试通过。独立 x86-64 WA 的真实 DeepSeek Flash 三轮布局均成功显示，最后一次触发一轮自动修正，零网页导航。未操作日常对象盘。Mac UTM 与 ARM64 真实模型调用未复测。
+
 ## 2026-12-22 · 画布试排、后台改稿与 DeepSeek 高强度推理
 
 在临时 x86-64 WA 来宾用真实 DeepSeek Flash 复现 `show me a recipe of huiguorou in chinese`。一次失败样本收到两次 `invalid_request` 和一次 `size_limit`，HTTP 200、画布零提交。此前默认请求裁掉了候选空位和剩余预算，排版器在宽版超出面积时跳过窄列，界面又用统一回执遮住了回答。其他样本也出现过模型初始选择纯文字的情况。

@@ -378,7 +378,7 @@ void Host::draw(demo::UI& ui) {
     ui.line(w.x+u(13.7),headerY-u(.9),w.x+u(13.7),headerY+u(.9),line,1);
     const int left=w.x+u(17.4), right=(l.scene?w.x+w.w:l.fit.x)-u(1);
     int space=std::max(0,right-left);
-    if (l.scene) {
+    if (l.bridge) {
         const auto notice=bridgeHeaderNotice();
         if (!notice.empty()) {
             space=std::max(0,space-u(ui.textWidthVU(notice,1.65,true)+3));

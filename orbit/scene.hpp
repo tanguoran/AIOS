@@ -1,39 +1,12 @@
 #pragma once
 
-#include "raster.hpp"
+#include "viewport_compile.hpp"
 #include "workspace.hpp"
 #include <nlohmann/json.hpp>
 
 // Canvas 0.3 experiment: one flat scene in absolute VU. Geometry is independent
 // of the provider. A separate adapter must resolve every binding before commit.
 namespace canvas::scene {
-enum class Kind { Surface, TextInput, Button };
-struct Node {
-    Kind kind;
-    std::string binding;
-    Rect box;
-};
-struct Limits {
-    size_t nodes;
-    int surfaceWidth, surfaceHeight;
-};
-
-inline bool intersects(Rect a, Rect b, int gap = 0) {
-    return a.x < b.x+b.w+gap && b.x < a.x+a.w+gap &&
-           a.y < b.y+b.h+gap && b.y < a.y+a.h+gap;
-}
-
-inline bool integer(const nlohmann::json& item, const char* key, int min, int max, int& out) {
-    const auto it = item.find(key);
-    if (it == item.end() || !it->is_number_integer()) return false;
-    // Check the complete JSON integer before narrowing it or adding extents.
-    if (!it->is_number_unsigned() && it->get<int64_t>() < 0) return false;
-    const auto value = it->get<uint64_t>();
-    if (value < uint64_t(min) || value > uint64_t(max)) return false;
-    out = int(value);
-    return true;
-}
-
 inline std::string compile(const nlohmann::json& decl, Limits limits, std::vector<Node>& result) {
     namespace ws = workspace;
     constexpr int r = ws::orbRadius;

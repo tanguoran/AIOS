@@ -266,6 +266,14 @@ Json Conversation::boardState(){
                     browser["toolbar"]=orbit::layoutName();
                     browser["controls_displayed"]=orbit::layoutPresented();
                 }
+                if(orbit::layoutMode()=='A'){
+                    const auto viewport=orbit::layoutViewport();
+                    if(viewport.w&&viewport.h)browser["viewport_vu"]={viewport.w,viewport.h};
+                    // Only canonical, compiled enums and geometry, never input
+                    // values, raw tool bytes, history, page contents or URLs.
+                    const auto scene=orbit::layoutScene();
+                    if(!scene.empty())browser["scene"]=parseArguments(scene,4096);
+                }
                 windows.push_back(std::move(browser));
             }else if(window.state=="pending")state["complete"]=false;
             else state["orbit"]=window.state;
@@ -597,6 +605,7 @@ bool Conversation::prepareRequest(long long now){
         const bool browser=agent.canvas&&!granted&&!recovery.verify;
         agent.navigation=browser?orbit::availableNavigation():string{};
         agent.layout=browser&&orbit::offerLayout();
+        agent.prefabOnly=agent.layout&&orbit::layoutMode()=='B';
 #endif
     }
     const bool visual=agent.deciding?agent.canvas:mode==Presentation::Compose&&!request.jsonMode&&!dismissal.requested;
@@ -647,7 +656,8 @@ bool Conversation::prepareRequest(long long now){
     if(auto pos=system.find(revise);pos!=string::npos)system.erase(pos);
     if(recovery.revisionReminder&&recovery.revisionPending)
         system+=string(revise)+"The previous proposal failed validation. Use the newest tool receipt "
-            "and board to correct it now within the same scope. Submit the revision with canvas_apply. "
+            "and board to correct it now within the same scope. Submit the revision with "+
+            (agent.action=="orbit_layout"?"orbit_layout":"canvas_apply")+". "
             "Do not repeat rejected arguments or claim success. Stop if clarification is essential.";
     system+=string(tag)+projection.dump();
     return context.covered();

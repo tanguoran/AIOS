@@ -34,7 +34,7 @@ bool token(unsigned char c){
 // Do not give a model the opportunity to reinterpret duplicate keys.
 bool envelope(const std::string& s,Json& out) {
     if(s.empty()||s.size()>4096||s.find('\0')!=s.npos||
-       std::count(s.begin(),s.end(),'{')>9||std::count(s.begin(),s.end(),'[')>1)return false;
+       std::count(s.begin(),s.end(),'{')>27||std::count(s.begin(),s.end(),'[')>1)return false;
     std::vector<std::set<std::string>> keys;
     bool duplicate=false;
     out=Json::parse(s,[&](int,Json::parse_event_t event,Json& value){

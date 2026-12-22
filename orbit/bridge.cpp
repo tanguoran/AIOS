@@ -13,6 +13,7 @@ struct Bridge {
     Session tab;
     char mode='C';
     int w=0,h=0;
+    canvas::scene::Viewport minimum=minimumViewport;
     bool active=false, visible=true;
     uint64_t interaction=0, pending=0;
     uint64_t drawn=0, shown=0, pendingDocument=0;
@@ -24,7 +25,7 @@ struct Bridge {
     unsigned turn=0, grant=0;
     WebIntent intent;
     std::string layout="none";
-    std::string order;
+    std::string order, declaration;
     Bridge(){
         auto value=std::getenv("AIOS_ORBIT_MODE");
         if(value&&*value=='W'){mode='W';return;}
@@ -98,6 +99,12 @@ void bridgeSize(int w,int h,double scale){
     if(w!=b.w||h!=b.h||scale!=b.scale)++b.interaction;
     b.scale=scale;
     b.w=w;b.h=h;
+    // The initial or restored viewport can be smaller than the resize
+    // handle's floor on a small display. Keep that bound while maximized.
+    if(w>0&&h>0){
+        b.minimum.width=std::min(b.minimum.width,w);
+        b.minimum.height=std::min(b.minimum.height,h);
+    }
     if(b.tab.browser.ready())b.tab.browser.resize(w,h);
 }
 cp::Box bridgeWindow(){return bridge().view.frame;}
@@ -135,7 +142,7 @@ std::string bridgeDomain(){
 }
 std::string bridgeHeaderNotice(){
     auto& b=bridge();
-    if(!b.active||!b.scene||!b.visible)return {};
+    if(!b.active||!b.visible)return {};
     return b.tab.browser.headerNotice();
 }
 void discardOrbit(){
@@ -154,6 +161,26 @@ char layoutMode(){
 }
 std::string layoutName(){return layoutMode()?bridge().layout:"";}
 std::string layoutOrder(){return layoutMode()?bridge().order:"";}
+std::string layoutScene(){return layoutMode()=='A'?bridge().declaration:"";}
+cp::Box layoutViewport(){
+    const auto& b=bridge();
+    if(layoutMode()!='A'||!b.visible||b.scale<=0)return {};
+    return {0,0,int(std::lround(b.w/b.scale)),int(std::lround(b.h/b.scale))};
+}
+static std::string viewportHint(){
+    auto v=layoutViewport();
+    if(!v.w||!v.h)return {};
+    const auto& floor=bridge().minimum;
+    auto minimum=[](int units,int pixels,int minimumPx){
+        return std::to_string((units*minimumPx+pixels-1)/pixels);
+    };
+    return " Current content viewport (local VU): width="+std::to_string(v.w)+
+        ", height="+std::to_string(v.h)+". Use those design dimensions. To remain usable on resize, "
+        "minimum width x height in this grid: page "+minimum(v.w,floor.width,320)+"x"+minimum(v.h,floor.height,180)+
+        ", controls "+minimum(v.w,floor.width,32)+"x"+minimum(v.h,floor.height,32)+
+        ", address width "+minimum(v.w,floor.width,180)+", label button width "+minimum(v.w,floor.width,104)+
+        ". Check every edge and every pair of rectangles before submitting. Keep JSON under 4096 bytes.";
+}
 bool layoutPresented(){
     const auto& b=bridge();
     return layoutMode()&&b.active&&b.visible&&b.tab.web.connected()&&b.tab.browser.ready()&&b.drawn>0;
@@ -194,13 +221,13 @@ std::string bindingContract(bool controlsOnly,const std::string& hostname){
     b.controlsOnly=controlsOnly;
     if(controlsOnly){
         b.intent={};
-        return std::string("Only arrange the Orbit address bar and buttons inside the existing browser window. ")+
+        return std::string("Compose only the visual scene inside the existing Orbit window. ")+
             "No navigation, page access, outer window changes or other canvas edits. "
             "Current toolbar bound="+(b.tab.browser.ready()?"true":"false")+
             ", layout="+b.layout+", controls="+(b.order.empty()?"none":b.order)+
             ". For a general layout change choose a DIFFERENT arrangement, or install the first one if unbound. "
-            "Use orbit_layout once with the following object directly as its arguments, without ui or open. "
-            "If the request is unclear or unsupported, ask for clarification instead. "+schema(b.mode);
+            "Use orbit_layout with the following object directly as its arguments, without ui or open. "
+            "If the request is unclear or unsupported, ask for clarification instead. "+schema(b.mode)+viewportHint();
     }
     if(b.online){
         if(b.scene)
@@ -209,13 +236,13 @@ std::string bindingContract(bool controlsOnly,const std::string& hostname){
                 "Use generous page space and compact, aligned controls with consistent gaps. "
                 "While rearranging, preserve unchanged boxes when possible. Current VU boxes "
                 "(name@x,y,w,h): "+(b.order.empty()?"none":b.order)+".";
-        return b.intent.contract(b.mode,b.tab.browser.ready())+
+        return b.intent.contract(b.mode,b.tab.browser.ready())+(b.tab.browser.ready()?"":viewportHint())+
             " Current toolbar layout="+b.layout+", controls="+b.order+".";
     }
     return "You are the Orbit UI planner. Return only one JSON object using the declared contract. "
            "The user chooses a layout for the local browser. Never execute navigation or invent content. "
            "There is one available tab alias tabA. If the user does not want browser UI, return {}. "
-           "Current toolbar layout="+b.layout+", controls="+b.order+". "+schema(b.mode);
+           "Current toolbar layout="+b.layout+", controls="+b.order+". "+schema(b.mode)+viewportHint();
 }
 namespace {
 bool consumePlan(Bridge& b,bool controlsOnly){
@@ -223,14 +250,16 @@ bool consumePlan(Bridge& b,bool controlsOnly){
     b.planning=false;
     return currentWindow(b)&&bridgeDiscover();
 }
-std::string applyControls(Bridge& b,const std::string& json){
-    Controls plan;
+std::string checkControls(const Bridge& b,const std::string& json,Controls& plan,SceneView& view){
     std::string error;
-    if(!compileControls(b.scene?'S':b.mode,json,plan,error))return error;
-    SceneView view;
+    if(!compileControls(b.scene?'S':b.mode,json,plan,error,b.minimum))return error;
     if(b.scene&&!view.project(plan,b.scale))return "unsupported_projection";
+    return {};
+}
+std::string applyControls(Bridge& b,const std::string& json,Controls& plan,SceneView& view){
+    std::string error;
     const char* edge=plan.edge==Edge::Top?"top":plan.edge==Edge::Bottom?"bottom":plan.edge==Edge::Left?"left":"right";
-    const std::string layout=b.scene?"canvas03":b.mode=='B'?(plan.compact?"compact":"normal"):edge;
+    const std::string layout=b.scene?"canvas03":plan.custom?"custom":plan.prefab?(plan.compact?"compact":"normal"):edge;
     // Only compiled enum names. Do not copy strings from the model or page.
     constexpr const char* names[]={"none","back","forward","reload","stop","home","address","go","page","start"};
     std::string order;
@@ -245,7 +274,8 @@ std::string applyControls(Bridge& b,const std::string& json){
                    std::to_string(box.w)+","+std::to_string(box.h);
         }
     }
-    if(b.controlsOnly&&b.tab.browser.ready()&&layout==b.layout&&order==b.order)return "unchanged";
+    if(b.controlsOnly&&b.tab.browser.ready()&&layout==b.layout&&order==b.order&&
+       plan.declaration==b.declaration)return "unchanged";
     // A layout edit reuses the original session. Never reset its action cursor.
     auto binding=b.tab.browser.ready()?"relayout":"bind";
     if(!canvas::CoreClient{}.webAccess(b.mode,binding,"bound"))return "denied";
@@ -260,6 +290,7 @@ std::string applyControls(Bridge& b,const std::string& json){
     }
     b.tab.dirty=true;
     b.drawn=b.shown=0;
+    b.declaration=std::move(plan.declaration);
     b.layout=layout;
     b.order=std::move(order);
     ++b.interaction;
@@ -267,21 +298,49 @@ std::string applyControls(Bridge& b,const std::string& json){
     return {};
 }
 }
+bool retryableLayout(const std::string& error){
+    return error=="invalid_geometry"||error=="node_overlap"||error=="invalid_style"||
+           error=="surface_too_small"||error=="control_too_small"||error=="invalid_nodes"||
+           error=="missing_surface"||error=="duplicate_route"||error=="missing_input"||
+           error=="invalid_type"||error=="invalid_binding"||error=="unchanged";
+}
 std::string installLayout(const std::string& args){
     auto& b=bridge();
     if(!consumePlan(b,true))return "stale";
     if(!layoutMode()||b.grant)return "denied";
-    return applyControls(b,args);
+    Controls plan;
+    SceneView view;
+    auto error=checkControls(b,args,plan,view);
+    if(error.empty())error=applyControls(b,args,plan,view);
+    // Only pure, pre-authorization validation failures may be revised.
+    // Keep the original frozen window and document, with no navigation grant.
+    if(b.mode=='A'&&retryableLayout(error)&&currentWindow(b))b.planning=true;
+    return error;
 }
-std::string installBinding(const std::string& json,bool& navigated){
-    navigated=false;
+std::string installBinding(const std::string& json,bool& navigated,bool& canRepair){
+    navigated=canRepair=false;
     auto& b=bridge();
-    if(!consumePlan(b,false))return "stale";
-    if(!b.online)return applyControls(b,json);
+    if(!consumePlan(b,false)||b.grant)return "stale";
     WebIntent::Plan plan;
-    auto error=b.intent.validate(json,b.tab.browser.ready(),plan,b.scene);
-    if(!error.empty())return error;
-    if(plan.url.empty()&&b.intent.target==WebIntent::Literal)return "target_not_selected";
+    if(b.online){
+        auto error=b.intent.validate(json,b.tab.browser.ready(),plan,b.scene);
+        if(!error.empty())return error;
+        if(plan.url.empty()&&b.intent.target==WebIntent::Literal)return "target_not_selected";
+    }else plan.ui=json;
+    // Validate the entire composition BEFORE reserving a single-use open.
+    // Only a rejected initial UI can re-enter planning, with the same target
+    // and frozen session. A null visit never becomes a grant on retry.
+    Controls controls;
+    SceneView view;
+    if(!plan.ui.empty()||!b.online){
+        auto error=checkControls(b,plan.ui,controls,view);
+        if(!error.empty()){
+            if(layoutMode()=='A'&&!b.tab.browser.ready()&&(!b.online||!plan.url.empty())&&
+               retryableLayout(error)&&currentWindow(b))
+                canRepair=b.planning=true;
+            return error;
+        }
+    }
     // Discovery and layout-only plans never obtain navigation permission.
     // The grant is local to this validated, single-use plan.
     if(!plan.url.empty()){
@@ -290,7 +349,7 @@ std::string installBinding(const std::string& json,bool& navigated){
         b.grant=b.turn;
     }
     if(!plan.ui.empty()){
-        error=applyControls(b,plan.ui);
+        auto error=applyControls(b,plan.ui,controls,view);
         if(!error.empty())return error;
     }
     // The layout configures the viewport before the first navigation.

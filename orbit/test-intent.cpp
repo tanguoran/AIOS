@@ -82,6 +82,38 @@ void explicitSite() {
     reject(request, envelope("null", alias), false);
 }
 
+void firstCustomBinding() {
+    // Enough style objects to exceed the old toolbar-only envelope budget.
+    const string ui=R"({"version":"0.3","width":100,"height":60,"nodes":[
+        {"type":"panel","x":0,"y":0,"w":100,"h":60,"style":{"tone":"ink"}},
+        {"type":"text_input","bind":"tabA.address","x":10,"y":0,"w":70,"h":6,"style":{"shape":"round"}},
+        {"type":"button","bind":"tabA.go","x":81,"y":0,"w":18,"h":6,"style":{"display":"label"}},
+        {"type":"button","bind":"tabA.back","x":0,"y":0,"w":8,"h":6,"style":{"tone":"blue"}},
+        {"type":"surface","bind":"tabA.page","x":0,"y":6,"w":100,"h":54}
+    ]})";
+    const string prefab=R"({"version":"0.3","ref":"app/orbit/NavigationBar@1.0.0","variant":"normal"})";
+    string question="Open example.org/read?private=1";
+    WebIntent request;
+    assert(request.prepare(question).empty() && question=="Open targetA");
+    for (const auto& declaration : {ui,prefab}) {
+        WebIntent::Plan result;
+        assert(request.validate(envelope(declaration,alias),false,result).empty());
+        assert(result.url==request.address && result.ui.find("private")==string::npos);
+        orbit::Controls plan;
+        string error;
+        assert(orbit::compileControls('A',result.ui,plan,error));
+        assert(plan.custom==(declaration==ui) && plan.prefab==(declaration==prefab));
+        assert(!orbit::compileControls('B',result.ui,plan,error));
+        assert(!orbit::compileControls('S',result.ui,plan,error));
+        reject(request,envelope(declaration,alias));  // Already bound.
+        reject(request,envelope(declaration,R"("example.org")"),false);
+    }
+    // Duplicate keys must be refused before the nested object is serialized.
+    auto duplicate=ui;
+    duplicate.insert(duplicate.find("\"tone\""),R"("\u0074one":"blue",)");
+    reject(request,envelope(duplicate,alias),false);
+}
+
 void navigationOnly() {
     WebIntent request;
     WebIntent::Plan plan;
@@ -230,6 +262,7 @@ void unsafeSites() {
 
 int main() {
     explicitSite();
+    firstCustomBinding();
     navigationOnly();
     discoveryOnly();
     sceneBinding();

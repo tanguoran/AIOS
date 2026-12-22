@@ -7,6 +7,7 @@
 #include "workspace.hpp"
 #ifdef AIOS_ORBIT
 #include "bridge.hpp"
+#include "controls.hpp"
 #include "host.hpp"
 #endif
 
@@ -53,31 +54,20 @@ void singleLine(string& text){
 // Navigation and layout are independent capabilities. Even the first
 // toolbar can be installed without a site reference or an open grant.
 Json layoutTool(char mode){
-    Json fields={{"tab",{{"type","string"},{"enum",{"tabA"}}}}};
-    Json required={"tab"};
-    if(mode=='A'){
-        fields["layout"]={{"type","string"},{"enum",{"top","bottom","left","right"}}};
-        Json item={{"type","object"},{"required",{"type"}},{"additionalProperties",false}};
-        item["properties"]={
-            {"type",{{"type","string"},{"enum",{"button","text_input","surface"}}}},
-            {"action",{{"type","string"},{"enum",{"Web.Back","Web.Forward","Web.Navigate","Web.Reload","Web.Stop"}}}},
-            {"source",{{"type","string"},{"enum",{"address","Web.PageView"}}}},
-            {"id",{{"type","string"},{"enum",{"address"}}}},
-            {"submit",{{"type","string"},{"enum",{"Web.Navigate"}}}}
-        };
-        fields["controls"]={{"type","array"},{"minItems",4},{"maxItems",7},{"items",item}};
-        required.push_back("layout");
-        required.push_back("controls");
-    }else{
-        fields["ref"]={{"type","string"},{"enum",{"app/orbit/NavigationBar@1.0.0"}}};
-        fields["variant"]={{"type","string"},{"enum",{"compact","normal"}}};
-        required.push_back("ref");
-        required.push_back("variant");
-    }
+    Json params;
+    if(mode=='A')params=parseArguments(orbit::sceneParameters());
+    else params={{"type","object"},{"additionalProperties",false},
+        {"required",{"tab","ref","variant"}},{"properties",{
+            {"tab",{{"type","string"},{"enum",{"tabA"}}}},
+            {"ref",{{"type","string"},{"enum",{"app/orbit/NavigationBar@1.0.0"}}}},
+            {"variant",{{"type","string"},{"enum",{"compact","normal"}}}}
+        }}};
     return {{"type","function"},{"function",{
         {"name","orbit_layout"},
-        {"description","Install or rearrange only the controls in the existing Orbit window. No navigation."},
-        {"parameters",{{"type","object"},{"properties",fields},{"required",required},{"additionalProperties",false}}}
+        {"description",mode=='A'?"Compose a local scene with version,width,height,nodes and optional background, "
+            "or use version,ref,variant alone for the prefab. Never navigate or change the outer window.":
+            "Install only the prebound navigation prefab variant. Never navigate."},
+        {"parameters",std::move(params)}
     }}};
 }
 #endif
@@ -557,9 +547,12 @@ const char* Conversation::acceptDecision(){
         if(contract.empty())return "AI error: orbit_stale";
         if(orbitLayout){
             request.tools.push_back(layoutTool(orbit::layoutMode()));
-            prompt="You selected Orbit toolbar customization. Change only its address bar and controls. "
-                "Keep window, page and other views unchanged. Never navigate, reload or read a page. "
-                "Call orbit_layout once. Report success only after a committed result and current "
+            prompt="You selected Orbit UI customization. Design the requested composition yourself. "
+                "The browser window is protected from outer edits. Its inner controls and page rectangle "
+                "can be redesigned using the offered contract. Preserve the loaded document and other views. "
+                "Never navigate, reload or read a page. Use the latest browser scene when making incremental "
+                "edits. Send the entire updated layout. On a repairable rejection use feedback to revise it. "
+                "Report success only after a committed result and current "
                 "board.windows browser with controls_displayed=true. Respond briefly in the user's language. "
                 +contract;
         }else{
@@ -827,7 +820,7 @@ void Conversation::finish(const string& message){
             " dropped_done="+(result.testDropped?"1":"0")+
             " last_outcome="+outcome+" last_http="+std::to_string(result.status);
         if(recovery.textRecovery)lastDiagnostic+=ui.answerNotice.empty()?" text_recovery=failed":" text_recovery=shown";
-        if(agent.action=="canvas")lastDiagnostic+=
+        if(agent.action=="canvas"||agent.action=="orbit_layout"||agent.action=="orbit_open")lastDiagnostic+=
             " preflights="+std::to_string(recovery.preflights)+" first_apply="+recovery.firstApply+
             " blocked_applies="+std::to_string(recovery.applies-recovery.commits)+
             " feedback_rounds="+std::to_string(recovery.feedbackRounds);
@@ -921,7 +914,7 @@ bool Conversation::recover(){
 }
 
 bool Conversation::canRevise(){
-    return !compat&&agent.action=="canvas"&&!recovery.resumed&&!recovery.commits&&
+    return !compat&&(agent.action=="canvas"||agent.action=="orbit_layout")&&!recovery.resumed&&!recovery.commits&&
         !recovery.textRecovery&&!request.tools.empty()&&!layouts.preview&&ms()+1000<deadline&&
         assistance.active()&&ui.model.view.revision==startRevision&&boardReady()&&
         ui.model.interactionSerial==assistance.inputEpoch&&
@@ -1072,7 +1065,17 @@ const char* Conversation::dispatchCalls(){
             if(result.message.at("tool_calls").size()!=1)return "AI error: unexpected_tools";
             tag=name;
             reply=applyOrbitLayout(f.at("arguments").get_ref<const string&>());
-            request.tools=Json::array();
+            const auto issue=reply.value("error",string{});
+            recovery.revisionPending=orbit::layoutMode()=='A'&&orbit::retryableLayout(issue)&&
+                recovery.applies+1<maxCanvasAttempts&&canRevise();
+            if(recovery.revisionPending){
+                ++recovery.feedbackRounds;
+                reply["feedback"]={{"issue",issue},{"attempt",recovery.applies+1},
+                    {"retries_left",maxCanvasAttempts-recovery.applies-1},{"committed",false}};
+                reply["next"]="Nothing changed. Repair the scene now using the viewport, minimum sizes and "
+                    "current browser.scene. Only a panel may overlap bound nodes. Call orbit_layout again "
+                    "with corrected arguments. Do not add navigation or repeat the rejected arguments.";
+            }else request.tools=Json::array();
         }else
 #endif
         if(name=="system_status"){
@@ -1239,6 +1242,13 @@ bool Conversation::tick(){
     }
 #ifdef AIOS_ORBIT
     if(orbitPlan)part.clear();
+    if(orbitLayout&&complete&&!part.empty()&&recovery.applies){
+        // A frame from a previous plan cannot prove a rejected change.
+        // Suppress the premature summary while requesting a correction.
+        if(recovery.revisionPending&&!recovery.revisionReminder&&canRevise())part.clear();
+        else if(!recovery.commits)ui.answerNotice=" · Orbit 布局未更改";
+        else if(!orbit::layoutPresented())ui.answerNotice=" · Orbit 显示未确认";
+    }
 #endif
     if(!part.empty()&&!cancel){
         publish(std::move(part));
@@ -1276,13 +1286,26 @@ bool Conversation::tick(){
     }
 #ifdef AIOS_ORBIT
     else if(orbitPlan){
-        bool navigated=false;
+        bool navigated=false,canRepair=false;
         if(ui.panel!=demo::Panel::None||!assistance.active()||!result.message.contains("content")||
            result.message.contains("tool_calls")||!result.message["content"].is_string())
             finish("AI error: orbit_not_active");
         else{
-            auto error=orbit::installBinding(result.message["content"].get_ref<const string&>(),navigated);
-            if(!error.empty())finish("AI error: orbit_"+error);
+            auto error=orbit::installBinding(result.message["content"].get_ref<const string&>(),navigated,canRepair);
+            if(canRepair&&recovery.feedbackRounds+1<maxCanvasAttempts&&ms()+1000<deadline&&
+               !recovery.resumed&&context.canvasAllowed()&&boardReady()&&
+               ui.model.interactionSerial==assistance.inputEpoch&&ui.model.view.revision==startRevision&&
+               context.validate(snapshot(false))==ContextEngine::Validity::Current){
+                auto& system=request.messages.at(0).at("content").get_ref<string&>();
+                // Reissue the same JSON contract. Never echo model bytes, a URL
+                // or a navigation result into the repair instruction.
+                ++recovery.feedbackRounds;
+                system+="\n[AIOS Orbit validation] Attempt "+std::to_string(recovery.feedbackRounds)+
+                    " rejected before authorization: "+error+". Nothing opened or changed. "
+                    "Check geometry, sizes and overlaps. Return a corrected JSON plan for the SAME target "
+                    "under the original contract. The navigation prefab is also available.";
+                if(!launch())finish(cancel?interrupted():"AI error: worker");
+            }else if(!error.empty())finish("AI error: orbit_"+error);
             else{
                 ui.localReceipt=true;
                 publish(navigated?"Orbit is opening the requested site.":"Orbit controls bound. No navigation requested.");
