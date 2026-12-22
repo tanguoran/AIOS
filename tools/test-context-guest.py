@@ -33,10 +33,14 @@ class ContextHandler(Handler):
             require(projection["phase"] == ("tool" if tools else "initial"), "Wrong phase")
             require("occupied" not in str(tools), "Unfiltered occupied areas")
         elif prompt in ("minimal", "private"):
-            require(projection["coverage"] == "unavailable" and len(messages) == 2, "Old projection or history")
+            require(len(messages) == 2, "Old history")
             require("layout" not in projection and "preferences" not in projection, "Leaked layout")
             if prompt == "private":
-                require("canvas_apply" not in names, "Revocation ignored")
+                require("board" not in projection and projection["coverage"] == "unavailable"
+                        and not any(name.startswith("canvas_") for name in names), "Revocation ignored")
+            else:
+                require(projection["coverage"] == "board" and projection["board"]["frame_ready"],
+                        "Missing default board state")
         elif prompt in ("text only", "text only unlisted"):
             require("layout" not in projection and "canvas_apply" not in names, "Text-only bypass")
         elif prompt == "hold":

@@ -6,7 +6,6 @@
 #include "canvas_core.hpp"
 #include <cstdlib>
 #include <cstdio>
-#include <cctype>
 
 namespace orbit {
 namespace {
@@ -137,8 +136,8 @@ void discardOrbit(){
 std::string prepareOrbit(std::string& user){
     discardOrbit();
     auto& b=bridge();
-    if(!b.online)return {};
-    auto issue=b.intent.prepare(user);
+    if(b.mode!='A'&&b.mode!='B')return {};
+    auto issue=b.intent.prepare(user,b.online);
     if(!issue.empty()){b.intent={};return issue;}
     if(b.intent.relevant&&(!b.active||!b.tab.web.connected()||!b.visible)){
         b.intent={};
@@ -146,23 +145,10 @@ std::string prepareOrbit(std::string& user){
     }
     return {};
 }
-std::string bindingContract(const std::string& user){
+std::string bindingContract(const std::string&){
     auto& b=bridge();
     if(!b.active||!b.visible||!b.tab.web.connected())return {};
-    std::string lower=user;
-    for(auto& c:lower) c=char(std::tolower(static_cast<unsigned char>(c)));
-    bool relevant=false;
-    for(const char* term:{"browser","orbit","web page","webpage","browse","浏览","网页","上网","网址"})
-        if(lower.find(term)!=std::string::npos)relevant=true;
-    bool layout=false;
-    for(const char* term:{"toolbar","navigation bar","controls","导航栏","工具栏","地址栏","布局"})
-        if(lower.find(term)!=std::string::npos)layout=true;
-    if(b.online){
-        relevant=b.intent.relevant;
-        layout=b.intent.layout||b.intent.target!=WebIntent::None;
-    }
-    if(b.tab.browser.ready()&&!layout)return {};
-    if(!relevant||!bridgeDiscover())return {};
+    if(!b.intent.needsBinding(b.tab.browser.ready())||!bridgeDiscover())return {};
     b.pending=b.interaction;
     b.pendingDocument=b.tab.document;
     b.planning=true;

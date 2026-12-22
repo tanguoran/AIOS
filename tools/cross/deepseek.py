@@ -64,7 +64,8 @@ def validate_account(key):
 def enroll(path):
     print("首次配置或更换 DeepSeek Flash 密钥。仅向 api.deepseek.com 查询模型列表。")
     print("验证通过后由 Windows 当前用户加密保存，双击 AIOS.cmd 将自动联网启用。")
-    print("主动提问时会向 DeepSeek 发送问题、近期对话和获准的工具结果，可能计费。")
+    print("提问时会向 DeepSeek 发送问题、近期对话、白板窗口清单和获准的工具结果，可能计费。")
+    print("清单默认包含公开窗口标题、类型、位置、大小和状态。可按 K 撤销共享。")
     key = win_key.prompt()
     validate_account(key)
     win_key.save(path, key)

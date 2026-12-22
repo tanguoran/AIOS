@@ -35,7 +35,7 @@ void permissions() {
     local.finish(15);
     local.command("share once",16);
     remote.command("share once",16);
-    remote.discard(); // Local or rejected question.
+    remote.discard(); // Rejected question.
     assert(remote.begin(secret,2,20) && !remote.shared());
     assert(local.begin(secret,2,20) && local.shared());
     auto projected=local.prepare(sample(),"first",21);
@@ -222,10 +222,46 @@ void movedWindow() {
     e.finish(8);
     e.select(12);
     e.command("share once",9);
-    e.discard(true); // A local board lookup consumes the grant, not the pointer.
+    e.discard(true); // Discard the grant while retaining the pointer.
     assert(e.begin("check",3,9));
     assert(e.anchor()==12&&!e.shared());
     assert(!e.prepare(layout,"initial",10).contains("layout"));
+}
+
+void liveBoard() {
+    ContextEngine e;
+    auto layout=sample();
+    Json window={{"role","browser"},{"title","Orbit"},{"protected",true},{"bounds",{29,18,117,72}}};
+    Json board={{"complete",true},{"frame_ready",true},{"windows",Json::array({window})}};
+    assert(e.begin("what is on whiteboard",1,1));
+    auto first=e.prepare(layout,"initial",2,true,board);
+    assert(first["coverage"]=="board"&&first["board"]==board&&!first.contains("layout"));
+    board["windows"][0]["bounds"]={2,12,117,72};
+    auto moved=e.prepare(layout,"tool",3,false,board);
+    assert(moved["board"]==board&&moved["snapshot"]!=first["snapshot"]);
+    assert(moved["board"]!=first["board"]&&!moved.contains("layout"));
+    for(int i=0;i<100;++i)board["windows"].push_back(window);
+    auto clipped=e.prepare(layout,"tool",4,true,board);
+    auto& list=clipped["board"]["windows"];
+    assert(clipped.dump().size()<=ContextEngine::budget&&clipped["coverage"]=="partial");
+    assert(clipped["board"]["complete"]==false&&list.front()==board["windows"].front());
+    assert(list.size()<101&&list.back()==window&&board["complete"]==true);
+    e.finish(5);
+    e.command("share once",6);
+    assert(e.begin("remove memo",2,7,0,{{23,1}})&&e.anchor()==23);
+    auto shared=e.prepare(layout,"initial",8,true,board);
+    assert(shared["coverage"]=="partial"&&shared.contains("task")&&shared.dump().size()<=ContextEngine::budget);
+    e.dismissed(23);
+    e.sync(std::vector<unsigned>{});
+    assert(!e.anchor()&&e.covered());
+    Json pending={{"complete",false},{"frame_ready",false},{"windows",Json::array()}};
+    auto wait=e.prepare(layout,"final",9,true,pending);
+    assert(wait["coverage"]=="partial"&&wait["board"]==pending);
+    e.finish(10);
+    e.command("revoke",11);
+    assert(e.begin("what is on whiteboard",3,12));
+    auto off=e.prepare(layout,"initial",13,true,board);
+    assert(off["coverage"]=="unavailable"&&!off.contains("board")&&!off.contains("layout"));
 }
 
 void namedWindow() {
@@ -427,6 +463,7 @@ int main() {
     historyAndRecovery();
     referencesAndVersions();
     movedWindow();
+    liveBoard();
     namedWindow();
     lifetimes();
     interruptAndRegrant();

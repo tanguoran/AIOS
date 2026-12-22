@@ -63,16 +63,13 @@ private:
     cp::Id selection=0, attentionEpoch=0, startAttention=0, previousInput=0;
     std::string contextCommand(const std::string&,long long);
     std::string layoutCommand(const std::string&,long long);
-    std::string boardAnswer(const std::string&) const;
-    std::string dismissView(const std::string& title,bool chinese);
+    Json boardState() const;
+    std::map<cp::Id,size_t> namedWindows;
+    ViewIdentity dismissal;
+    cp::Id dismissedRoot=0;
+    Json dismissView(const Json& args);
     bool boardReady() const;
-    bool beginQuestion(long long);
-    struct Removal {
-        cp::Id root=0, frame=0;
-        bool chinese=false;
-        std::string caption;
-    } removal;
-    bool settleRemoval();
+    bool beginQuestion(long long, std::string* presentationCues=nullptr);
 #ifdef AIOS_ORBIT
     Json browserWindow() const;
 #endif

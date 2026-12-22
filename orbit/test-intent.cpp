@@ -135,6 +135,40 @@ void layoutOnly() {
     assert(!request.relevant && !request.layout && request.target == WebIntent::None);
 }
 
+void browserQuestions() {
+    for (bool publicWeb : {false, true}) {
+        WebIntent request;
+        for (string text : {"Where is Orbit?", "Is Orbit open on the whiteboard?",
+                            "Can you see the browser?", "Where is the Orbit toolbar?",
+                            "go back in Orbit", "浏览器还在白板上吗", "Orbit 的地址栏在哪儿？",
+                            "不要打开浏览器", "How do I open Orbit?"}) {
+            assert(request.prepare(text, publicWeb).empty());
+            assert(!request.relevant && !request.needsBinding(false) && !request.needsBinding(true));
+            assert(request.target == WebIntent::None && request.address.empty());
+        }
+        string question = "Is https://example.org/path?q=private in Orbit?";
+        assert(request.prepare(question, publicWeb).empty());
+        assert(question == "Is targetA in Orbit?" && request.address.empty() && !request.relevant);
+        for (string text : {"Open Orbit", "Please launch the browser", "帮我打开浏览器", "我想用浏览器读网页"}) {
+            assert(request.prepare(text, publicWeb).empty());
+            assert(request.needsBinding(false) && !request.needsBinding(true));
+            assert(request.target == WebIntent::None);
+        }
+        for (string text : {"Move the Orbit toolbar to the left",
+                            "我想用浏览器读网页，地址栏和前进、后退、刷新都放在底部。",
+                            "我想用浏览器读网页，导航栏紧凑一点，多留些地方给正文。"}) {
+            assert(request.prepare(text, publicWeb).empty());
+            assert(request.needsBinding(false) && request.needsBinding(true));
+            assert(request.layout && request.target == WebIntent::None);
+        }
+        string site = "Open https://example.org/path in Orbit";
+        assert(request.prepare(site, publicWeb).empty() && site == "Open targetA in Orbit");
+        assert(request.needsBinding(false) && request.needsBinding(true) == publicWeb);
+        assert(request.target == (publicWeb ? WebIntent::Literal : WebIntent::None));
+        assert(publicWeb || request.address.empty());
+    }
+}
+
 void unsafeSites() {
     for (string text : {"打开 127.0.0.1", "打开 10.1.2.3", "打开 https://192.168.1.100/",
                         "在浏览器打开 localhost", "打开 localhost", "打开 localhost:8080",
@@ -156,6 +190,7 @@ int main() {
     explicitSite();
     navigationOnly();
     layoutOnly();
+    browserQuestions();
     unsafeSites();
     std::puts("PASS Orbit Web intent, redaction, target authorization and A/B binding boundaries");
 }

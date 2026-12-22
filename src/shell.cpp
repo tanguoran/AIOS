@@ -308,7 +308,7 @@ void Shell::dispatch(std::string_view line) {
     } else if(guest_questions&&(line=="ai"||line=="ai help")) {
         std::puts("ai status | ai probe | ai endpoint HTTPS_BASE | ai model NAME | ai timeout MS\n"
                   "ai key (hidden prompt) | ai on | ai off | ai forget | ai cancel\n"
-                  "ask TEXT | ai json QUESTION | ai local QUESTION\n"
+                  "ask TEXT | ai json QUESTION (requires a connected model)\n"
                   "ai verify-recovery QUESTION (test: omit final stream marker after commit)\n"
                   "ai share status (one question) | ai share off | ai visuals on\n"
                   "ai context status | explain | share once | share session | revoke | default\n"
@@ -316,7 +316,7 @@ void Shell::dispatch(std::string_view line) {
                   "ai layout preview | accept | reject | undo | pin ID | unpin ID\n"
                   "ai canvas inspect | begin N | chunk HEX | apply\n"
                   "ai canvas preview local/REF NAME | page N | confirm NAME | restore NAME\n"
-                  "Cloud sends the question, recent turns and authorized canvas tool results.");
+                  "Cloud sends questions, recent turns, window titles and bounds, and authorized tool results.");
     } else if(guest_questions&&line=="ai key") {
         input_key();
     } else if(guest_questions&&line.substr(0,3)=="ai ") {

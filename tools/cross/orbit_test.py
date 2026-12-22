@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from image import Archive
 from orbit_test_vm import guest
+from smoke import check_unavailable, inspect_canvas
 import vm
 
 
@@ -96,14 +97,13 @@ def console(serial):
 
 
 def check_window(serial, state, bounds=None):
-    reply = serial.command("ai canvas inspect", "AIOS > ")
+    data = inspect_canvas(serial.command)
     expected = {"state": state, "protected": True}
     if bounds:
         expected["bounds"] = bounds
-    offset = reply.index(b"CP {") + len(b"CP ")
-    data, _ = json.JSONDecoder().raw_decode(reply[offset:].decode())
     if data.get("browser") != expected:
         raise RuntimeError(f"Expected {expected}, got {data.get('browser')}")
+    return data
 
 
 def check_drag(monitor, serial):
@@ -111,6 +111,7 @@ def check_drag(monitor, serial):
     origin, moved = [2, 12, 117, 72], [29, 18, 117, 72]
     start = serial.offset()
     check_window(serial, "visible", origin)
+    check_unavailable(serial.command, "what is on whiteboard")
     for src, dst in ((origin, moved), (moved, origin)):
         monitor.move(8 * (src[0] + 55), 8 * src[1] + 20)
         monitor.button(True)
@@ -118,17 +119,19 @@ def check_drag(monitor, serial):
         monitor.button(False)
         check_window(serial, "visible", dst)
         if dst == moved:
+            check_unavailable(serial.command, "what is on whiteboard")
             monitor.key("f2")
             check_window(serial, "hidden")
+            check_unavailable(serial.command, "what is on whiteboard")
             monitor.key("f1")
             check_window(serial, "visible", moved)
+            check_unavailable(serial.command, "whats on my canvas")
     if b"Orbit submit" in serial.path.read_bytes()[start:]:
         raise RuntimeError("Moving the window replayed a navigation")
 
 
 def check_named_widgets(monitor, serial):
-    # A timestamp in a named memo must not make it another clock. Neither
-    # object has an implementation name. The clock will be selected last.
+    # Only the trusted fixture and pointer events may change this offline scene.
     serial.command("ai status", "net=offline ip=- cloud=off key=missing")
     cards = [
         dict(type="text", x=122, y=9, w=27, h=12, text="Clock"),
@@ -144,8 +147,9 @@ def check_named_widgets(monitor, serial):
     for offset in range(0, len(data), 96):
         serial.command("ai canvas chunk " + data[offset:offset+96].hex(), "CP chunk")
     serial.command("ai canvas apply", '"status":"committed"')
-    serial.command("ask Where is Memo?", "MEMO on the whiteboard at (125, 48)")
+    check_unavailable(serial.command, "Where is Memo?")
     start = serial.offset()
+    reserved = []
     for node in reversed(cards):
         x, y = (node["x"]+4)*8, (node["y"]+3)*8
         offset = serial.offset()
@@ -154,25 +158,21 @@ def check_named_widgets(monitor, serial):
         monitor.move(x+48, y+96)
         monitor.button(False)
         serial.wait("CP move view-", offset, timeout=10)
-        serial.command("ask Do you see a memo widget on the whiteboard?", "MEMO on the whiteboard at (131, 60)")
-    reply = serial.command("ask Where is Clock?", "AIOS > ")
-    if b"MEMO" in reply or b"Clock on the whiteboard at (128, 21)" not in reply:
-        raise RuntimeError("Clock lookup collided with a time binding")
-    for line in ("do not remove memo", "remove memo and Clock"):
-        serial.command("ask " + line, "AIOS > ")
-    reply = serial.command("ask 白板上有什么？", "AIOS > ")
-    if not all(x in reply for x in (b"MEMO", b"(131, 60)", b"Clock", b"(128, 21)", b"Orbit")) or b"Sample body" in reply:
-        raise RuntimeError("Incomplete or overbroad local board inventory")
-    serial.command("ask remove memo", "Removed MEMO from the whiteboard.")
-    serial.command("ask remove memo", "No matching window title on the whiteboard. Nothing removed.")
-    reply = serial.command("ask 白板上有什么？", "AIOS > ")
-    if b"MEMO" in reply or not all(x in reply for x in (b"Clock", b"(128, 21)", b"Orbit")):
-        raise RuntimeError("Named dismissal changed the wrong view")
-    check_window(serial, "visible", [2, 12, 117, 72])
+        bounds = dict(x=node["x"]+6, y=node["y"]+12, w=node["w"], h=node["h"])
+        reserved.append(dict(kind="reserved", bounds=bounds, pinned=False))
+        scene = check_window(serial, "visible", [2, 12, 117, 72])
+        if len(scene["occupied"]) != len(reserved) or any(r not in scene["occupied"] for r in reserved):
+            raise RuntimeError("Manual placement missing from the displayed workspace")
+    if scene["ai_nodes"]:
+        raise RuntimeError("Manually placed widgets still listed as editable")
+    for question in ("what is on whiteboard", "Where is Clock?", "remove memo", "remove memo", "白板上有什么？"):
+        check_unavailable(serial.command, question)
+        if inspect_canvas(serial.command) != scene:
+            raise RuntimeError(f"Offline question changed the displayed scene: {question!r}")
     serial.command("ai context status", "requests=0")
     if b"Orbit submit" in serial.path.read_bytes()[start:]:
-        raise RuntimeError("A widget lookup triggered navigation")
-    print("PASS moved widgets, named removal and preserved Orbit window", flush=True)
+        raise RuntimeError("Offline widget checks triggered navigation")
+    print("PASS manual placement preserved, offline queries and removal blocked", flush=True)
 
 
 def test(arch):

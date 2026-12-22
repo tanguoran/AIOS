@@ -699,7 +699,7 @@ void UI::toolbar() {
     divider(125);
     box({X(127),cy-px(.48),px(.96),px(.96)},offlineCanvas?dim:connected?green:0xdb9139,px(.48));
     label(offlineCanvas?"离线模式":connected?"网络已连接":"等待网络",X(129),cy,1.7,dim);
-    label(enabled?"云端开启":"本地规则",X(139),cy,1.7,enabled?blue:dim);
+    label(enabled?"云端开启":"云端关闭",X(139),cy,1.7,enabled?blue:dim);
     divider(147);
     for(int i=0;i<2;++i){
         const auto r=physical({148+i*6,0,6,work::top});
@@ -852,8 +852,8 @@ void UI::cloudControls() {
     auto sheet=physical({42,start,76,86-start});
     surface(sheet);
     add(sheet,"sheet");
-    label(working?"正在回答":"回答",X(46),Y(start+5),2.26,ink,0,true);
-    label(localReceipt?"本地回执":enabled?"云端模型":"本地规则",X(54),Y(start+5),1.8,muted);
+    label(localReceipt?"状态":working?"正在回答":"回答",X(46),Y(start+5),2.26,ink,0,true);
+    label(localReceipt?"系统回执":enabled?"云端模型":"模型未连接",X(54),Y(start+5),1.8,muted);
     Rect close=physical({110,start+2,6,6});
     icon("dismiss",close.cx(),close.cy(),dim);
     add(close,"close-chat");
@@ -924,8 +924,8 @@ void UI::overlay() {
             const bool fits=lines.size()<=3;
             if(fits)for(size_t i=0;i<lines.size();++i)lineAt(lines[i],46+int(i)*3,blue);
             else lineAt("地址过长，请在串口核对完整接收方。",47);
-            lineAt("发送与任务相关的布局、活动、偏好和状态，用于理解问题和安排内容。",56);
-            lineAt("不发送其他任务正文。撤销会关闭画布工具并清除对话历史。",60);
+            lineAt("默认发送窗口标题、类型、位置与保护状态，不发送网页或卡片正文。",56);
+            lineAt("可再共享任务详情。撤销会停止共享、关闭画布工具并清除对话历史。",60);
             if(fits){
                 button({37,65,26,6},"仅下一题","consent/share once",true);
                 button({67,65,26,6},"当前任务","consent/share session",false);

@@ -45,7 +45,7 @@ struct BoardItem {
     const cp::Node& root;
     Summary summary;
     string caption;
-    bool clear;
+    bool clear, heading=false;
 };
 
 // Queries, local actions and every provider round must agree on which
@@ -71,6 +71,10 @@ std::vector<BoardItem> boardItems(const demo::UI& ui){
             auto found=frame.views.find(root.id);
             if(found==frame.views.end()||!found->second.placed||!found->second.id.matches(root))continue;
             item.caption=found->second.captionText(s.view);
+            const auto& source=found->second;
+            const auto* label=s.view.get(source.captionNode);
+            item.heading=label&&label->type=="text"&&!source.captionMark&&
+                (source.captionRank==3||(label==&root&&root.style=="label"));
             item.clear=found->second.clear;
             item.summary.scan(root);
             // A timestamp in an otherwise named window is not its identity.
@@ -152,97 +156,114 @@ bool Conversation::boardReady()const{
     return ui.panel==demo::Panel::None&&!ui.model.runtime.captured()&&currentFrame(ui);
 }
 
-bool Conversation::beginQuestion(long long now){
+bool Conversation::beginQuestion(long long now,string* presentationCues){
     const auto& s=ui.model;
     context.sync(s.aiRoots);
+    dismissal={};
+    dismissedRoot=0;
+    namedWindows.clear();
     BoardMentions names(current);
     if(!compat&&!request.jsonMode){
         if(!boardReady())return false;
-        for(const auto& item:boardItems(ui))
-            if(includes(s.aiRoots,item.root.id))names.add(item.root.id,item.caption);
-        names.resolve();
+        // Matching grants at most one turn-bound capability. Only a model
+        // tool call can consume it. Neither a caption nor a reply can act.
+        BoardMentions target(boardRemoval(current));
+        for(const auto& item:boardItems(ui))if(includes(s.aiRoots,item.root.id)){
+            names.add(item.root.id,item.caption);
+            if(item.heading)target.add(item.root.id,item.caption);
+        }
+        // Do not let a title such as "Diagram" manufacture a drawing
+        // requirement when the user only asked about the existing window.
+        auto masked=names.resolve();
+        if(presentationCues&&!names.order.empty())*presentationCues=std::move(masked);
+        namedWindows=std::move(names.order);
+        if(target.resolve()=="\1"&&target.order.size()==1&&namedWindows.size()==1&&
+           namedWindows.count(target.order.begin()->first)){
+            auto* node=s.view.get(target.order.begin()->first);
+            if(node&&!node->pinned)dismissal=ViewIdentity::from(*node);
+        }
     }
-    return context.begin(current,turn,now,0,names.order);
+    return context.begin(current,turn,now,0,namedWindows);
 }
 
-// Only the original local submission may dismiss a view. No tool, alias,
-// stored message or inferred role enters this path.
-string Conversation::dismissView(const string& title,bool zh){
-    auto& s=ui.model;
-    auto items=boardItems(ui);
-    BoardMentions targets(title);
-    for(const auto& item:items)targets.add(item.root.id,item.caption);
-    if(targets.resolve()!="\1"){
-        if(title.find(' ')!=string::npos)return {};
-        return zh?"未找到标题完全匹配的白板窗口，未移除。":
-                  "No matching window title on the whiteboard. Nothing removed.";
+Json Conversation::boardState()const{
+    const bool ready=boardReady();
+    Json state={{"frame_ready",ready},{"complete",ready},{"windows",Json::array()}};
+    if(!ready)return state;
+    auto& windows=state["windows"];
+    const auto& s=ui.model;
+    const auto& frame=ui.frame();
+    state["revision"]=frame.revision;
+    if(dismissedRoot){
+        const bool absent=!s.view.get(dismissedRoot)&&!frame.views.count(dismissedRoot)&&
+            std::none_of(ui.hits.begin(),ui.hits.end(),[&](const demo::Hit& h){return h.owner==dismissedRoot;});
+        state["dismissal"]=absent?"verified":"unconfirmed";
     }
-    if(targets.order.size()!=1)
-        return zh?"有多个同名窗口，未移除。":"Multiple windows have that name. Nothing removed.";
-    const auto id=targets.order.begin()->first;
-    const auto match=std::find_if(items.begin(),items.end(),[&](const BoardItem& i){return i.root.id==id;});
-    if(match==items.end())return {};
-    if(match->root.pinned)
-        return zh?"窗口已固定，请先取消固定。":"That window is pinned. Unpin it first.";
-    // removeView replaces the scene. Do not retain a node reference.
-    const auto caption=match->caption;
-    if(!boardReady()||!s.removeView(id))
-        return zh?"未移除窗口，请核对白板。":"Window not removed. Check the whiteboard.";
-    dropPreview();
+#ifdef AIOS_ORBIT
+    if(ui.appHost){
+        if(orbit::bridgeDiscover()){
+            const auto window=ui.appHost->window();
+            const auto b=window.bounds;
+            if(window.state=="visible")
+                windows.push_back({{"role","browser"},{"title","Orbit"},{"bounds",{b.x,b.y,b.w,b.h}},
+                                   {"protected",true}});
+            else if(window.state=="pending")state["complete"]=false;
+            else state["orbit"]=window.state;
+        }else state["complete"]=false;
+    }
+#endif
+    for(const auto& item:boardItems(ui)){
+        const auto& root=item.root;
+        const auto b=root.bounds;
+        Json view={{"role",item.summary.role()},{"bounds",{b.x,b.y,b.w,b.h}}};
+        // A local label match can refer back to the user's words. Only a
+        // static heading can be exported verbatim, never a short body line.
+        if(item.heading&&!item.caption.empty()&&item.caption.find_first_of(".@/\\:\r\n\t")==string::npos&&
+           (cfg.key.empty()||item.caption.find(cfg.key)==string::npos))
+            view["title"]=item.caption;
+        auto match=namedWindows.find(root.id);
+        if(match!=namedWindows.end())view["mention"]=match->second;
+        const bool focused=root.id==selection&&root.id==context.anchor();
+        if(focused)view["selected"]=true;
+        if(s.runtime.manual(root.id))view["manual"]=true;
+        if(root.pinned)view["pinned"]=true;
+        if(root.pinned||s.runtime.manual(root.id))view["protected"]=true;
+        if(!item.clear)view["obscured"]=true;
+        if(dismissal.matches(root)&&!root.pinned&&!planning.reuse&&mode==Presentation::Compose&&context.canvasAllowed()){
+            view["dismissible"]=true;
+            windows.insert(windows.begin(),view);
+        }else if(!dismissal.root&&(focused||match!=namedWindows.end())){
+            windows.insert(windows.begin(),view);
+        }else windows.push_back(std::move(view));
+    }
+    return state;
+}
+
+Json Conversation::dismissView(const Json& args){
+    auto& s=ui.model;
+    const auto grant=dismissal;
+    dismissal={};
+    const auto id=grant.root;
+    const auto* root=s.view.get(id);
+    const auto& views=ui.frame().views;
+    const auto shown=views.find(id);
+    if(!args.empty()||!id||!root||!grant.matches(*root)||root->pinned||
+       !context.canvasAllowed()||context.validate(snapshot(false))!=ContextEngine::Validity::Current||
+       !assistance.active()||!boardReady()||s.view.revision!=startRevision||
+       s.interactionSerial!=assistance.inputEpoch||shown==views.end()||!shown->second.placed||
+       !shown->second.id.matches(*root)||!s.removeView(id))
+        return {{"status","rejected"},{"error","invalid_or_stale_target"}};
+    dismissedRoot=id;
     layouts={};
-    if(selection==id){selection=0;context.select(0);}
+    if(selection==id)selection=0;
     ++attentionEpoch;
+    context.dismissed(id);
     context.sync(s.aiRoots);
     if(assistance.focus==id)assistance.focus=0;
     if(ui.lastControlOwner==id)ui.lastControlOwner=0;
     for(const auto& h:ui.hits)if(h.owner==id&&h.action==ui.focus)ui.focus.clear();
-    removal={id,ui.frame().serial,zh,caption};
-    return {};
+    return {{"status","committed"},{"next","Check board.dismissal in the latest frame before reporting success."}};
 }
-
-string Conversation::boardAnswer(const string& text)const{
-    auto query=boardQuery(text);
-    auto items=boardItems(ui);
-    BoardMentions names(text);
-    const bool zh=std::any_of(text.begin(),text.end(),[](unsigned char c){return c>=0x80;});
-    if(query==BoardQuery::None){
-        for(const auto& item:items)mention(names,item);
-        query=boardQuery(names.resolve());
-        if(query!=BoardQuery::Named)return {};
-    }
-    if(!currentFrame(ui))
-        return zh?"白板正在更新，请稍后再查。":"The whiteboard is updating. Check again shortly.";
-    string out;
-    auto append=[&](const string& label,cp::Box b){
-        if(!out.empty())out+=" ";
-        out+=label+(zh?" 在白板上，左上角 (":" on the whiteboard at (")+
-            std::to_string(b.x)+", "+std::to_string(b.y)+"), "+
-            std::to_string(b.w)+" x "+std::to_string(b.h)+" VU.";
-    };
-#ifdef AIOS_ORBIT
-    if(ui.appHost&&query!=BoardQuery::Named){
-        const auto window=ui.appHost->window();
-        if(window.state=="visible")append(zh?"Orbit 浏览器":"Orbit browser",window.bounds);
-        else if(window.state=="pending")out=zh?"Orbit 窗口位置尚未确认。":"Orbit window position is pending.";
-        else if(query==BoardQuery::Browser){
-            if(window.state=="closed")return zh?"Orbit 已关闭，按 F1 重新打开。":"Orbit is closed. Press F1 to reopen.";
-            return zh?"Orbit 已收起，按 F1 恢复。":"Orbit is hidden. Press F1 to restore.";
-        }
-    }
-#endif
-    if(query==BoardQuery::Browser)return out;
-    for(const auto& item:items){
-        const auto& n=item.root;
-        if(query==BoardQuery::Named&&!names.order.count(n.id))continue;
-        if(out.size()>demo::Questions::maxAnswer-150){out+=" ...";break;}
-        const auto& summary=item.summary;
-        append(!item.caption.empty()?item.caption:summary.clock?(zh?"时钟":"Clock"):summary.graphic?(zh?"图表":"Graphic"):
-               summary.control?(zh?"控件":"Controls"):(zh?"窗口":"Window"),n.bounds);
-        if(!item.clear)out+=zh?" 可能有遮挡。":" Possibly obscured.";
-    }
-    return out.empty()?(zh?"白板上没有显示的窗口。":"No windows are visible on the whiteboard."):out;
-}
-
 string Conversation::contextCommand(const string& cmd,long long now){
     if(cmd=="status"||cmd=="explain"){
         auto message=context.command(cmd,now)+" destination="+destination();
@@ -435,7 +456,20 @@ bool Conversation::prepareRequest(long long now){
     if(context.shared()&&!request.jsonMode)context.observeNetwork(rounds+1,now,ui.connected);
     const char* phase=!rounds?"initial":recovery.hasFinalReceipt(request)?"final":
         recovery.resumed?"recovery":reviewed&&!calls?"review":"tool";
-    auto projection=context.prepare(snapshot(visual&&context.shared()),phase,now,visual);
+    Json board;
+    if(!context.restricted()){
+        if(!request.jsonMode)board=boardState();
+#ifdef AIOS_ORBIT
+        // The browser planner needs current geometry, never names from a
+        // different window that could be mistaken for a navigation target.
+        else if(orbitPlan){
+            board=boardState();
+            for(auto& window:board["windows"])
+                if(window.at("role")!="browser")window.erase("title");
+        }
+#endif
+    }
+    auto projection=context.prepare(snapshot(visual&&context.shared()),phase,now,visual,board);
     // One trusted, typed block per POST. Preserve any recovery instruction that
     // was appended after the previous block, without re-adding the user prompt.
     auto& system=request.messages.at(0).at("content").get_ref<string&>();
@@ -464,6 +498,7 @@ void Conversation::retireContext(long long now){
         if(root)previousInput=ui.model.interactionSerial;
     }else if(cancel)dropPreview();
     context.finish(now);
+    namedWindows.clear();
     aliases=ViewAliases{};
     if(startAttention==attentionEpoch)selection=0;
     else if(selection&&ui.model.view.get(selection))context.select(selection);

@@ -38,31 +38,40 @@ def exercise(vm, monitor):
     vm.stdin.write(b"status\n")
     canvas.expect(vm, b"storage=ready")
 
-    def ask(question, answer):
+    # Questions must never operate the lab's native controls without a model.
+    for question in ("东京现在几点", "为何新版预览变慢", "只讲不画", "展开这里", "如果等待只有 6 ms"):
         start = offset()
         vm.stdin.write(("ask " + question + "\n").encode())
-        canvas.expect(vm, answer.encode(), start)
+        canvas.expect(vm, b"Inference unavailable. Connect a model.", start)
+        reply = canvas.SERIAL.read_bytes()[start:]
+        if any(event in reply for event in (b"CP apply ", b"CP detail=", b"CP preview ")):
+            raise RuntimeError("A question changed the offline protocol demo")
 
-    ask("东京现在几点", "JST ")
-    ask("为何新版预览变慢", "Compare.")
-    ask("只讲不画", "Text only.")
-    ask("为什么新版慢了", "Text.")
+    def press(key, expected):
+        start = offset()
+        monitor.key(key)
+        canvas.expect(vm, expected, start)
+
+    press("v", b"status=committed")
     quiet = frame("quiet")
     canvas.compare(home, quiet, 120, 300, 600, 200, "suppression")
-    ask("恢复图解", "Chart shown.")
-    ask("展开这里", "Detail display_wait")
-    ask("如果等待只有 6 ms", "Simulation 25 ms.")
-    monitor.key("d")
+    monitor.key("v")
+    start = offset()
+    monitor.click(69*8, 92*8)  # Native analysis button in the 0.1 dock.
+    canvas.expect(vm, b"status=committed", start)
+    press("d", b"CP detail=1")
+    press("right", b"CP preview wait=7 total=26 source=35")
+    press("left", b"CP preview wait=6 total=25 source=35")
+    press("d", b"CP detail=0")
 
-    # Select the new sample's green segment by location. The text question
-    # must resolve to that segment even after the pointer has moved away.
+    # The detail shortcut uses the selected segment after the pointer moves away.
     start = offset()
     monitor.click(398, 424)
     canvas.expect(vm, b"CP selected=process version=7", start)
     monitor.move(700, 700)
-    ask("展开这里", "Detail process")
-    frame("point-and-ask")
-    monitor.key("d")
+    press("d", b"CP detail=1")
+    frame("point-and-expand")
+    press("d", b"CP detail=0")
 
     for key, stage in (("1", "capture"), ("2", "process"), ("3", "display_wait")):
         start = offset()
@@ -88,9 +97,7 @@ def exercise(vm, monitor):
         if home[left:right] != preview[left:right]:
             raise RuntimeError(f"Simulation changed the source rows at y={y}")
     print("PASS unchanged reference samples", flush=True)
-    start = offset()
-    monitor.key("d")
-    canvas.expect(vm, b"CP detail=1", start)
+    press("d", b"CP detail=1")
     frame("detail")
 
     start = offset()

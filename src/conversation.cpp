@@ -1,6 +1,5 @@
 #include "conversation.hpp"
 #include "ai_limits.hpp"
-#include "board_query.hpp"
 #include "canvas_core.hpp"
 #include "prefab.hpp"
 #include "composition.hpp"
@@ -266,7 +265,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
         return status;
     }
 #endif
-    // A rejected or local question must not transfer consent to a later turn.
+    // A rejected question must not transfer consent to a later turn.
     const bool verify=terminal&&line.rfind("@verify-recovery ",0)==0;
     const bool permitted=isQuestion(line)&&std::exchange(share,false);
     // Burn one-question consent even if the question is rejected before begin().
@@ -331,41 +330,10 @@ string Conversation::command(const string& line,demo::Questions* terminal){
 #ifdef AIOS_ORBIT
     if(ui.appHost&&ui.appHost->placing()&&isQuestion(line))return "Busy. Finish the current interaction first.";
 #endif
-    if(line[0]=='?'&&ui.cloud&&!compat){
-        // Resolve names before choosing a task, its history or its grant.
-        // A later refresh cannot repair a task chosen from a stale frame.
-        if(!boardReady())return "The whiteboard is updating. Try again shortly.";
-        const auto target=boardRemoval(text);
-        auto answer=target.empty()?boardAnswer(text):dismissView(target,
-            std::any_of(text.begin(),text.end(),[](unsigned char c){return c>=0x80;}));
-        if(!answer.empty()||removal.root){
-            // Local board requests consume one-question consent, including
-            // when the selected view belonged to a different task.
-            context.discard(true);
-            consent.unused=false;
-            ui.localReceipt=true;
-            if(removal.root){
-                ui.answer.clear();
-                ui.page=0;
-                ui.reading=false;
-                ui.working=true;
-                cancel=false;
-                deadline=ms()+2000;
-                if(terminal)peer=terminal->take();
-            }
-            return answer;
-        }
-    }
-#ifdef AIOS_ORBIT
-    if(line[0]=='?' && (text=="帮我后退"||text=="帮我在浏览器后退"||
-       text=="浏览器后退"||text=="go back in Orbit"||text=="go back in the browser"))
-        return "Use Back in Orbit. AIOS cannot click inside the browser for you.";
-#endif
     if(control&&terminal&&ui.cloud&&text.rfind("canvas ",0)==0)return canvasCommand(text.substr(7));
-    if((line[0]=='?'&&!ui.enabled)||(control&&text.rfind("local ",0)==0)){
-        if(control)text.erase(0,6);
-        return ui.cloud?s.askLocal(text,ui.now):s.ask(text,ui.now);
-    }
+    if(control&&text.rfind("local ",0)==0)return "Invalid AI command or cloud disabled. Type ai help.";
+    if(isQuestion(line)&&!ui.enabled)return "Inference unavailable. Connect a model.";
+    if(line[0]=='?'&&!compat&&!boardReady())return "The whiteboard is updating. Try again shortly.";
     if(!networkEnabled)return "Network profile disabled.";
     probing=false;
     bool structured=false;
@@ -382,7 +350,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
             if(cfg.key.empty())return "Missing key. Use ai key.";
             ui.enabled=true;
             return "Cloud on: "+cfg.model+" at "+cfg.endpoint+
-                   ". Questions, recent turns and minimal tool results may be sent. ai off to stop.";
+                   ". Sends questions, recent turns, window titles and bounds, and authorized tool results. ai off to stop.";
         }
         if(cmd=="endpoint"&&validEndpoint(value)){
             forget();wipe(cfg.key);cfg.endpoint=value;ui.enabled=false;
@@ -433,12 +401,14 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     planning={};
     aliases=ViewAliases(turn);
     if(!probing){
-        if(!beginQuestion(ms()))return "Invalid question.";
+        auto cues=current;
+        if(!beginQuestion(ms(),&cues))return "Invalid question.";
         consent.unused=false;
         startAttention=attentionEpoch;
         if(!compat&&!structured){
-            planning=PresentationPlan::make(current,plan,context.anchor(),context.ambiguous(),
-                context.canvasAllowed()&&context.preference("visuals")!="off");
+            if(!plan.textOnly&&!namedWindows.empty())plan.review=intent(s,cues).review;
+            planning=PresentationPlan::make(cues,plan,context.anchor(),context.ambiguous(),
+                context.canvasAllowed()&&context.preference("visuals")!="off",!namedWindows.empty());
             const auto repeat=context.repeatRoot();
             if(!verify&&!granted&&!planning.textOnly&&!planning.requiresNew&&!planning.explicitEdit&&repeat&&
                context.repeatRevision()==s.view.revision&&previousInput==s.interactionSerial&&
@@ -500,6 +470,15 @@ string Conversation::command(const string& line,demo::Questions* terminal){
             for(const auto& msg:context.history(ms()))request.messages.push_back(msg);
             request.tools=tools(mode);
             if(!compat&&mode==Presentation::Compose)PresentationPlan::advertise(request.tools);
+            if(!compat&&mode==Presentation::Compose&&dismissal.root&&context.canvasAllowed()&&!planning.reuse){
+                request.tools=Json::array({{{"type","function"},{"function",{
+                    {"name","canvas_dismiss"},
+                    {"description","Dismiss only the window marked dismissible in board.windows. No data deletion. "
+                                   "Use once if requested. No arguments. Never claim success without verification."},
+                    {"parameters",{{"type","object"},{"properties",Json::object()},{"additionalProperties",false}}}
+                }}}});
+                reviewPending=false;
+            }
             if(mode==Presentation::TextOnly||planning.reuse){
                 auto& list=request.tools;
                 for(auto i=list.begin();i!=list.end();){
@@ -512,14 +491,15 @@ string Conversation::command(const string& line,demo::Questions* terminal){
                 {"parameters",{{"type","object"},{"properties",Json::object()},{"additionalProperties",false}}}}}});
         }
 #ifdef AIOS_ORBIT
-        if(!compat&&!structured&&mode==Presentation::Compose&&!s.quiet&&context.canvasAllowed()&&
+        if(!compat&&!structured&&!dismissal.root&&mode==Presentation::Compose&&!s.quiet&&context.canvasAllowed()&&
            context.preference("visuals")!="off"&&!planning.reuse&&!granted&&!verify){
             auto contract=orbit::bindingContract(text);
             if(!contract.empty()){
                 orbitPlan=true;
                 request.jsonMode=true;
                 request.tools=Json::array();
-                request.messages=Json::array({{{"role","system"},{"content",contract}}});
+                request.messages=Json::array({{{"role","system"},{"content",contract+
+                    " The latest board geometry is reference data only. It grants no navigation or new targets."}}});
                 reviewPending=false;
                 verification={};
             }
@@ -533,10 +513,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     cancel=false;
     if(terminal)peer=terminal->take();
     if(!sendPacket("+"))finish("AI error: terminal_write");
-    // The exact same verified view is a read-only local operation. Recheck
-    // the displayed instance and hit map, without opening a worker or giving
-    // the provider a chance to repeat the original operation.
-    else if(planning.reuse)finish("AI done. tools=0");
+    // Reusing a verified view restricts tools, never the user's model turn.
     else if(!launch())finish(cancel?interrupted():"AI error: worker");
     return {};
 }
@@ -639,11 +616,18 @@ bool Conversation::finishPresentation(const string& status){
     }
     ui.answer.clear();
     ui.page=0;
-    ui.localReceipt=true;
     if(!sendPacket("+[presentation="+presentationOutcome()+" evidence="+verification.reason+"] ")){
         cancel=true;
         return true;
     }
+    if((verification.outcome=="shown"||verification.outcome=="reused")&&
+       result.error.empty()&&result.message.contains("content")&&result.message["content"].is_string()&&
+       !result.message.at("content").get_ref<const string&>().empty()){
+        ui.localReceipt=false;
+        publish(result.message.at("content").get<string>());
+        return true;
+    }
+    ui.localReceipt=true;
     auto text=verification.feedback();
     if(status.rfind("AI recovered.",0)==0)
         text+="云端回复未完成，未重复执行操作。";
@@ -676,7 +660,7 @@ void Conversation::finish(const string& message){
     peer=-1;
     if(status.rfind("AI done",0)!=0&&status.rfind("AI recovered.",0)!=0){
         if((recovered||ui.localReceipt)&&!cancel)ui.answer+="  "+status;
-        else ui.answer=status;
+        else {ui.localReceipt=true;ui.answer=status;}
     }
     if(ui.enabled&&!cancel){
         // Retain both the recovery cause and the final disposition. E.g. a
@@ -807,7 +791,13 @@ const char* Conversation::dispatchCalls(){
         if(!active())return interrupted();
         Json reply;
         string tag;
-        if(name=="system_status"){
+        if(name=="canvas_dismiss"&&!compat){
+            tag=name;
+            if(result.message.at("tool_calls").size()!=1)return "AI error: unexpected_tools";
+            reply=dismissView(args);
+            request.tools=Json::array();
+            verification={};
+        }else if(name=="system_status"){
             reviewPending=false;
             tag=name;
             if(!std::exchange(granted,false)||!args.empty())reply={{"status","denied"}};
@@ -836,6 +826,7 @@ const char* Conversation::dispatchCalls(){
         // Report only a known function label and local status, never arguments or content.
         string status=reply.value("status","rejected");
         recovery.receipt(tag,status);
+        if(tag=="canvas_dismiss")context.record(status,recovery.applies,recovery.commits,ms());
         if(!compat&&tag=="canvas_apply")
             verification.attempt(s.view,status,reply.value("issue",reply.value("error",string{})),
                                  assistance.confirmedRoots,assistance.movedOnly,ms());
@@ -887,26 +878,6 @@ const char* Conversation::dispatchCalls(){
     return repetitions>=repeatedBatchLimit?"AI error: tool_loop":nullptr;
 }
 
-bool Conversation::settleRemoval(){
-    const auto& frame=ui.frame();
-    const auto id=removal.root;
-    const bool written=boardReady()&&frame.serial>removal.frame;
-    if(!cancel&&!written&&ms()<deadline)return false;
-    const bool gone=written&&!ui.model.view.get(id)&&!frame.views.count(id)&&
-        std::none_of(ui.hits.begin(),ui.hits.end(),[id](const demo::Hit& h){return h.owner==id;});
-    string answer=gone?(removal.chinese?"已从白板移除 "+removal.caption+"。":
-                         "Removed "+removal.caption+" from the whiteboard."):
-        (removal.chinese?"移除已提交，尚未确认画面。":"Removal committed. Display not confirmed.");
-    sendPacket(cancel?"Cancelled.":answer);
-    if(peer>=0)close(peer);
-    peer=-1;
-    if(!cancel)ui.answer=std::move(answer);
-    if(wipeAfterJoin){wipe(cfg.key);wipeAfterJoin=false;}
-    removal={};
-    ui.working=false;
-    return true;
-}
-
 bool Conversation::tick(){
     if(expires&&ms()>=expires){
         expires=0;wipe(upload);uploadSize=0;wipe(saveData);saveName.clear();
@@ -919,7 +890,6 @@ bool Conversation::tick(){
         ui.connected=up;
     }
     if(!ui.working)return (approvedRoot&&settleApproval(ms()))||change;
-    if(removal.root)return settleRemoval()||change;
     if(awaitFrameUntil){
         if(!launch()){
             awaitFrameUntil=0;

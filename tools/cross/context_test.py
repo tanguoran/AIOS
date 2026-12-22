@@ -16,11 +16,16 @@ spec = importlib.util.spec_from_file_location("context_guest", "tools/test-conte
 checks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checks)
 QUESTION = "Describe the placement of Memo."
+INVENTORY = "what is on whiteboard"
+DISMISS = "remove memo"
+DENY = "do not remove memo"
+ORBIT = "Where is Orbit?"
+PLAN = "open Orbit"
 
 
 class BoardHandler(checks.ContextHandler):
     def respond(self, prompt, tools, request):
-        if prompt != QUESTION:
+        if prompt not in (QUESTION, INVENTORY, DISMISS, DENY, ORBIT, PLAN):
             return super().respond(prompt, tools, request)
         test = self.server.fixture
         messages = request["messages"]
@@ -32,9 +37,43 @@ class BoardHandler(checks.ContextHandler):
         require(len(block.encode()) <= 1200 and ctx["snapshot"] not in test.snapshots,
                 "Stale or oversized projection")
         test.snapshots.add(ctx["snapshot"])
-        require(all(word not in block for word in ("MEMO", "private-body", "timeA.", "Clock")),
+        require(all(word not in block for word in ("private-body", "timeA.", "https://", "http://")),
                 "Raw board content leaked")
-        require(ctx["phase"] == ("tool" if tools else "initial"), "Incorrect request phase")
+        phase = "initial" if not tools else "final" if prompt == DISMISS else "tool"
+        require(ctx["phase"] == phase, "Incorrect request phase")
+        board = ctx["board"]
+        require(board["complete"] and board["frame_ready"], "Unconfirmed window list")
+        if prompt == PLAN:
+            require(request["response_format"]["type"] == "json_object", "Expected Orbit planning")
+            require(len(board["windows"]) == 3 and "Clock" not in block, "Wrong planner scope")
+            require(any(w.get("title") == "Orbit" and w["role"] == "browser" for w in board["windows"]),
+                    "Planner missing the browser")
+            test.events.append("board")
+            self.headers_for(200, "text/event-stream")
+            self.event({"content": '{"ui":null,"open":null}'}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
+        require("response_format" not in request and "board.windows" in system and
+                "Proactively illustrate" not in system, "Board question routed to layout planning")
+        windows = {w["title"]: w for w in board["windows"] if "title" in w}
+        unnamed = [w for w in board["windows"] if "title" not in w]
+        require(len(unnamed) == int("Clock" in test.windows) and
+                all(w["role"] == "content" for w in unnamed), "Unexpected plain text exposure")
+        require(set(windows) == test.windows, "Wrong visible window names")
+        if "Orbit" in test.windows:
+            require(windows["Orbit"]["role"] == "browser" and windows["Orbit"]["protected"]
+                    and windows["Orbit"]["bounds"] == test.orbit_bounds, "Wrong browser state")
+        else:
+            require(board["orbit"] == "hidden", "Missing hidden browser state")
+        if "MEMO" in windows:
+            memo = windows["MEMO"]
+            require(memo["bounds"] == [131, 60, 27, 24] and memo["manual"] and memo["protected"]
+                    and memo["role"] == "content" and windows["Clock"]["bounds"] == [128, 21, 27, 12],
+                    "Incorrect placement after dragging")
+        names = {t["function"]["name"] for t in request.get("tools", [])}
+        permitted = prompt == DISMISS and "MEMO" in windows and not tools
+        require(("canvas_dismiss" in names) == permitted and
+                any(w.get("dismissible") for w in windows.values()) == permitted, "Invalid dismissal grant")
         if test.shared:
             layout = ctx["layout"]
             require(layout["scope"] == "related" and layout["frame_ready"] and
@@ -46,16 +85,35 @@ class BoardHandler(checks.ContextHandler):
             require(view["mention"] == 1 and view["role"] == "content" and view["manual"]
                     and not view["editable"] and not view.get("selected"), "Wrong visibility or rights")
         else:
-            require(ctx["coverage"] == "unavailable" and "layout" not in ctx, "Grant carried over")
+            require(ctx["coverage"] == "board" and "layout" not in ctx, "Turn grant carried over")
         test.events.append("board")
         self.headers_for(200, "text/event-stream")
-        if test.shared and not tools:
+        if prompt == DENY:
+            # An unlisted call must be rejected before it can change the board.
+            self.call("canvas_dismiss", {})
+            self.event({}, "tool_calls")
+        elif prompt == INVENTORY:
+            self.event({"content": "Provider sees " + ", ".join(sorted(windows)) + "."}, "stop")
+        elif prompt == ORBIT:
+            state = "visible" if "Orbit" in windows else board["orbit"]
+            self.event({"content": "Provider reports Orbit " + state + "."}, "stop")
+        elif prompt == DISMISS and permitted and test.execute:
+            test.windows.remove("MEMO")
+            self.call("canvas_dismiss", {})
+            self.event({}, "tool_calls")
+        elif prompt == DISMISS:
+            if tools:
+                require(json.loads(tools[-1]["content"])["status"] == "committed"
+                        and board["dismissal"] == "verified" and not names, "No verified tool result")
+            self.event({"content": "Provider confirmed." if tools else "Provider made no change."}, "stop")
+        elif test.shared and not tools:
             self.call("canvas_inspect", {})
             self.event({}, "tool_calls")
         else:
             if tools:
                 receipt = json.loads(tools[-1]["content"])
                 require(receipt["ai_nodes"] == [] and "occupied" not in receipt, "Unexpected edit access")
+                require(receipt["ai_nodes_scope"] == "editable_only", "Unqualified node list")
             self.event({"content": "OK."}, "stop")
         self.wfile.write(b"data: [DONE]\n\n")
 
@@ -93,24 +151,49 @@ class Console:
 
 
 def board(console, monitor, fixture):
-    # The trusted test console creates two synthetic windows. The provider
-    # only performs a read-only inspect, never a scene mutation.
+    # Only synthetic windows on a disposable disk are used for tool calls.
     cards = [
         dict(type="window", x=125, y=48, w=27, h=24, children=[
             dict(type="title", x=2, y=2, w=23, h=5, text="MEMO"),
             dict(type="text", x=2, y=9, w=23, h=5, text="private-body"),
             dict(type="text", x=2, y=16, w=23, h=5, bindings={"text": "timeA.hms"})]),
-        dict(type="text", x=122, y=9, w=27, h=12, text="Clock"),
+        dict(type="label", x=122, y=9, w=27, h=12, text="Clock"),
+        dict(type="text", x=125, y=36, w=27, h=9, text="private-body"),
     ]
     data = json.dumps(dict(base_rev=0, viewport_rev=1, catalog_rev=1,
                            ops=[dict(kind="create", node=c) for c in cards]),
                       separators=(",", ":")).encode()
     run = console.command
+    help_text = run("ai help", "window titles and bounds", "ai context status")
+    require(b"ai local" not in help_text, "Unexpected offline reply command")
+    run("ask " + INVENTORY, "Inference unavailable. Connect a model.")
+    run("ai on", "Cloud on:")
+    run("ai context default", "Default context policy restored.")
+    fixture.windows = {"Orbit"}
+    fixture.orbit_bounds = [2, 12, 117, 72]
+    fixture.shared = fixture.execute = False
+    for _ in range(2):
+        run("ask " + INVENTORY, "Provider sees Orbit.", "AI done. tools=0")
+    # Browser without a toolbar, then moved, hidden and restored. Merely
+    # mentioning Orbit must not start the browser's JSON control planner.
+    run("ask " + ORBIT, "Provider reports Orbit visible.")
+    monitor.move(57*8, 12*8+20)
+    monitor.button(True)
+    monitor.move(54*8, 18*8+20)
+    monitor.button(False)
+    fixture.orbit_bounds = [0, 18, 117, 72]
+    run("ask " + ORBIT, "Provider reports Orbit visible.")
+    monitor.key("f2")
+    fixture.windows.clear()
+    run("ask " + ORBIT, "Provider reports Orbit hidden.")
+    monitor.key("f1")
+    fixture.windows.add("Orbit")
+    run("ask " + ORBIT, "Provider reports Orbit visible.")
     run(f"ai canvas begin {len(data)}", "CP ready")
     for pos in range(0, len(data), 96):
         run("ai canvas chunk " + data[pos:pos+96].hex(), "CP chunk")
     run("ai canvas apply", '"status":"committed"')
-    for card in cards:
+    for card in cards[:2]:
         x, y = (card["x"]+4)*8, (card["y"]+3)*8
         offset = console.serial.offset()
         monitor.move(x, y)
@@ -118,20 +201,25 @@ def board(console, monitor, fixture):
         monitor.move(x+48, y+96)
         monitor.button(False)
         console.wait(offset, b"CP move view-")
-    run("ai on", "Cloud on:")
-    run("ai context default", "Default context policy restored.")
+    fixture.windows.update({"MEMO", "Clock"})
+    run("ask " + INVENTORY, "Provider sees Clock, MEMO, Orbit.")
     fixture.shared = True
     run("ai context share once", "next question")
     run("ask " + QUESTION, "[canvas_inspect ok]", "AI done. tools=1")
     fixture.shared = False
     run("ask " + QUESTION, "OK.")
-    run("ai context share once", "next question")
-    run("ask remove memo", "Removed MEMO from the whiteboard.")
-    run("ai context status", "share=default")
-    run("ask remove memo", "Nothing removed.")
+    run("ask " + DENY, "AI error: unexpected_tools")
+    run("ask " + DISMISS, "Provider made no change.")
+    run("ask " + INVENTORY, "Provider sees Clock, MEMO, Orbit.")
+    fixture.execute = True
+    run("ask " + DISMISS, "[canvas_dismiss committed]", "Provider confirmed.", "AI done. tools=1")
+    run("ask " + DISMISS, "Provider made no change.")
+    run("ask " + INVENTORY, "Provider sees Clock, Orbit.")
+    run("ask " + PLAN, "AI error: orbit_no_plan")
     run("ai off", "Key and history cleared.")
     run("ai status", "cloud=off key=missing")
-    require(not fixture.errors and fixture.events.count("board") == 3, "Unexpected provider traffic")
+    run("ask " + INVENTORY, "Inference unavailable. Connect a model.")
+    require(not fixture.errors and fixture.events.count("board") == 18, "Unexpected provider traffic")
 
 
 def test(arch):
@@ -147,7 +235,7 @@ def test(arch):
             console.wait(console.send("ai key"), b"API key (hidden, session only): ")
             console.wait(console.send(fixture.key), b"Key loaded for ", b"AIOS > ")
             board(console, monitor, fixture)
-    print("PASS", arch, "WA loopback HTTPS, moved views, filtered tools, grant expiry, local dismissal")
+    print("PASS", arch, "WA HTTPS, 18 model requests, live inventory, filtered tools and verified dismissal")
 
 
 if __name__ == "__main__":

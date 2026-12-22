@@ -37,11 +37,9 @@ bool envelope(const std::string& s,Json& out) {
 }
 }
 
-std::string WebIntent::prepare(std::string& user) {
+std::string WebIntent::prepare(std::string& user,bool publicWeb) {
     *this={};
     auto text=lower(user);
-    layout=has(text,{"toolbar","navigation bar","address bar","controls","layout","compact",
-                     "导航栏","工具栏","地址栏","布局","按钮","紧凑","竖排","横排","放在","移到","换到"});
     const bool browser=has(text,{"orbit","browser","web page","webpage","browse","浏览","网页","网址","上网"});
     const bool site=has(text,{"官网","网站","主页","首页","homepage","website","official site","home page"});
     auto actions=text;
@@ -91,11 +89,33 @@ std::string WebIntent::prepare(std::string& user) {
         length=end-start;
         address=std::move(url);
     }
-    relevant=browser||toolbar||(verb&&(site||length));
+    // Redact even when the question goes to the ordinary board model.
+    // A browser name alone does not request controls or navigation.
     if(length)user.replace(first,length,"targetA");
-    if(verb&&!veto&&length)target=Literal;
-    else if(verb&&!veto&&site)target=Homepage;
+    const auto prompt=lower(user);
+    const bool controls=has(prompt,{"toolbar","navigation bar","address bar","controls","layout","compact",
+                         "导航栏","工具栏","地址栏","布局","按钮","紧凑","竖排","横排"});
+    layout=controls&&has(prompt,{"move ","place ","put ","arrange ","set ","change ","make ","design ",
+                         "add ","build ","create ","layout only","compact","on the left","on the right",
+                         "at the top","at the bottom","调整","修改","改成","只改","设计","生成","添加","布置",
+                         "放","移到","换到","挪到","排列","紧凑","竖排","横排"});
+    std::string_view instruction=prompt;
+    auto take=[&](std::initializer_list<std::string_view> words){
+        while(!instruction.empty()&&instruction.front()==' ')instruction.remove_prefix(1);
+        for(auto word:words)if(instruction.substr(0,word.size())==word){
+            instruction.remove_prefix(word.size());
+            return true;
+        }
+        return false;
+    };
+    take({"can you ","could you ","请"});
+    take({"please ","帮我","给我","为我"});
+    const bool openBrowser=!veto&&browser&&take({"打开","启动","调出","我想用浏览器","我要上网","我想上网",
+                             "open ","launch ","start ","bring up ","show me the browser","browse the web"});
+    if(publicWeb&&verb&&!veto&&length)target=Literal;
+    else if(publicWeb&&verb&&!veto&&site)target=Homepage;
     if(target!=Literal)address.clear();
+    relevant=layout||openBrowser||target!=None;
     return {};
 }
 

@@ -276,6 +276,13 @@ def exercise(serial, monitor, fixture, directory, live):
     endpoint = f"https://10.0.2.2:{fixture.port}"
     run("ai endpoint " + endpoint, "Endpoint changed. Key and history cleared.")
     run("ai status", "cloud=off key=missing", "endpoint=" + endpoint)
+    if b"ai local" in run("ai help", "ask TEXT", "ai json QUESTION"):
+        raise RuntimeError("Help still advertises offline questions")
+    before = len(fixture.events)
+    reply = run("ask show me the time", "Inference unavailable. Connect a model.")
+    if len(fixture.events) != before or b"CP apply " in reply:
+        raise RuntimeError("A disabled question reached the provider or changed the canvas")
+    run("ai status", "cloud=off key=missing", "turns=0 share=off")
     serial.wait(serial.send("ai key"), b"API key (hidden, session only): ")
     serial.hidden = True
     serial.wait(serial.send(fixture.key), b"Key loaded for " + endpoint.encode(), PROMPT)
@@ -308,7 +315,7 @@ def exercise(serial, monitor, fixture, directory, live):
     run("ai forget", "History cleared.")
     run("ask fresh", "Blue.", "AI done. tools=0")
     run("ai share status", "Storage state permitted")
-    run("ai local time", "JST ")
+    run("ai local time", "Invalid AI command or cloud disabled. Type ai help.")
     run("ai status", "turns=1 share=off")
     run("ai json json", '{"ok":true}', "AI done. tools=0")
     run("ask bad", "AI error: http http=401")
