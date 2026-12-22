@@ -16,8 +16,9 @@ int main() {
     box(Part::Go) = {141,45,8,8};
     box(Part::Back) = {6,66,6,6};
     SceneView view;
+    assert(view.project(plan,16));
     assert(view.project(plan,8.5));
-    assert(!view.project(plan,16)); // The failed resize must leave the old view intact.
+    assert(!view.project(plan,36)); // The failed resize must leave the old view intact.
     auto addr = view.local[Part::Address], go = view.local[Part::Go];
     assert(addr.x<0 && addr.y<0 && go.x>view.local[Part::Page].w);
     const auto outer = cp::project(view.frame,8.5);
@@ -76,6 +77,7 @@ int main() {
     assert(pageClicks==2);
     const auto oldBack=view.local[Part::Back];
     box(Part::Back).y=50;
+    assert(view.project(plan,16));
     assert(view.project(plan,8.5));
     browser.bindExternal(plan,view.local);
     assert(browser.hasFrame() && sizes==1 && actions==1);

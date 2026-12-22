@@ -213,7 +213,10 @@ class Trial:
                            canvas.SERIAL.read_bytes()[start:])
         if not record:
             raise RuntimeError("No complete supervisor release record")
-        self.wait(lambda f: not confirm_visible(f) and not orbit.page_visible(f),"closed")
+        self.wait(lambda f: not confirm_visible(f) and orbit.collapsed(f),"collapsed")
+        records = canvas.SERIAL.read_bytes()[start:]
+        if b"Orbit WPE started" in records or b"Orbit submit" in records:
+            raise RuntimeError("Closing Orbit restarted WebKit or triggered navigation")
         return int(record[1])
 
     def exercise(self, vm, monitor):
@@ -235,13 +238,11 @@ class Trial:
         self.record["peak_rss_kib"] = self.close(cancel=self.number==3)
         if self.number == 3:
             start = offset()
-            monitor.key("f1")
+            orbit.submit_launcher(monitor, canvas.SERIAL, start, "127.0.0.1:8777/", click=True)
             canvas.expect(vm,b"Orbit WPE started mode=C",start,timeout=25)
-            self.wait(blank,"reopened")
-            if b"Orbit submit" in canvas.SERIAL.read_bytes()[start:]:
-                raise RuntimeError("Reopen replayed a prior navigation")
-            monitor.click(484,492)
-            self.wait(orbit.page_visible,"new-session")
+            canvas.expect(vm,b"Orbit submit id=1 op=navigate",start)
+            self.wait(orbit.page_visible,"new-session",timeout=25)
+            orbit.check_fresh_visit(canvas.SERIAL.read_bytes()[start:], "C")
             self.record["reopen_peak_rss_kib"] = self.close()
             print("PASS cancel, close, zero remaining descriptors and fresh session",flush=True)
         start = offset()

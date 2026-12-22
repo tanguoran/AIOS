@@ -230,32 +230,38 @@ long sample(int& processes,int& handles) {
     check(prctl(PR_SET_CHILD_SUBREAPER,1),"session subreaper");
     if(getppid()!=host)_exit(1);
     pid_t parent=getpid();
+    const bool standalone=!std::strcmp(mode,"C")||!std::strcmp(mode,"W");
     for(;;) {
-        pid_t app=fork();
-        check(app,"app fork");
-        if(!app) {
-            identify(1001);
-            drop(1001);
-            check(prctl(PR_SET_PDEATHSIG,SIGTERM),"app lifetime");
-            if(getppid()!=parent)_exit(1);
-            execl("/usr/bin/orbit","orbit",nullptr);
-            fatal("exec orbit");
+        pid_t app=-1;
+        if(standalone) {
+            app=fork();
+            check(app,"app fork");
+            if(!app) {
+                identify(1001);
+                drop(1001);
+                check(prctl(PR_SET_PDEATHSIG,SIGTERM),"app lifetime");
+                if(getppid()!=parent)_exit(1);
+                execl("/usr/bin/orbit","orbit",nullptr);
+                fatal("exec orbit");
+            }
         }
         pid_t web=startWeb(mode);
         int count=0,handles=0,status=0;
         long peak=0;
-        while(waitpid(app,&status,WNOHANG)==0) {
+        // A/B controls live in the host. Closing their browser session ends
+        // only WebKit and its helpers, leaving the host and listener alive.
+        while(waitpid(standalone?app:web,&status,WNOHANG)==0) {
             long rss=sample(count,handles);
             if(rss>peak)peak=rss;
             usleep(100000);
         }
         // Do not reuse a PID or a session. Give WPE a grace period for teardown.
-        for(int round=0;waitpid(web,&status,WNOHANG)==0;++round) {
+        for(int round=0;standalone&&waitpid(web,&status,WNOHANG)==0;++round) {
             if(round==10)kill(web,SIGTERM);
             if(round==30)kill(web,SIGKILL);
             usleep(50000);
         }
-        unlink("/run/orbit-pids/1001");
+        if(standalone)unlink("/run/orbit-pids/1001");
         unlink("/run/orbit-pids/1002");
         long rss=0;
         for(int i=0;i<20;++i){
@@ -315,11 +321,9 @@ int main() {
     }else
         check(unsetenv("AIOS_ORBIT_PUBLIC"),"orbit local");
     std::fprintf(stderr,"Orbit boot mode=%s\n",profile.c_str());
-    if (mode=='C'||mode=='W') {
-        pid_t host=getpid(),pid=fork();
-        check(pid,"supervisor fork");
-        if(!pid)supervise(host,choice);
-    }else startWeb(profile.c_str());
+    pid_t host=getpid(),pid=fork();
+    check(pid,"supervisor fork");
+    if(!pid)supervise(host,profile.c_str());
     // The scene changes composition only. The web service still runs as WA.
     if(scene)check(setenv("AIOS_ORBIT_SCENE","1",1),"orbit scene");
     execl("/usr/bin/aios-protocol","aios-protocol",nullptr);

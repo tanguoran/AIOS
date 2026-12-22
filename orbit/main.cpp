@@ -19,13 +19,33 @@ int main(){
     std::unique_ptr<canvas::Raster> screen;
     bool dirty=true;
     std::deque<std::pair<uint64_t,uint64_t>> mapped;
-    uint64_t previous=0;
+    uint64_t previous=0,configuration=0;
+    std::string initial;
+    bool accepted=false;
     while(app.poll()&&!app.closing()){
         dirty|=tab.pump();
-        if(app.width()&&(!screen||screen->W!=app.width()||screen->H!=app.height())){
-            screen=std::make_unique<canvas::Raster>(app.width(),app.height());
-            if(!screen->openType("/usr/share/aios/type.bin"))return 2;
-            tab.browser.resize(screen->W,screen->H); dirty=true;
+        if(configuration!=app.configuration()){
+            configuration=app.configuration();
+            mapped.clear();
+            if(!screen||screen->W!=app.width()||screen->H!=app.height()){
+                screen=std::make_unique<canvas::Raster>(app.width(),app.height());
+                if(!screen->openType("/usr/share/aios/type.bin"))return 2;
+                tab.browser.resize(screen->W,screen->H);
+            }else tab.browser.input({Input::Cancel});
+            dirty=true;
+        }
+        // The launch signal contains only the host PID. The address stays
+        // on the authenticated local socket and is consumed exactly once.
+        std::string address;
+        while(app.receive(address)){
+            if(accepted || !(online?publicAddress(address):allowedAddress(address)))return 3;
+            accepted=true;
+            initial=std::move(address);
+        }
+        if(!initial.empty() && tab.ready()){
+            if(!tab.action)tab.browser.userVisit(initial);
+            initial.clear();
+            dirty=true;
         }
         while(!mapped.empty()&&mapped.front().first<=app.presented()){
             if(mapped.front().first==app.presented()&&mapped.front().second)

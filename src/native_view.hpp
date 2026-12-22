@@ -25,6 +25,9 @@ struct Item {
     std::string warning, brief, status;
     int font=15;
     Id source; // Only a typed submit button may consume an input.
+    // Projected presentation properties, never application input or grants.
+    bool subtle=false;
+    double scale=1.;
 };
 struct Editor {
     std::string draft;
@@ -47,6 +50,7 @@ struct Shortcut {
 };
 struct View {
     std::string background="neutral";
+    bool transparent=false; // Trusted floating compositions only.
     std::vector<Item> items; // Back to front. Decorative nodes never capture.
     std::map<Id,Editor> editors;
     std::map<Id,Surface> surfaces;

@@ -138,19 +138,18 @@ class OrbitLauncher(unittest.TestCase):
             self.assertNotIn("-netdev", self.launch.call_args.args[0])
         self.deepseek.assert_not_called()
 
-    def test_scene_limits_and_verified_generation(self):
+    def test_scene_resolution_and_verified_generation(self):
         self.install("x86_64")
         options = ["--orbit", "WA", "--scene"]
         with patch.object(vm, "saved_resolution", return_value=(3840, 2160)), \
                 patch.object(vm, "folder", side_effect=AssertionError("reread current.txt")):
             self.assertEqual(vm.run(options), 0)
             cmd = self.launch.call_args.args[0]
-            self.assertIn("video=1280x800-32", cmd[-1].split())
+            self.assertIn("video=3840x2160-32", cmd[-1].split())
             self.assertEqual(cmd[cmd.index("-kernel") + 1], self.root / "Image")
             self.assertEqual(self.provision.call_args.kwargs["root"], self.root)
-            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                vm.run([*options, "--resolution", "3840x2160"])
-            self.launch.assert_called_once()
+            self.assertEqual(vm.run([*options, "--resolution", "3440x1440"]), 0)
+            self.assertIn("video=3440x1440-32",self.launch.call_args.args[0][-1].split())
 
 
 if __name__ == "__main__":

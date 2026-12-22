@@ -16,7 +16,7 @@ def frame(monitor):
     import secrets
     name = r"\\.\pipe\aios-orbit-" + secrets.token_hex(16)
     width, height = monitor.width, monitor.height
-    capacity = width * height * 3 + 128
+    capacity = ((width * 3 + 3) & ~3) * height + 128
     flags = win.PIPE_ACCESS_INBOUND | win.FILE_FLAG_FIRST_PIPE_INSTANCE
     pipe = win.CreateNamedPipe(name, flags, 8, 1, 0, capacity, 0, 0)  # PIPE_REJECT_REMOTE_CLIENTS
     try:
@@ -24,11 +24,7 @@ def frame(monitor):
         raw, _ = win.ReadFile(pipe, capacity)
     finally:
         win.CloseHandle(pipe)
-    magic, dimensions, depth, rgb = raw.split(b"\n", 3)
-    expected = f"{width} {height}".encode()
-    if (magic, dimensions, depth) != (b"P6", expected, b"255") or len(rgb) != width*height*3:
-        raise RuntimeError("Invalid QEMU framebuffer")
-    return rgb
+    return monitor.pixels(raw)
 
 
 class Serial:

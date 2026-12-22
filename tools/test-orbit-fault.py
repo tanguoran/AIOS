@@ -59,12 +59,12 @@ def launch(directory, log, mode, rtc):
 
 
 def exercise(vm, monitor):
-    def wait_page(name):
+    def wait_page(name, predicate=orbit.page_visible):
         deadline = time.monotonic() + 7
         while time.monotonic() < deadline:
-            if orbit.page_visible(monitor.snapshot(name, .22)):
+            if predicate(monitor.snapshot(name, .22)):
                 return
-        raise RuntimeError("Expected a rendered test page")
+        raise RuntimeError(f"Missing Orbit frame: {name}")
 
     canvas.expect(vm, b"Orbit WPE started mode=C")
     monitor.click(484, 492)
@@ -87,12 +87,12 @@ def exercise(vm, monitor):
     time.sleep(.4)
     monitor.click(744,512)
     canvas.expect(vm, b"remaining=0 rss_kib=0 fds=0", start)
-    monitor.key("f1")
+    wait_page("collapsed", orbit.collapsed)
+    orbit.submit_launcher(monitor, canvas.SERIAL, start, "127.0.0.1:8777/")
     canvas.expect(vm, b"Orbit WPE started mode=C", start)
-    if b"Orbit submit" in canvas.SERIAL.read_bytes()[start:]:
-        raise RuntimeError("Restart caused a navigation without a click")
-    monitor.click(484,492)
+    canvas.expect(vm, b"Orbit submit id=1 op=navigate", start)
     wait_page("recovered")
+    orbit.check_fresh_visit(canvas.SERIAL.read_bytes()[start:], "C")
     print("PASS renderer exit, no replay, live Canvas and explicit fresh session", flush=True)
 
 

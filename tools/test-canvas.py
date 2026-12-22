@@ -111,6 +111,20 @@ class Monitor:
                 "key": {"type": "qcode", "data": code}, "down": down,
             }})
 
+    def pixels(self, ppm):
+        magic, size, depth, data = ppm.split(b"\n", 3)
+        expected = f"{self.width} {self.height}".encode()
+        # Some QEMU builds dump the last up-to-three alignment bytes of
+        # each RGB scanline (for example, 1366 * 3 stored at pitch 4100).
+        row = self.width * 3
+        pitch, tail = divmod(len(data), self.height)
+        if ((magic, size, depth) != (b"P6", expected, b"255") or tail or
+                pitch not in (row, (row + 3) & ~3)):
+            raise RuntimeError(f"Unexpected framebuffer {size!r}, expected {expected!r}")
+        if row == pitch:
+            return data
+        return b"".join(data[start:start+row] for start in range(0, len(data), pitch))
+
     def snapshot(self, name, delay=0.4):
         time.sleep(delay)
         path = LOGS / f"canvas-{name}.ppm"
@@ -119,10 +133,7 @@ class Monitor:
             subprocess.run(["/usr/bin/sips", "-s", "format", "png", path,
                             "--out", path.with_suffix(".png")],
                            stdout=subprocess.DEVNULL, check=True, timeout=10)
-        magic, size, depth, data = path.read_bytes().split(b"\n", 3)
-        expected = f"{self.width} {self.height}".encode()
-        if (magic, size, depth) != (b"P6", expected, b"255") or len(data) != self.width * self.height * 3:
-            raise RuntimeError(f"Unexpected framebuffer {size!r}, expected {expected!r}: {path}")
+        data = self.pixels(path.read_bytes())
         print("Captured", path, flush=True)
         return data
 

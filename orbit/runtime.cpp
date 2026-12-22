@@ -7,7 +7,6 @@
 #include <poll.h>
 #include <string_view>
 #include <unistd.h>
-#include <vector>
 
 using Json=nlohmann::json;
 using namespace orbit;
@@ -34,10 +33,9 @@ int main(int argc,char** argv) {
     Client output;
     while(!output.connect("/run/orbit/web.sock",peer)) usleep(50000);
     Engine engine;
-    uint64_t lastAction=0,stateSeq=0,document=0,afterFrame=0;
+    uint64_t lastAction=0,stateSeq=0,document=0,afterFrame=0,configuration=0;
     int width=0,height=0;
-    bool pending=false,failed=false,visible=true;
-    std::vector<uint32_t> image;
+    bool failed=false,visible=true;
     engine.setPublic(online);
     engine.allowed=[online](const std::string& url){return online?publicAddress(url):allowedAddress(url);};
     engine.state=[&](std::string url,bool busy,bool back,bool forward,std::string error){
@@ -51,8 +49,6 @@ int main(int argc,char** argv) {
             // State and pixels share an ordered channel. All frames at or
             // below this watermark belong to an earlier document.
             afterFrame=output.submitted();
-            pending=false;
-            image.clear();
         }
         auto wire=Json{{"seq",++stateSeq},{"action",lastAction},{"url",url},{"busy",busy},
                        {"document",document},{"after",afterFrame},
@@ -63,14 +59,14 @@ int main(int argc,char** argv) {
             error.empty()?"ok":error.c_str(),(unsigned long long)document,(unsigned long long)afterFrame);
     };
     engine.frame=[&](const uint32_t* pixels,int w,int h){
-        if(!document||document!=engine.documentEpoch()||w!=width||h!=height||!pixels)return;
-        image.assign(pixels,pixels+size_t(w)*h);
-        pending=true;
+        return !failed && document && document==engine.documentEpoch() &&
+               w==width && h==height && output.visible() && output.submit(pixels,w,h);
     };
     while(!failed && output.poll() && !output.closing()){
-        if(output.width()>0 && (width!=output.width()||height!=output.height())){
+        if(configuration!=output.configuration()){
+            configuration=output.configuration();
             bool first=width==0;
-            width=output.width(); height=output.height(); pending=false;
+            width=output.width(); height=output.height();
             if(first){
                 if(!engine.start(width,height)){std::fprintf(events,"Orbit engine start failed\n");return 2;}
                 std::fprintf(events,"Orbit WPE started mode=%s size=%dx%d\n",argv[1],width,height);
@@ -104,8 +100,6 @@ int main(int argc,char** argv) {
             engine.visibility(visible);
         }
         if(width)engine.tick();
-        if(!failed&&pending&&document==engine.documentEpoch()&&output.visible()&&
-           output.submit(image.data(),width,height))pending=false;
         pollfd fd{output.fd(),POLLIN,0};
         poll(&fd,1,width?6:30);
     }

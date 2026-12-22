@@ -1,6 +1,7 @@
 // Local App Surface transport. Only the two trusted UI processes receive frame
 // descriptors. The WebKit content process has no access to this protocol.
 #include "surface.hpp"
+#include "site.hpp"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -17,12 +18,13 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
-#include <vector>
 
 namespace orbit {
 namespace {
 using Clock = std::chrono::steady_clock;
-constexpr size_t slotSize = size_t(surfaceMaxWidth) * surfaceMaxHeight * 4;
+// The sealed memfd extent is virtual. ftruncate and mmap leave unwritten
+// pages sparse, so each slot consumes RAM only for the submitted rectangle.
+constexpr size_t slotSize = size_t(surfaceMaxWidth) * surfaceMaxHeight * sizeof(uint32_t);
 constexpr uint32_t protocol = 0x53460001;
 constexpr uint32_t xrgb = 0x34325258; // DRM_FORMAT_XRGB8888, native little-endian.
 constexpr unsigned maxPending = 64;
@@ -50,10 +52,6 @@ uint64_t token() {
     ssize_t count;
     do { count = getrandom(&id, sizeof(id), 0); } while (count < 0 && errno == EINTR);
     return count == sizeof(id) ? id : 0;
-}
-
-bool sizeOK(int w, int h) {
-    return w > 0 && h > 0 && w <= surfaceMaxWidth && h <= surfaceMaxHeight;
 }
 
 bool address(const char* path, sockaddr_un& a) {
@@ -244,9 +242,9 @@ struct Server::State {
     int w = 0, h = 0, shotW = 0, shotH = 0;
     uint64_t config = 0, ready = 0, shot = 0, lastFrame = 0, shown = 0, firstFrame = 0;
     uint64_t tickets[2] = {};
-    std::vector<uint32_t> snapshot;
+    SurfacePixels snapshot;
     std::string label;
-    bool visible = true;
+    bool visible = true, opened = false;
     Clock::time_point handshake{};
     ~State() {
         if (listener >= 0) close(listener);
@@ -282,12 +280,12 @@ struct Server::State {
         if (p.kind == Data) return link.data(p);
         if (p.config > config || !p.config) return false;
         if (p.kind == Ready) {
-            if (p.config <= ready || !sizeOK(p.w, p.h)) return false;
+            if (p.config <= ready || !validSurfaceSize(p.w, p.h)) return false;
             if (p.config == config && (p.w != w || p.h != h)) return false;
             ready = p.config;
             return true;
         }
-        if (p.kind != Frame || p.slot >= 2 || p.config != ready || !sizeOK(p.w, p.h) ||
+        if (p.kind != Frame || p.slot >= 2 || p.config != ready || !validSurfaceSize(p.w, p.h) ||
             p.stride != uint32_t(p.w * 4) || p.frame <= lastFrame ||
             !tickets[p.slot] || p.ticket[0] != tickets[p.slot]) return false;
         lastFrame = p.frame;
@@ -296,9 +294,9 @@ struct Server::State {
         bool use = p.config == config;
         if (use) {
             if (p.w != w || p.h != h) return false;
-            size_t count = size_t(w) * size_t(h);
-            snapshot.resize(count);
-            std::memcpy(snapshot.data(), link.pool.pages[p.slot], count * sizeof(uint32_t));
+            auto* dest=snapshot.prepare(w,h);
+            if (!dest) return false;
+            std::memcpy(dest, link.pool.pages[p.slot], size_t(w) * h * sizeof(uint32_t));
             shot = p.frame;
             label.assign(p.bytes,p.size);
             if (!firstFrame) firstFrame = shot;
@@ -362,8 +360,9 @@ void Server::disconnect() {
     s.link.reset();
     s.config = s.ready = s.shot = s.lastFrame = s.shown = s.firstFrame = 0;
     s.shotW = s.shotH = 0;
+    s.opened = false;
     s.label.clear();
-    std::vector<uint32_t>().swap(s.snapshot);
+    s.snapshot.clear();
 }
 
 bool Server::poll() {
@@ -390,7 +389,7 @@ bool Server::poll() {
 }
 
 bool Server::configure(int width, int height) {
-    if (!sizeOK(width, height)) return false;
+    if (!validSurfaceSize(width, height)) return false;
     auto& s = *state;
     if (s.w == width && s.h == height) return true;
     s.w = width;
@@ -437,6 +436,18 @@ void Server::closeRequest() {
     Packet p(CloseRequest);
     if (connected() && !state->link.write(p)) disconnect();
 }
+bool Server::openAddress(const std::string& url) {
+    auto& s=*state;
+    if (!connected() || s.opened || (!publicAddress(url) && !allowedAddress(url))) return false;
+#ifndef AIOS_ORBIT_TEST
+    // Only the standalone UI accepts a startup destination. The engine
+    // socket has a separate authenticated action protocol.
+    if (s.peerUid!=1001) return false;
+#endif
+    if (!s.link.sendData(url)) return false;
+    s.opened=true;
+    return true;
+}
 void Server::presented() {
     presented(state->shot);
 }
@@ -455,14 +466,29 @@ struct Client::State {
     int w = 0, h = 0;
     uint64_t config = 0, sequence = 0, shown = 0;
     uint64_t tickets[2]{}, active[2]{};
+    size_t written[2]{};
     bool visible = false, closing = false;
     std::deque<Input> events;
+
+    // Reclaim the unused tail after a large shrink. Only the producer can
+    // punch holes, and only after the compositor released that exact slot.
+    // Failure to reclaim does not affect the lease or the next frame.
+    void trim(unsigned slot) {
+        const size_t bytes=size_t(w)*h*sizeof(uint32_t);
+        if (active[slot] || written[slot]<=bytes+1024*1024) return;
+        const long pageSize=sysconf(_SC_PAGESIZE);
+        if (pageSize<=0) return;
+        const size_t keep=(bytes+pageSize-1)/pageSize*pageSize;
+        auto* page=static_cast<uint8_t*>(link.pool.pages[slot]);
+        if (keep<written[slot] && !madvise(page+keep,written[slot]-keep,MADV_REMOVE))
+            written[slot]=keep;
+    }
 
     bool consume(Packet& p, Rights& rights) {
         if (rights.count && p.kind != Configure) return false;
         switch (p.kind) {
         case Configure: {
-            if (p.config != config + 1 || !sizeOK(p.w, p.h) || p.stride != uint32_t(p.w * 4) ||
+            if (p.config != config + 1 || !validSurfaceSize(p.w, p.h) || p.stride != uint32_t(p.w * 4) ||
                 rights.count != (config ? 0u : 2u)) return false;
             if (!config) {
                 for (int i = 0; i < 2; ++i) {
@@ -476,6 +502,8 @@ struct Client::State {
             h = p.h;
             config = p.config;
             visible = p.value;
+            trim(0);
+            trim(1);
             events.clear();
             Packet response(Ready);
             response.w = w;
@@ -488,6 +516,7 @@ struct Client::State {
                 !p.ticket[0] || !p.config || p.config > config) return false;
             active[p.slot] = 0;
             tickets[p.slot] = p.ticket[0];
+            trim(p.slot);
             return true;
         case Presented:
             if (!p.frame || p.frame > sequence || p.frame <= shown || p.config > config) return false;
@@ -553,6 +582,7 @@ bool Client::poll() {
 }
 int Client::width() const { return state->w; }
 int Client::height() const { return state->h; }
+uint64_t Client::configuration() const { return state->config; }
 bool Client::visible() const { return state->visible; }
 bool Client::closing() const { return state->closing; }
 bool Client::input(Input& ev) {
@@ -581,7 +611,9 @@ bool Client::submit(const uint32_t* pixels, int width, int height, const std::st
     p.h = height;
     p.stride = uint32_t(width * 4);
     p.frame = s.sequence + 1;
-    std::memcpy(s.link.pool.pages[slot], pixels, size_t(width) * height * 4);
+    const size_t bytes=size_t(width)*height*sizeof(uint32_t);
+    std::memcpy(s.link.pool.pages[slot], pixels, bytes);
+    s.written[slot]=std::max(s.written[slot],bytes);
     if (!s.link.write(p)) return false;
     s.active[slot] = ++s.sequence;
     return true;

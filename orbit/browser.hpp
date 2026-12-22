@@ -14,6 +14,10 @@ public:
     void drawExternal(canvas::Raster& r, canvas::Rect bounds);
     // Separate from binding. Called only for a fresh, approved navigation intent.
     void navigatePublic(const std::string& url);
+    // Clear a closed session without replacing its control bindings.
+    void reset();
+    // Only the user's explicit submit from a new, empty session.
+    bool userVisit(const std::string& url);
     auto visibility()const{return ui_.visibility();}
     bool ready() const { return mode_ != 0; }
     canvas::Rect pageRect() const { return ui_.bounds(portId(Part::Page)); }
@@ -42,6 +46,7 @@ private:
     State state_;
     std::string editError_;
     bool stopRequested_=false;
+    bool fresh_=true;
     canvas::native::Flags flags()const;
     void refresh();
     void activate(Part part);

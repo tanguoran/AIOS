@@ -15,6 +15,10 @@ struct Session {
     std::function<bool(unsigned,const std::string&)> authorize;
     bool online=false;
     bool start(bool publicWeb=false);
+    void clear();
+    // The first state notification follows WebKit initialization. There
+    // cannot be a page frame yet on an empty, freshly opened session.
+    bool ready() const { return web.connected() && stateSeq!=0; }
     void command(const std::string&,const std::string&);
     bool pump();
     std::string status() const;

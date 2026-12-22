@@ -6,7 +6,8 @@
 #include "workspace.hpp"
 #include <algorithm>
 #include <array>
-#include <bitset>
+#include <cstdint>
+#include <vector>
 #include <cmath>
 #include <limits>
 #include <tuple>
@@ -56,21 +57,22 @@ struct Planner {
     int right,end,capacity,used=0,free=0,nodes=0,marks=0;
     Box anchor{};
     std::vector<Obstacle> blocked;
-    using Mask=std::array<std::bitset<columns>,bottom-top>;
+    using Mask=std::vector<unsigned char>;
 
     explicit Planner(const demo::Workbench& s,const Assistance& a):policy(a.layout){
         const auto area=s.runtime.discover().area;
-        right=std::clamp(area.w,0,columns);
-        end=std::clamp(area.h,top,bottom);
-        Mask occupied{},adaptive{};
+        right=std::max(0,area.w);
+        end=std::max(top,area.h);
+        // Bound storage for a malformed catalog, never silently shorten an
+        // otherwise usable axis. Even the widest supported desktop is <64k VU².
+        if(int64_t(right)*(end-top)>1024*1024){right=0;end=top;}
+        Mask occupied(right*(end-top)),adaptive(occupied.size());
         auto cover=[&](Mask& mask,Box b){
             for(int y=std::max(top,b.y);y<std::min(end,b.y+b.h);++y)
-                for(int x=std::max(0,b.x);x<std::min(right,b.x+b.w);++x)mask[y-top].set(x);
+                for(int x=std::max(0,b.x);x<std::min(right,b.x+b.w);++x)mask[(y-top)*right+x]=1;
         };
         auto total=[](const Mask& mask){
-            int n=0;
-            for(const auto& row:mask)n+=int(row.count());
-            return n;
+            return int(std::count(mask.begin(),mask.end(),1));
         };
         for(auto b:policy.exclusions)if(b.w>0&&b.h>0){
             blocked.push_back({0,b});
@@ -163,7 +165,7 @@ struct Planner {
                 const auto r=&n==first?to:&n==second?other:n.box;
                 if(close(b,r,6))++otherGap;
                 if(b.x==r.x||b.y==r.y||b.x+w==r.x+r.w||b.y+h==r.y+r.h)
-                    alignments+=columns+bottom-distance(b,r);
+                    alignments+=right+end-distance(b,r);
             }
             const int cx=2*b.x+w-right,cy=2*b.y+h-end-top;
             const int edge=std::min({b.x-gridX,b.y-top,right-b.x-w,end-b.y-h});
@@ -171,7 +173,7 @@ struct Planner {
             // movement cost, while keeping every location and VU available.
             namespace ws=canvas::workspace;
             constexpr int r=ws::orbRadius;
-            constexpr Box orb{ws::orbX-r,ws::orbY-r,2*r,2*r};
+            const Box orb{right/2-r,end-5-r,2*r,2*r};
             const int covered=close(b,orb,0)+(first&&close(to,orb,0))+(second&&close(other,orb,0));
             Rank value{permission,count,delta,!preferred.empty()&&preferred!=dir,covered,neighbor,
                        directionCost,alignment,otherGap,-alignments,ref.w?edge:cx*cx+cy*cy,b.y,b.x};

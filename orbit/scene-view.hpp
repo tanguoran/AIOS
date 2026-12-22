@@ -17,12 +17,18 @@ struct SceneView {
         const int inset = px(.5), header = px(5);
         return {outer.x+inset,outer.y+header,outer.w-2*inset,outer.h-header-px(1)};
     }
-    bool project(const Controls& plan, double scale) {
+    bool project(const Controls& plan, double scale, canvas::scene::Viewport screen={}) {
         if (!plan.free || !std::isfinite(scale) || scale < 1 || scale > 64) return false;
         const auto r = plan.boxes[size_t(Part::Page)];
         SceneView candidate;
         candidate.frame = {r.x,r.y,r.w,r.h};
-        const auto outer = cp::project(candidate.frame,scale);
+        auto projectBox=[&](cp::Box b){
+            auto rect=cp::project(b,scale);
+            if(screen.width>0&&b.x+b.w==std::lround(screen.width/scale))rect.w=screen.width-rect.x;
+            if(screen.height>0&&b.y+b.h==std::lround(screen.height/scale))rect.h=screen.height-rect.y;
+            return rect;
+        };
+        const auto outer = projectBox(candidate.frame);
         const auto body = content({outer.x,outer.y,outer.w,outer.h},scale);
         if (body.w < 512 || body.h < 320 ||
             body.w > surfaceMaxWidth || body.h > surfaceMaxHeight) return false;
@@ -30,7 +36,7 @@ struct SceneView {
         for (auto part : plan.order) {
             const auto g = plan.boxes[size_t(part)];
             candidate.widgets.push_back({g.x,g.y,g.w,g.h});
-            const auto p = cp::project(candidate.widgets.back(),scale);
+            const auto p = projectBox(candidate.widgets.back());
             if (p.w < (part==Part::Address ? 180 : 32) || p.h < 32) return false;
             candidate.local[part] = {p.x-body.x,p.y-body.y,p.w,p.h};
         }

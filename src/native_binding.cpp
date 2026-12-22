@@ -35,7 +35,16 @@ std::string token(const Json& j,const char* key){
 const char* typeName(Role r){
     return r==Role::Surface?"surface":r==Role::Input?"text_input":"button";
 }
-constexpr auto variants="normal or compact";
+Id defaultVariant(const Prefab& p) {
+    return p.variants.empty()?"normal":p.variants.front().name;
+}
+const RowVariant* rowVariant(const Prefab& p,const Id& name){
+    for(const auto& v:p.variants)if(v.name==name)return &v;
+    return nullptr;
+}
+bool accepts(const Prefab& p,const Id& name){
+    return p.variants.empty()?(name=="normal"||name=="compact"):rowVariant(p,name)!=nullptr;
+}
 bool hasOnly(const Json& j,std::initializer_list<std::string_view> keys){
     for(auto i=j.begin();i!=j.end();++i)
         if(std::find(keys.begin(),keys.end(),i.key())==keys.end())return false;
@@ -48,15 +57,33 @@ bool exclusive(const Catalog& catalog,const Id& a,const Id& b){
     const auto it=catalog.conditions.find(a);
     return !a.empty()&&!b.empty()&&it!=catalog.conditions.end()&&it->second==b;
 }
+int maxCells(const Catalog& catalog,const std::vector<Slot>& slots){
+    int cells=0;
+    std::set<Id> states;
+    for(const auto& slot:slots){
+        const auto it=catalog.conditions.find(slot.when);
+        if(it==catalog.conditions.end()||it->second.empty()||!states.count(it->second))++cells;
+        states.insert(slot.when);
+    }
+    return cells;
+}
 }
 
 Json Catalog::parameters(Access access) const {
     auto aliases=Json::array(),refs=Json::array(),full=Json::array(),states=Json::array();
+    std::set<Id> choices,fullChoices;
     if(access==Access::Bind)for(const auto& port:ports)
         if(port.exposed)aliases.push_back(port.item.id);
     for(const auto& prefab:prefabs){
         refs.push_back(prefab.ref);
-        if(!prefab.content.empty()&&!prefab.slots.empty())full.push_back(prefab.ref);
+        const bool complete=!prefab.content.empty()&&prefab.hasRow();
+        if(complete)full.push_back(prefab.ref);
+        auto add=[&](const Id& name){
+            choices.insert(name);
+            if(complete)fullChoices.insert(name);
+        };
+        if(prefab.variants.empty()){add("normal");add("compact");}
+        else for(const auto& v:prefab.variants)add(v.name);
     }
     if(access==Access::Bind)for(const auto& state:conditions)states.push_back(state.first);
     auto schema=scene::parameters(aliases,limits.nodes);
@@ -71,10 +98,10 @@ Json Catalog::parameters(Access access) const {
     if(!states.empty())props["visible_when"]={{"type","string"},{"enum",states}};
     if(!refs.empty()){
         props["ref"]={{"type","string"},{"enum",refs}};
-        props["variant"]={{"type","string"},{"enum",{"compact","normal"}}};
+        props["variant"]={{"type","string"},{"enum",choices}};
         if(!full.empty()){
             fields["ref"]={{"type","string"},{"enum",full}};
-            fields["variant"]=props["variant"];
+            fields["variant"]={{"type","string"},{"enum",fullChoices}};
         }
         types.push_back("prefab");
     }
@@ -131,21 +158,34 @@ std::string Catalog::contract(Access access) const {
         }
     }else s+="Only prebound components and decorations. Never set bind, internal events or input sources. ";
     if(!prefabs.empty()){
-        s+="Prefab nodes have ONLY type, ref, optional variant ("+std::string(variants)+") and x,y,w,h. "
+        s+="When asked for a preset or variant alone, prefer the complete three-field preset. "
+           "It sizes the row automatically and fills the remaining space with content. "
+           "Use embedded rows only for an explicit custom composition. "
+           "Prefab nodes have ONLY type, ref, optional variant and x,y,w,h. "
            "No style or events on a prefab. Use a separate decoration for accents. ";
         for(const auto& p:prefabs){
             s+=p.ref+" "+p.description+". ";
-            if(access==Access::Bind&&!p.slots.empty()){
-                s+="Includes these bindings, do not repeat them elsewhere:";
-                for(const auto& slot:p.slots){
+            auto bindings=[&](const std::vector<Slot>& slots){
+                if(access!=Access::Bind||slots.empty())return;
+                s+="Includes";
+                for(const auto& slot:slots){
                     const auto exposed=port(slot.id);
                     if(exposed&&exposed->exposed)s+=" "+slot.id;
                 }
-                s+=". ";
+                s+=". Use each only once. ";
+            };
+            if(p.variants.empty()){
+                if(p.hasRow())s+="Variants normal or compact. ";
+                bindings(p.slots);
+            }else for(const auto& v:p.variants){
+                s+=v.name+" ("+v.description+", minimum "+
+                   std::to_string(v.metrics.width(maxCells(*this,v.slots)))+"x"+
+                   std::to_string(v.metrics.height())+" px). ";
+                bindings(v.slots);
             }
-            if(!p.slots.empty()&&!p.content.empty())
+            if(p.hasRow()&&!p.content.empty())
                 s+="Or use exactly {\"version\":\"0.3\",\"ref\":\""+p.ref+
-                    "\",\"variant\":\"compact\"} for a complete preset (normal also available). ";
+                    "\",\"variant\":\""+defaultVariant(p)+"\"} for a complete preset, substituting its listed variant. ";
         }
     }
     return s;
@@ -175,12 +215,21 @@ std::string validatePorts(const Catalog& c,const Plan& plan){
     }
     return {};
 }
-Layer flow(const Prefab& definition,bool compact){
+Layer flow(const Prefab& definition,const Id& variant){
     Layer layer;
-    layer.slots=definition.slots;
     layer.stretch=definition.stretch;
-    layer.compact=compact;
-    layer.item.skin=Skin::Classic;
+    if(const auto row=rowVariant(definition,variant)){
+        layer.slots=row->slots;
+        layer.metrics=row->metrics;
+        layer.item.subtle=true;
+        layer.item.style.tone=row->tone;
+        layer.item.style.shape="square";
+    }else{
+        layer.slots=definition.slots;
+        layer.compact=variant=="compact";
+        layer.metrics.control=layer.compact?32:40;
+        layer.item.skin=Skin::Classic;
+    }
     return layer;
 }
 
@@ -219,11 +268,11 @@ struct Compiler {
                 auto p=catalog.prefab(token(node,"ref"));
                 if(!p||!hasOnly(node,{"type","x","y","w","h","ref","variant","style","overlay"}))return "private_prefab";
                 if(node.contains("style")||node.contains("overlay"))return "invalid_prefab_shape";
-                auto variant=token(node,"variant");
-                if(node.contains("variant")&&variant!="compact"&&variant!="normal")return "invalid_variant";
+                const auto variant=node.contains("variant")?token(node,"variant"):defaultVariant(*p);
+                if(!accepts(*p,variant))return "invalid_variant";
                 auto area=box;
-                if(!p->slots.empty()){
-                    layer=flow(*p,variant=="compact");
+                if(p->hasRow()){
+                    layer=flow(*p,variant);
                     item.box=area;
                 }else{
                     auto port=catalog.port(p->content);
@@ -314,26 +363,17 @@ struct Compiler {
         if(!n.slots.empty()){
             // Reserve space for every independently visible slot. A pair
             // with exclusive predicates consumes at most a single cell.
-            int cells=0;
-            std::set<Id> states;
-            for(const auto& slot:n.slots){
-                const auto it=catalog.conditions.find(slot.when);
-                if(it==catalog.conditions.end()||!states.count(it->second))++cells;
-                states.insert(slot.when);
-            }
-            const int size=n.compact?32:40;
-            return sizeCheck(16+(cells-1)*(size+8)+180,size+16,"control_too_small");
+            return sizeCheck(n.metrics.width(maxCells(catalog,n.slots)),n.metrics.height(),"control_too_small");
         }
         if(i.role==Role::Surface)
             return sizeCheck(catalog.limits.surfaceWidth,catalog.limits.surfaceHeight,"surface_too_small");
         return sizeCheck(i.role==Role::Input?180:i.style.display=="label"?104:32,32,"control_too_small");
     }
 };
-} // namespace
-
-std::string expand(const Catalog& c,const Prefab& p,bool compact,Dock dock,Plan& out){
+std::string fullView(const Catalog& c,const Prefab& p,const Id& variant,Dock dock,Plan& out){
     const auto content=c.port(p.content);
-    if(!content||p.slots.empty())return "private_prefab";
+    if(!content||!p.hasRow())return "private_prefab";
+    if(!accepts(p,variant))return "invalid_variant";
     Plan next;
     next.authority=&c;
     next.generation=c.generation;
@@ -343,10 +383,45 @@ std::string expand(const Catalog& c,const Prefab& p,bool compact,Dock dock,Plan&
     Layer surface;
     surface.item=content->item;
     next.layers.push_back(surface);
-    next.layers.push_back(flow(p,compact));
+    next.layers.push_back(flow(p,variant));
     auto error=validatePorts(c,next);
     if(error.empty())out=std::move(next);
     return error;
+}
+} // namespace
+
+std::string expand(const Catalog& c,const Prefab& p,bool compact,Dock dock,Plan& out){
+    return fullView(c,p,compact?"compact":"normal",dock,out);
+}
+
+std::vector<Item> compactInputRow(int width,int height,Item field,Item action){
+    if(width<300||height<44||field.role!=Role::Input||action.role!=Role::Button||
+       field.id.empty()||action.id.empty()||action.source!=field.id)return {};
+    const int side=std::clamp(height-12,32,64);
+    const int top=(height-side)/2;
+    std::vector<Item> items;
+    Item strip;
+    strip.role=Role::Panel;
+    strip.style={"blue","round","outline"};
+    strip.subtle=true;
+    strip.box={0,0,width,height};
+    items.push_back(strip);
+    for(int y:{-6,0,6})for(int x:{-3,3}){
+        Item dot;
+        dot.role=Role::Ellipse;
+        dot.box={dragHandleWidth/2+x-1,height/2+y-1,3,3};
+        dot.style={"neutral","round","filled"};
+        items.push_back(dot);
+    }
+    field.box={dragHandleWidth,top,width-dragHandleWidth-side-12,side};
+    field.style={"blue","round"};
+    action.box={width-side-6,top,side,side};
+    action.style={"blue","round","filled"};
+    field.subtle=action.subtle=true;
+    field.scale=action.scale=std::max(1.,side/40.);
+    items.push_back(std::move(field));
+    items.push_back(std::move(action));
+    return items;
 }
 
 std::string compile(const Catalog& catalog,Access access,const Json& doc,scene::Viewport minimum,Plan& out,Json* diagnostic){
@@ -355,7 +430,7 @@ std::string compile(const Catalog& catalog,Access access,const Json& doc,scene::
     if(!doc.is_object()||token(doc,"version")!="0.3")return "invalid_scene";
     if(doc.contains("ref")){
         const auto p=catalog.prefab(token(doc,"ref"));
-        if(!p||p->slots.empty()||p->content.empty()||
+        if(!p||!p->hasRow()||p->content.empty()||
            !hasOnly(doc,{"version","ref","variant","width","height","background","style"}))
             return "private_prefab";
         if(doc.size()!=3||!doc.contains("variant")){
@@ -363,8 +438,14 @@ std::string compile(const Catalog& catalog,Access access,const Json& doc,scene::
             return "invalid_prefab_shape";
         }
         const auto variant=token(doc,"variant");
-        if(variant!="normal"&&variant!="compact")return "invalid_variant";
-        return expand(catalog,*p,variant=="compact",Dock::Top,out);
+        if(!accepts(*p,variant))return "invalid_variant";
+        if(const auto* row=rowVariant(*p,variant)){
+            if(minimum.width<row->metrics.width(maxCells(catalog,row->slots))||
+               minimum.height<row->metrics.height()+catalog.limits.surfaceHeight)return "control_too_small";
+        }
+        auto error=fullView(catalog,*p,variant,Dock::Top,out);
+        if(error.empty())out.declaration=doc.dump();
+        return error;
     }
     Compiler parser{catalog,access,minimum,{},diagnostic};
     auto& plan=parser.next;
@@ -404,10 +485,16 @@ std::vector<Item> Plan::project(const Catalog& catalog,int width,int height,cons
     if(!validFor(catalog)||width<=0||height<=0)return out;
     const bool vertical=edge==Dock::Left||edge==Dock::Right;
     const bool end=edge==Dock::Right||edge==Dock::Bottom;
+    // Use both viewport axes to avoid making a wide, short view unusable.
+    const double targetScale=std::clamp(std::min(width/928.,height/528.),1.,2.);
     Rect content{0,0,width,height},bar{};
     if(docked){
-        if(width<(vertical?512:400)||height<(vertical?320:240))return out;
-        const int strip=vertical?216:(layers.back().compact||width<544?48:56);
+        const auto& row=layers.back();
+        int strip=vertical?216:(row.compact||width<544?48:56);
+        if(row.item.subtle){
+            strip=int(std::lround(row.metrics.height()*targetScale));
+            if(width<catalog.limits.surfaceWidth||height-strip<catalog.limits.surfaceHeight)return {};
+        }else if(width<(vertical?512:400)||height<(vertical?320:240))return out;
         if(vertical){
             bar={end?width-strip:0,0,strip,height};
             content={end?0:strip,0,width-strip,height};
@@ -429,24 +516,38 @@ std::vector<Item> Plan::project(const Catalog& catalog,int width,int height,cons
             continue;
         }
         if(docked)box=bar;
-        i.box=box;
-        out.push_back(i);
-        const int size=layer.compact||(width<544&&!vertical)?32:40;
         int cells=0;
         for(const auto& slot:layer.slots)if(visible(slot.when,flags))++cells;
-        const int stretch=box.w-16-(cells-1)*(size+8);
-        int x=box.x+8,y=vertical?box.y+8:box.cy()-size/2;
+        const auto& metrics=layer.metrics;
+        if(i.subtle){
+            // Embedded controls cannot escape their assigned box. Never
+            // shrink a target below its validated logical minimum.
+            i.scale=std::min({targetScale,double(box.w)/metrics.width(cells),
+                              double(box.h)/metrics.height()});
+            if(i.scale<1.)return {};
+        }
+        const int size=!i.subtle&&width<544&&!vertical ? 32 : int(metrics.control*i.scale);
+        const int gap=int(metrics.gap*i.scale),inset=int(metrics.inset*i.scale);
+        const int stretch=box.w-2*inset-(cells-1)*(size+gap);
+        int x=box.x+inset,y=vertical?box.y+8:box.cy()-size/2;
+        i.box=box;
+        out.push_back(i);
         for(const auto& slot:layer.slots){
             if(!visible(slot.when,flags))continue;
             const auto port=catalog.port(slot.id);
             if(!port)return {};
             auto part=port->item;
-            part.skin=Skin::Classic;
+            part.skin=i.skin;
+            if(i.subtle){
+                part.subtle=true;
+                part.scale=i.scale;
+                part.style=slot.style;
+            }
             part.vertical=vertical;
             int span=vertical?box.w-16:slot.id==layer.stretch?stretch:size;
             part.box={x,y,span,size};
             out.push_back(std::move(part));
-            if(vertical)y+=size+8;else x+=span+8;
+            if(vertical)y+=size+gap;else x+=span+gap;
         }
     }
     if(!emptyAction.empty()&&flags.count("empty")){

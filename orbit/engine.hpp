@@ -7,6 +7,7 @@ namespace orbit {
 
 // Owned and pumped on the Web Runtime's GLib thread. No WebKit handles cross
 // the service boundary. The frame callback borrows its pixels for this call.
+// Return false for backpressure. Only the newest frame is retried.
 class Engine {
     struct Impl;
     std::unique_ptr<Impl> impl;
@@ -17,7 +18,7 @@ public:
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
 
-    std::function<void(const uint32_t*, int, int)> frame;
+    std::function<bool(const uint32_t*, int, int)> frame;
     std::function<void(std::string, bool, bool, bool, std::string)> state;
     std::function<bool(const std::string&)> allowed;
 

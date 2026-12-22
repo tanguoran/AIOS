@@ -49,7 +49,7 @@ std::string layoutPreview(const LayoutHistory&);
 void previewGeometry(const LayoutHistory&,std::vector<cp::Shift>&,std::vector<cp::Box>&);
 std::string finishLayout(demo::Workbench&,LayoutHistory&,bool accept);
 std::string undoLayout(demo::Workbench&,LayoutHistory&);
-Json tools(Presentation mode=Presentation::Automatic);
+Json tools(Presentation mode=Presentation::Automatic,cp::Box area={0,0,160,100});
 Json parseArguments(const std::string& bytes, size_t limit=maxToolArguments);
 Json combineOperations(const Json& calls);
 Presentation presentation(const demo::Workbench&, std::string question);
@@ -58,8 +58,8 @@ struct Intent {
     bool textOnly=false, review=false, precise=false, effect=false;
     demo::TimeDisplay time=demo::TimeDisplay::None;
 };
-std::string adaptivePrompt(const Intent&);
-std::string systemPrompt(Presentation mode=Presentation::Automatic);
+std::string adaptivePrompt(const Intent&,cp::Box area={0,0,160,100});
+std::string systemPrompt(Presentation mode=Presentation::Automatic,cp::Box area={0,0,160,100});
 
 // Run only a complete tool call on the local event loop, after checking that
 // the originating turn is still current and no trusted overlay owns input.

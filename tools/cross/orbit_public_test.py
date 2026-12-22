@@ -54,17 +54,18 @@ def check_off(serial):
 
 def submit(monitor, text):
     orbit.chord(monitor, "ctrl", "l")
-    for char in text:
-        if char == ":":
-            orbit.chord(monitor, "shift", "semicolon")
-        else:
-            monitor.key({"/": "slash", ".": "dot"}.get(char, char))
+    orbit.type_address(monitor, text)
     monitor.key("ret")
 
 
-def visit(serial, monitor, action, site, previous, before):
-    start = serial.offset()
-    submit(monitor, f"https://{site}/")
+def visit(serial, monitor, action, site, previous, before, *, launcher_start=None):
+    if launcher_start is None:
+        start = serial.offset()
+        submit(monitor, f"https://{site}/")
+    else:
+        start = launcher_start
+        orbit.submit_launcher(monitor, serial.path, start, f"https://{site}/", click=True)
+        serial.wait("Orbit WPE started mode=W", start)
     serial.wait(f"Orbit submit id={action} op=navigate", start)
     deadline = time.monotonic() + 100
     while time.monotonic() < deadline and serial.process.poll() is None:
@@ -84,7 +85,7 @@ def visit(serial, monitor, action, site, previous, before):
                 settled = frame(monitor)
                 if difference(pixels, settled) < 15000 and has_content(before, settled):
                     if serial.path.read_bytes()[start:].count(b"Orbit submit") != 1:
-                        raise RuntimeError("Expected exactly one navigation per Enter")
+                        raise RuntimeError("Expected exactly one navigation per submission")
                     print(f"PASS public HTTPS action={action} document={int(match[5])} pixels", flush=True)
                     return int(match[5]), settled
         time.sleep(.4)
@@ -97,7 +98,7 @@ def manual(serial, monitor):
     monitor.move(1080, 520)
     monitor.key("f1")
     time.sleep(.8)
-    before = frame(monitor)
+    blank = before = frame(monitor)
     if b"Orbit submit" in serial.path.read_bytes():
         raise RuntimeError("Unexpected navigation before keyboard input")
     document = 0
@@ -123,12 +124,12 @@ def manual(serial, monitor):
     time.sleep(.9)
     monitor.click(744, 512)
     serial.wait("remaining=0 rss_kib=0 fds=0", start)
-    monitor.key("f1")
-    serial.wait("Orbit WPE started mode=W", start)
-    serial.wait("action=0 busy=0 back=0 forward=0 result=ok document=0", start)
-    if b"Orbit submit" in serial.path.read_bytes()[start:]:
-        raise RuntimeError("Reopening replayed a navigation")
-    print("PASS process cleanup and fresh blank session", flush=True)
+    serial.command("ai orbit status", "window=collapsed bounds=2,12,42,6")
+    if not orbit.collapsed(frame(monitor)):
+        raise RuntimeError("Missing empty address field after closing Orbit")
+    visit(serial, monitor, 1, "example.org", 0, blank, launcher_start=start)
+    orbit.check_fresh_visit(serial.path.read_bytes()[start:], "W")
+    print("PASS process cleanup, empty address field and one explicit HTTPS visit", flush=True)
 
 
 def unbound(serial, mode):

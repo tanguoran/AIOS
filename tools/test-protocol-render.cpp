@@ -208,13 +208,53 @@ static void checkCloud(int scale) {
     std::printf("PASS %d px/VU cloud home, four tabs, snap and close\n",scale);
 }
 
+static void checkWorkspace(int width,int height) {
+    namespace ws=canvas::workspace;
+    demo::UI ui(width,height);
+    ui.cloud=ui.enabled=true;
+    const auto b=ui.model.runtime.discover().area;
+    const auto usable=ui.physical(ws::usable(b));
+    auto px=[&](int v){return int(std::lround(v*ui.unit));};
+    assert(b.w>=160&&b.h>=100&&std::abs(b.w*ui.unit-width)<=ui.unit/2+.01);
+    assert(std::abs(b.h*ui.unit-height)<=ui.unit/2+.01);
+    assert(usable.x==0&&usable.w==width&&usable.y==px(ws::top)&&usable.h+usable.y==height);
+    ui.draw();
+    assert(ui.hit(width-1,1).action=="power");
+    assert(ui.hit(width-px(9),px(3)).action=="help");
+    assert(ui.hit(width-px(60),px(3)).action=="context");
+    assert(ui.hit(width/2,height-px(5)).action=="prompt");
+    assert(ui.model.showClock());
+    const auto id=ui.model.view.find("clock")->id;
+    ui.previewDrag(id,-width,-height);
+    assert(ui.drag.target.x==0&&ui.drag.target.y==ws::top);
+    ui.previewDrag(id,width,height);
+    auto target=ui.drag.target;
+    assert(target.x+target.w==b.w&&target.y+target.h==b.h);
+    ui.drag={};
+    assert(ui.model.move(id,target.x,target.y));
+    ui.draw();
+    assert(ui.hit(width-1,height-1).owner==id);
+    ui.panel=demo::Panel::Power;
+    ui.draw();
+    assert(ui.hit(width/2+px(13),height/2+px(14)).action=="confirm");
+    std::printf("PASS %dx%d whole board %dx%d VU and both edges\n",width,height,b.w,b.h);
+}
+
 int main() {
     checkOverlay(1280,800);
-    checkOverlay(1400,850);
+    checkOverlay(1360,850);
     checkOverlay(2560,1600);
     checkSnap(1280,800);
     checkSnap(2560,1600);
-    checkSnap(1400,850);
+    checkSnap(1360,850);
+    checkWorkspace(800,600);
+    checkWorkspace(1024,768);
+    checkWorkspace(1366,768);
+    checkWorkspace(1400,850);
+    checkWorkspace(1920,1080);
+    checkWorkspace(3440,1440);
+    checkWorkspace(3840,2160);
+    checkWorkspace(800,2160);
     for (int k : {8, 16}) {
         checkComponents(k);
         checkCloud(k);

@@ -5,16 +5,10 @@
 #include <wpe/headless/wpe-headless.h>
 #include <wpe/webkit.h>
 
-#include <cstring>
 #include <utility>
-#include <vector>
 
 namespace orbit {
 namespace {
-
-bool validSize(int w, int h) {
-    return w > 0 && w <= surfaceMaxWidth && h > 0 && h <= surfaceMaxHeight;
-}
 
 guint32 eventTime() {
     return static_cast<guint32>(g_get_monotonic_time() / 1000);
@@ -43,7 +37,8 @@ struct Engine::Impl {
     unsigned renderedCount = 0, copiedCount = 0, releasedCount = 0;
     std::string committed, error, pendingLink;
     gint64 activationDeadline = 0;
-    std::vector<uint32_t> pixels;
+    SurfacePixels pixels;
+    bool pending=false;
 
     explicit Impl(Engine& engine) : owner(engine) {}
 
@@ -90,6 +85,8 @@ struct Engine::Impl {
         // A pointer-up from a previous document must never reach its replacement.
         cancelActivation();
         ++document;
+        pending=false;
+        pixels.clear();
         committed.clear();
         pressed = inside = focused = false;
         dirty = true;
@@ -218,23 +215,12 @@ struct Engine::Impl {
         gsize size = 0;
         auto* data = bytes ? static_cast<const uint8_t*>(g_bytes_get_data(bytes, &size)) : nullptr;
         const size_t stride = wpe_buffer_shm_get_stride(shm);
-        const size_t row = static_cast<size_t>(self->width) * sizeof(uint32_t);
-        if (!data || stride < row || size < stride * (self->height - 1) + row)
+        if (!self->pixels.copyArgb(data,size,stride,self->width,self->height))
             return self->fail("renderer");
-
-        for (int y = 0; y < self->height; ++y) {
-            auto* dest = self->pixels.data() + y * self->width;
-            std::memcpy(dest, data + y * stride, row);
-            for (int x = 0; x < self->width; ++x) {
-                // Premultiplied ARGB over white, in host-endian XRGB.
-                const uint32_t uncovered = 255u - (dest[x] >> 24);
-                if (uncovered) dest[x] = 0xff000000u | (dest[x] + uncovered * 0x010101u);
-            }
-        }
         if (!self->copiedCount++)
             g_printerr("orbit-engine: renderer=shm width=%d height=%d stride=%zu\n",
                        self->width, self->height, stride);
-        self->owner.frame(self->pixels.data(), self->width, self->height);
+        self->pending=true;
     }
 
     void send(WPEEvent* event) {
@@ -329,7 +315,7 @@ void Engine::setPublic(bool enabled) {
 }
 
 bool Engine::start(int width, int height) {
-    if (impl->web || !validSize(width, height)) return false;
+    if (impl->web || !validSurfaceSize(width, height)) return false;
     // Set before starting GLib/WebKit worker threads. Never ask WPE to take
     // ownership of the system's DRM device or seat.
     g_setenv("WEBKIT_GST_DISABLE_GL_SINK", "1", TRUE);
@@ -443,10 +429,16 @@ bool Engine::start(int width, int height) {
 }
 
 void Engine::resize(int width, int height) {
-    if (!impl->view || !validSize(width, height)) return;
-    if (impl->width == width && impl->height == height) return;
+    if (!impl->view || !validSurfaceSize(width, height)) return;
     impl->cancel();
-    impl->pixels.resize(static_cast<size_t>(width) * height);
+    // Multiple configurations may arrive in one poll. Returning to the same
+    // size starts a new input lease, even if a static page needs no redraw.
+    if (impl->width == width && impl->height == height) {
+        impl->pending=!impl->committed.empty() && impl->pixels.data();
+        return;
+    }
+    impl->pending=false;
+    impl->pixels.clear();
     impl->width = width;
     impl->height = height;
     wpe_toplevel_resize(wpe_view_get_toplevel(impl->view), width, height);
@@ -505,6 +497,10 @@ void Engine::tick() {
     if (impl->view && !impl->focused && wpe_view_get_has_focus(impl->view))
         wpe_view_focus_out(impl->view);
     impl->notify();
+    // State must precede its pixels. Keep one packed image until the socket
+    // accepts it, a newer render replaces it, or the document/size changes.
+    if (impl->pending && frame && frame(impl->pixels.data(),impl->width,impl->height))
+        impl->pending=false;
 }
 
 } // namespace orbit

@@ -34,18 +34,17 @@ def inspect_canvas(send):
 
 
 def prompt_geometry(resolution):
-    # Mirror UI::UI and UI::px for the centered 160 x 100 VU viewport.
+    # Mirror UI::UI and UI::px with the full desktop and bottom-anchored orb.
     width, height = resolution
     unit = min(width / 160, height / 100)
 
     def px(vu):
         return int(vu * unit + 0.5)
 
-    left = (width - px(160)) // 2
-    top = (height - px(100)) // 2
-    orb = left + px(80), top + px(95)
+    cx, cy = int(width / unit + .5) // 2, int(height / unit + .5) - 5
+    orb = px(cx), px(cy)
     # Sample the expanded entry to the left of the orb, away from the cursor.
-    entry = left + px(66), top + px(92), px(9), px(6)
+    entry = px(cx-14), px(cy-3), px(9), px(6)
     return orb, entry
 
 

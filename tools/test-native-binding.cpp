@@ -105,6 +105,38 @@ void permissions() {
     reject(mixed(),"invalid_binding");
 }
 
+void providerRows() {
+    auto c=catalog();
+    c.prefabs.push_back({"Tools@2.0.0","photo",{},{}, "caption","Gallery tools",
+        {{"airy","Caption editor",{40,10,6,6},"teal",
+          {{"caption"},{"save",{},{"teal","round","filled"}},{"revert"}}}}});
+    assert(c.parameters(Access::Prefab).dump().find("airy")!=std::string::npos);
+    assert(c.contract(Access::Prefab).find("airy")!=std::string::npos);
+    assert(c.contract(Access::Prefab).find("revert")==std::string::npos);
+    auto doc=Json{{"version","0.3"},{"ref","Tools@2.0.0"},{"variant","airy"}};
+    Plan plan;
+    assert(compile(c,Access::Prefab,doc,minimum,plan).empty());
+    assert(plan.declaration==doc.dump());
+    Instance view;
+    view.resize(1280,768);
+    assert(view.install(c,plan,{}));
+    const auto save=view.view.find("save");
+    assert(save && save->subtle && save->scale>1. && save->style.tone=="teal");
+    assert(save->box.h>40 && save->style.variant=="filled" && save->source=="caption");
+    assert(view.bounds("photo").y>52 && view.bounds("caption").w>=180);
+    Instance collapsed;
+    collapsed.installExternal(compactInputRow(300,44,c.port("caption")->item,c.port("save")->item));
+    assert(collapsed.bounds("caption").x==dragHandleWidth && collapsed.bounds("caption").w>=180);
+    assert(collapsed.bounds("save").h>=32);
+    assert(compactInputRow(300,44,c.port("caption")->item,c.port("add")->item).empty());
+    const auto previous=plan.declaration;
+    doc["variant"]="normal";
+    assert(compile(c,Access::Prefab,doc,minimum,plan)=="invalid_variant" && plan.declaration==previous);
+    doc["variant"]="airy";
+    doc["bind"]="revert";
+    assert(compile(c,Access::Prefab,doc,minimum,plan)=="private_prefab" && plan.declaration==previous);
+}
+
 void exercise() {
     const auto c=catalog();
     Plan plan;
@@ -371,6 +403,7 @@ void lifetime() {
 
 int main() {
     permissions();
+    providerRows();
     exercise();
     lifetime();
     std::puts("Native gallery and counter: ownership, composition, input, pixels, reflow and revocation passed.");

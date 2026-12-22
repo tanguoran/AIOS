@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "workspace.hpp"
 #include "native_provider.hpp"
 #include "intent.hpp"
 #include "site.hpp"
@@ -48,6 +49,8 @@ struct Bridge {
     bool scene=false;
     double scale=0;
     SceneView view;
+    Controls external;
+    canvas::scene::Viewport desktop{160,100},screen{};
     unsigned turn=0, grant=0;
     WebIntent intent;
     std::string layout="none";
@@ -122,10 +125,12 @@ bool bridgeInput(const Input& ev){
     if(b.tab.browser.ready())b.tab.dirty|=b.tab.browser.input(ev);
     return true;
 }
-void bridgeSize(int w,int h,double scale){
+void bridgeSize(int w,int h,double scale,int screenWidth,int screenHeight){
     auto& b=bridge();
     if(w!=b.w||h!=b.h||scale!=b.scale)++b.interaction;
     b.scale=scale;
+    b.screen={screenWidth,screenHeight};
+    b.desktop={int(std::lround(screenWidth/scale)),int(std::lround(screenHeight/scale))};
     b.w=w;b.h=h;
     // The initial or restored viewport can be smaller than the resize
     // handle's floor on a small display. Keep that bound while maximized.
@@ -199,7 +204,7 @@ std::string layoutScene(){return layoutMode()?bridge().declaration:"";}
 cp::Box layoutViewport(){
     const auto& b=bridge();
     if(!layoutMode()||!b.visible||b.scale<=0)return {};
-    if(b.scene)return {0,0,160,100};
+    if(b.scene)return {0,0,b.desktop.width,b.desktop.height};
     return {0,0,int(std::lround(b.w/b.scale)),int(std::lround(b.h/b.scale))};
 }
 static std::string viewportHint(){
@@ -250,11 +255,11 @@ std::string bindingContract(bool controlsOnly,const std::string& hostname){
         b.intent={};
         return "Use canvas_layout with the following declaration directly as arguments. "
             "For a general layout change choose a different arrangement. Preserve other details for specific edits. "
-            "Current arrangement="+b.layout+". "+schema(layoutMode())+viewportHint();
+            "Current arrangement="+b.layout+". "+schema(layoutMode(),b.desktop)+viewportHint();
     }
     if(b.online){
         if(b.scene)
-            return b.intent.contract('S',b.tab.browser.ready())+
+            return b.intent.contract('S',b.tab.browser.ready(),b.desktop)+
                 " These are independent Canvas nodes. No legacy toolbar or layout template. "
                 "Use generous page space and compact, aligned controls with consistent gaps. "
                 "While rearranging, preserve unchanged boxes when possible. Current VU boxes "
@@ -273,12 +278,17 @@ bool consumePlan(Bridge& b,bool controlsOnly){
 std::string checkControls(const Bridge& b,const std::string& json,Controls& plan,SceneView& view,
                           nlohmann::json* diagnostic=nullptr){
     std::string error;
-    if(!compileControls(b.scene?'S':b.mode,json,plan,error,b.minimum,diagnostic))return error;
-    if(b.scene&&!view.project(plan,b.scale))return "unsupported_projection";
+    if(!compileControls(b.scene?'S':b.mode,json,plan,error,b.minimum,diagnostic,b.desktop))return error;
+    if(b.scene&&!view.project(plan,b.scale,b.screen))return "unsupported_projection";
     return {};
 }
 std::string applyControls(Bridge& b,Controls& plan,SceneView& view){
-    const std::string layout=b.scene?"canvas03":plan.custom?"custom":plan.compact?"compact":"normal";
+    std::string layout=plan.free?"canvas03":plan.custom?"custom":plan.compact?"compact":"normal";
+    if(plan.prefab&&!plan.declaration.empty()){
+        const auto desc=canvas::native::parseDeclaration(plan.declaration);
+        if(desc.value("variant","")=="reading")layout="reading";
+        if(desc.value("variant","")=="daily")layout="daily";
+    }
     // Only compiled enum names. Do not copy strings from the model or page.
     constexpr const char* names[]={"none","back","forward","reload","stop","home","address","go","page","start"};
     std::string order;
@@ -298,7 +308,8 @@ std::string applyControls(Bridge& b,Controls& plan,SceneView& view){
     // A layout edit reuses the original session. Never reset its action cursor.
     auto binding=b.tab.browser.ready()?"relayout":"bind";
     if(!canvas::CoreClient{}.webAccess(b.mode,binding,"bound"))return "denied";
-    if(b.scene){
+    if(plan.free){
+        b.external=plan;
         b.tab.browser.bindExternal(plan,view.local);
         b.view=std::move(view);
         b.w=b.view.local[Part::Page].w;
@@ -316,6 +327,62 @@ std::string applyControls(Bridge& b,Controls& plan,SceneView& view){
     std::fprintf(stderr,"Orbit binding mode=%c layout=%s controls=%zu\n",b.mode,b.layout.c_str(),plan.order.size());
     return {};
 }
+}
+// Only the trusted, confirmed window gesture can end a session. Drop all
+// pending model grants before the WebKit process and its document disappear.
+void bridgeClose(){
+    auto& b=bridge();
+    discardOrbit();
+    ++b.interaction;
+    b.visible=false;
+    b.drawn=b.shown=0;
+    b.service.shownConditions.clear();
+    b.tab.web.closeRequest();
+    b.tab.clear();
+}
+bool bridgeConnected(){return bridge().tab.web.connected();}
+bool bridgeCanVisit(){return bridge().tab.ready();}
+bool bridgePrepareVisit(){
+    auto& b=bridge();
+    if(!b.active)return false;
+    discardOrbit();
+    // Opening a fresh session from an unbound shell is a direct user
+    // operation. Resolve a catalog entry with the same ACL as an AI layout.
+    if(!b.tab.browser.ready()){
+        Controls plan;
+        SceneView view;
+        std::string issue;
+        if(!compileControls(b.mode,R"({"version":"0.3","ref":"app/orbit/NavigationBar@2.0.0","variant":"daily"})",
+                            plan,issue,b.minimum)||!applyControls(b,plan,view).empty())return false;
+    }
+    return true;
+}
+bool bridgeVisit(const std::string& address){
+    auto& b=bridge();
+    if(!b.active||!b.tab.ready())return false;
+    ++b.interaction;
+    return b.tab.browser.userVisit(address);
+}
+bool bridgeFit(bool full){
+    auto& b=bridge();
+    if(!b.view.frame.w)return false;
+    auto plan=b.external;
+    if(full){
+        // The floating controls of an external scene stay on the whiteboard.
+        // Move the first row below the trusted caption only while maximized.
+        plan.boxes[size_t(Part::Page)]={0,canvas::workspace::top,b.desktop.width,b.desktop.height-canvas::workspace::top};
+        for(auto part:plan.order){
+            auto& r=plan.boxes[size_t(part)];
+            r.y=std::max(r.y,canvas::workspace::top+5);
+        }
+    }
+    SceneView view;
+    if(!view.project(plan,b.scale,b.screen))return false;
+    b.tab.browser.bindExternal(plan,view.local);
+    b.view=std::move(view);
+    b.drawn=0;
+    ++b.interaction;
+    return true;
 }
 bool retryableLayout(const std::string& error){
     return canvas::native::repairable(error);

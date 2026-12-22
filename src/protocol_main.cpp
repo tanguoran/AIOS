@@ -1,5 +1,6 @@
 // Local input is separate from model-visible operations and trusted confirmations.
 #include "protocol_ui.hpp"
+#include "board_controls.hpp"
 #include "canvas_core.hpp"
 #include "canvas_questions.hpp"
 #include "display.hpp"
@@ -221,7 +222,7 @@ static bool draftEdit(const Input& e) {
 }
 
 void Session::keyboard(int key) {
-    if(key==KEY_ESC&&(held.action=="drag"||held.target||ui.slider.target)){
+    if(key==KEY_ESC&&(held.action=="drag"||held.target||ui.slider.target||BoardControls::owns(held))){
         cancelGesture();
         return;
     }
@@ -250,7 +251,7 @@ void Session::keyboard(int key) {
     if(key==KEY_TAB){
         ui.slider={};
         std::vector<string> choices;
-        for(auto& h:ui.hits)if(!h.action.empty()&&h.action!="drag"&&
+        for(auto& h:ui.hits)if(!h.action.empty()&&h.action!="drag"&&!BoardControls::owns(h)&&
 #ifdef AIOS_ORBIT
                 h.action!="surface"&&
 #endif
@@ -310,6 +311,12 @@ void Session::preview() {
 }
 void Session::release() {
     s.runtime.busy(0);
+    if(BoardControls::owns(held)){
+        const auto id=BoardControls::release(ui,held);
+        held={};ui.drag={};ui.slider={};
+        if(id)chat.userClosed(id);
+        return;
+    }
     if(ui.cloud&&held.owner)ui.lastControlOwner=held.target?held.owner:0;
     if(ui.cloud&&held.owner&&!ui.drag.owner&&held.contains(ui.mx,ui.my))chat.point(held.owner);
     if(const auto owner=ui.drag.owner){
@@ -477,7 +484,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                     if(positioned&&ui.cloud&&ui.panel==Panel::None&&held.action.empty())chat.point(0);
                     // A focus click may precede the first tablet position.
                     // Do not drag a window from the synthetic initial centre.
-                    if(!positioned&&held.action=="drag")held={};
+                    if(!positioned&&(held.action=="drag"||BoardControls::owns(held)))held={};
                     if(ui.panel==Panel::None){
                         if(ui.typing&&held.action!="send"&&held.action!="edit"&&held.action!="close-chat"){
                             ui.typing=false;ui.draft.clear();

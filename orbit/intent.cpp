@@ -103,7 +103,7 @@ bool WebIntent::bindHostname(const std::string& hostname){
     return true;
 }
 
-std::string WebIntent::contract(char mode,bool bound) const {
+std::string WebIntent::contract(char mode,bool bound,canvas::scene::Viewport desktop) const {
     std::string result=
         "You plan Orbit, an interactive browser. Return one JSON object with exactly two "
         "top-level fields: ui and open. No prose or markdown. Never invent page contents, "
@@ -122,7 +122,7 @@ std::string WebIntent::contract(char mode,bool bound) const {
     if(bound&&mode!='S')return result+"The browser is already configured. ui MUST be null.";
     if(bound)result+="For navigation without a layout change, ui may be null to keep the current controls. ";
     if(!bound)result+="The first visit requires ui. When open is set, provide a complete non-null ui object. ";
-    return result+"For the ui field alone follow this contract (it is a nested object, not a string): "+schema(mode);
+    return result+"For the ui field alone follow this contract (it is a nested object, not a string): "+schema(mode,desktop);
 }
 
 std::string WebIntent::validate(const std::string& bytes,bool bound,Plan& result,bool scene) const {

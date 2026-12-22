@@ -142,11 +142,44 @@ void Conversation::dropPreview(){
 
 void Conversation::point(Id owner){
     if(!owner&&!selection)return;
-    if(owner&&(!includes(ui.model.aiRoots,owner)||!ui.model.view.get(owner)))return;
+    // Every displayed root may be selected locally. Only AI-owned views can
+    // supply a task anchor. Clicking a built-in view retires the old anchor.
+    const auto& roots=ui.model.view.root.children;
+    if(owner&&std::none_of(roots.begin(),roots.end(),[&](const auto& root){
+        return root.id==owner&&root.visible&&!root.internal;
+    }))owner=0;
     selection=owner;
     ++attentionEpoch;
     dropPreview();
-    if(!ui.working)context.select(owner);
+    if(!ui.working)context.select(includes(ui.model.aiRoots,owner)?owner:0);
+}
+
+void Conversation::userClosed(Id id){
+    if(!id||ui.model.view.get(id))return;
+    // Retire any in-flight response based on the old board. A pointer close
+    // is local input, never a successful model dismissal or an undoable edit.
+    stop();
+    dropPreview();
+    if(approvedRoot){
+        const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        context.resolvePreview(previewTask,now,"invalidated");
+        approvedRoot=previewTask=0;
+        approved={};
+        previewQuestion.clear();
+    }
+    layouts={};
+    ui.layoutPending=false;
+    ui.previewMoves.clear();
+    ui.previewAdds.clear();
+    ++attentionEpoch;
+    selection=ui.selectedView=0;
+    if(ui.lastControlOwner==id)ui.lastControlOwner=0;
+    if(assistance.focus==id)assistance.focus=0;
+    for(const auto& h:ui.hits)if(h.owner==id&&h.action==ui.focus)ui.focus.clear();
+    context.dismissed(id);
+    context.select(0);
+    context.sync(ui.model.aiRoots);
 }
 
 #ifdef AIOS_ORBIT
@@ -262,6 +295,8 @@ void Conversation::projectLayout(Json& window)const{
 Json Conversation::boardState(){
     const bool ready=boardReady();
     Json state={{"frame_ready",ready},{"complete",ready},{"windows",Json::array()}};
+    const auto desktop=canvas::workspace::usable(ui.model.runtime.discover().area);
+    state["area_vu"]={0,desktop.y,desktop.w,desktop.h};
     if(!ready)return state;
     auto& windows=state["windows"];
     const auto& s=ui.model;
@@ -283,6 +318,10 @@ Json Conversation::boardState(){
                               {"protected",true}};
                 projectLayout(browser);
                 windows.push_back(std::move(browser));
+            }else if(window.state=="collapsed"){
+                windows.push_back({{"role","address_launcher"},{"title",app->name()},
+                                   {"bounds",{b.x,b.y,b.w,b.h}},{"protected",true}});
+                state["orbit"]="collapsed";
             }else if(window.state=="pending")state["complete"]=false;
             else state["orbit"]=window.state;
         }else state["complete"]=false;
@@ -523,7 +562,8 @@ Json Conversation::snapshot(bool full){
     data["frame_ready"]=boardReady();
     if(!data["frame_ready"].get<bool>())return data;
     namespace ws=canvas::workspace;
-    data["area_vu"]={0,ws::top,ws::width,ws::height};
+    const auto usable=ws::usable(ui.model.runtime.discover().area);
+    data["area_vu"]={0,usable.y,usable.w,usable.h};
     data["grid_vu"]={ws::gridX,ws::top,ws::gridStep};
 #ifdef AIOS_ORBIT
     // The local window exists independently of the model's right to discover
@@ -712,6 +752,6 @@ void Conversation::retireContext(long long now){
     namedNodes.clear();
     aliases=ViewAliases{};
     if(startAttention==attentionEpoch)selection=0;
-    else if(selection&&ui.model.view.get(selection))context.select(selection);
+    else if(selection&&includes(ui.model.aiRoots,selection)&&ui.model.view.get(selection))context.select(selection);
 }
 } // namespace ai

@@ -36,12 +36,12 @@ struct Layout {
 };
 
 // These contracts never contain a page URL or an execution credential.
-std::string schema(char mode);
+std::string schema(char mode,canvas::scene::Viewport desktop={160,100});
 std::string sceneParameters(char mode='A');
 inline constexpr canvas::scene::Viewport minimumViewport{700,480};
 bool compileControls(char mode, const std::string& json, Controls& plan, std::string& error,
                      canvas::scene::Viewport minimum=minimumViewport,
-                     canvas::native::Json* diagnostic=nullptr);
+                     canvas::native::Json* diagnostic=nullptr,canvas::scene::Viewport desktop={160,100});
 
 
 } // namespace orbit

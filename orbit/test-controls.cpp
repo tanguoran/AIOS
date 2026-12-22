@@ -1,5 +1,6 @@
 #include "test-layout.hpp"
 #include "browser.hpp"
+#include "quickbar.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -482,6 +483,20 @@ void exercise(char mode, const std::string& decl, Raster& r, const char* preview
     assert(actions.size()==before+1);
 }
 
+template<class Press> void typeText(const std::string& text, Press press) {
+    const std::string rows[] = {
+        "1234567890-=  qwertyuiop[]  asdfghjkl;'\x60 \\zxcvbnm,./",
+        "!@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>?"
+    };
+    for (char c : text) {
+        if (c == ' ') { press(57); continue; }
+        int shift = rows[0].find(c) == std::string::npos;
+        auto pos = rows[shift].find(c);
+        assert(pos != std::string::npos);
+        press(2+int(pos),shift);
+    }
+}
+
 void webControls(char mode, const std::string& decl, Raster& r, const char* preview) {
     Browser browser;
     std::string error;
@@ -509,19 +524,7 @@ void webControls(char mode, const std::string& decl, Raster& r, const char* prev
         browser.input({Input::KeyDown,0,0,key,mods});
         browser.input({Input::KeyUp,0,0,key,mods});
     };
-    auto type = [&](const std::string& text) {
-        const std::string rows[] = {
-            "1234567890-=  qwertyuiop[]  asdfghjkl;'\x60 \\zxcvbnm,./",
-            "!@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>?"
-        };
-        for (char c : text) {
-            if (c == ' ') { press(57); continue; }
-            int shift = rows[0].find(c) == std::string::npos;
-            auto pos = rows[shift].find(c);
-            assert(pos != std::string::npos);
-            press(2+int(pos),shift);
-        }
-    };
+    auto type = [&](const std::string& text) { typeText(text,press); };
     auto enter = [&](const std::string& text) {
         press(38,2);
         type(text);
@@ -651,6 +654,147 @@ void webControls(char mode, const std::string& decl, Raster& r, const char* prev
         assert(actions.size()==before+2);
     }
 }
+void lightNavigation(Raster& r,int scale=1) {
+    for(char mode : {'A','B'}){
+        Browser browser;
+        std::vector<std::string> actions, urls;
+        browser.command=[&](const auto& action,const auto& url){
+            actions.push_back(action);
+            if(action=="navigate")urls.push_back(url);
+        };
+        auto press=[&](int code,int mods=0){
+            browser.input({Input::KeyDown,0,0,code,mods});
+            browser.input({Input::KeyUp,0,0,code,mods});
+        };
+        auto click=[&](Rect box){
+            browser.input({Input::Down,box.cx(),box.cy()});
+            browser.input({Input::Up,box.cx(),box.cy()});
+        };
+        std::string error;
+        Controls plan;
+        browser.resize(r.W,r.H);
+        auto install=[&](const std::string& variant){
+            const auto decl=native::Json{{"version","0.3"},{"ref","app/orbit/NavigationBar@2.0.0"},
+                                         {"variant",variant}}.dump();
+            assert(compileControls(mode,decl,plan,error));
+            assert(browser.configure(mode,decl,error,true));
+            browser.draw(r,{0,0,r.W,r.H});
+            return placeControls(plan,r.W,r.H,false);
+        };
+        for(const std::string variant:{"daily","compact","reading"}){
+            auto row=install(variant);
+            bool daily=variant=="daily", reading=variant=="reading";
+            assert(browser.pageRect().y==(daily?58:reading?38:46)*scale);
+            assert(row[Part::Address].h==(daily?42:reading?32:36)*scale);
+            assert(r.pixels[0]==blend(0xffffff,daily?0x2159da:reading?0x995007:0x475c77,9));
+            if(daily){
+                press(38,2);
+                typeText("example.org",press);
+                browser.draw(r,{0,0,r.W,r.H});
+            }
+            if(!reading){
+                const auto go=row[Part::Go];
+                assert(r.pixels[(go.y+5)*r.W+go.cx()]==(daily?0x2159da:0x00746c));
+            }
+        }
+        // Reading has no Go. Reflow retained the editor, not a submission.
+        assert(actions.empty());
+        press(28); press(28);
+        assert(urls.size()==1 && urls.back()=="https://example.org/");
+        browser.state({urls.back(),{},true,true});
+        click(placeControls(plan,r.W,r.H,true)[Part::Stop]);
+        click(placeControls(plan,r.W,r.H,true)[Part::Stop]);
+        assert(actions.size()==2 && actions.back()=="stop");
+        auto row=install("compact");
+        browser.state({urls.back(),{},false,true});
+        press(38,2);
+        typeText("www.kernel.org",press);
+        click(row[Part::Go]);
+        assert(actions.size()==3 && urls.back()=="https://www.kernel.org/");
+        browser.state({urls.back(),{},true});
+        auto page=browser.pageRect();
+        std::vector<uint32_t> frame(page.w*page.h,0x123456);
+        browser.frame(frame.data(),page.w,page.h);
+        press(38,2);
+        typeText("uncommitted",press);
+        assert(browser.hasFrame() && !browser.userVisit("https://example.org/"));
+        browser.reset();
+        assert(!browser.hasFrame() && browser.pageRect().y==46*scale);
+        press(28); press(1);
+        click(row[Part::Go]);
+        assert(actions.size()==3 && !browser.userVisit("http://127.0.0.1:8777/"));
+        assert(browser.userVisit("https://example.org/") && urls.back()=="https://example.org/");
+        assert(!browser.userVisit("https://example.org/") && actions.size()==4);
+    }
+}
+
+void quickNavigation(Raster& r) {
+    QuickBar bar;
+    bool online=true;
+    std::string url;
+    std::vector<std::string> commits;
+    auto event=[&](Input ev){
+        const bool dirty=bar.input(ev,online,url);
+        if(!url.empty()){
+            assert(dirty);
+            commits.push_back(url);
+        }
+    };
+    auto press=[&](int key,int mods=0){
+        event({Input::KeyDown,0,0,key,mods});
+        event({Input::KeyUp,0,0,key,mods});
+    };
+    auto at=[&](int x,int y){event({Input::Down,x,y});event({Input::Up,x,y});};
+    const Rect box{50,65,480,52};
+    bar.draw(r,box);
+    at(QuickBar::handleWidth/2,26);
+    at(80,26);
+    for(auto invalid:{"test","search words","127.0.0.1:8777","https://example.org:8080/"}){
+        typeText(invalid,press);
+        press(28);
+        assert(commits.empty());
+        press(38,2);
+    }
+    typeText("http://example.org",press);
+    press(28);
+    bar.draw(r,box);
+    auto border=[&]{return r.pixels[(box.y+6)*r.W+box.cx()];};
+    assert(commits.empty() && border()==0xb45121);
+    press(38,2);
+    typeText("EXAMPLE.ORG",press);
+    bar.draw(r,box);
+    assert(border()!=0xb45121);
+    event({Input::Down,454,26});
+    bar.draw(r,{40,40,300,44});
+    event({Input::Up,278,22});
+    assert(commits.empty());
+    at(278,22); at(278,22);
+    assert(commits.size()==1 && commits.back()=="https://example.org/");
+    bar={};
+    online=false;
+    bar.draw(r,box);
+    press(38,2);
+    press(28);
+    typeText("example.org",press);
+    press(28);
+    assert(commits.size()==1);
+    press(38,2);
+    typeText("127.0.0.1:8777",press);
+    press(28); press(28);
+    assert(commits.size()==2 && commits.back()=="http://127.0.0.1:8777/");
+    Browser b;
+    std::string error;
+    int actions=0;
+    b.command=[&](const auto& action,const auto& dest){
+        assert(action=="navigate" && dest==commits.back());
+        ++actions;
+    };
+    assert(!b.userVisit(commits.back()));
+    assert(b.configure('C',{},error));
+    assert(!b.userVisit("https://example.org/"));
+    assert(!b.userVisit("http://127.0.0.1:8777/not-allowed"));
+    assert(b.userVisit(commits.back()) && actions==1);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -667,5 +811,10 @@ int main(int argc, char** argv) {
     failedNavigation(r);
     customViewport(r);
     mixedControls();
+    lightNavigation(r);
+    Raster large(2505,1426); // 117 x 72 VU window on a 3840 x 2160 display.
+    assert(large.openType("build/native-assets/type.bin"));
+    lightNavigation(large,2);
+    quickNavigation(r);
     std::puts("Orbit control contracts, private address editing, rendering and input passed.");
 }

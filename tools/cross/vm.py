@@ -360,15 +360,6 @@ def run(argv=None):
     if args.deepseek and (os.name != "nt" or args.mode != "canvas02" or args.debug or args.terminal):
         parser.error("--deepseek requires Windows Canvas 0.2 without --terminal or --debug")
     resolution = args.resolution or (DEFAULT_RESOLUTION if args.mode == "serial" else saved_resolution())
-    if args.scene:
-        # Match the Mac experiment by default. The smallest allowed 72x48 VU
-        # frame still has to fit the IPC surface after removing the insets.
-        resolution = args.resolution or DEFAULT_RESOLUTION
-        unit = min(resolution[0] / 160, resolution[1] / 100)
-        def px(value):
-            return int(unit * value + .5)
-        if px(72) - 2*px(.5) > 1280 or px(48) - px(5) - px(1) > 800:
-            parser.error("--scene surface exceeds 1280x800. Use --resolution 1280x800")
     cpus, memory_mib = saved_resources(orbit)
     state = state_dir() if STANDALONE else state_dir() / arch
     # A concurrent build can publish another current.txt during verification.

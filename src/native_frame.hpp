@@ -97,7 +97,7 @@ public:
         ui.clip = previous;
     }
 
-    void controls(Rect w, Rect fit, Rect hide, Rect close, Rect grip) const {
+    void controls(Rect w, Rect fit, Rect hide, Rect close, Rect grip, bool maximized=false) const {
         if (close.w) {
             if (hover(close)) ui.box(close,0xffeded,u(1));
             const int q = u(.65), x = close.cx(), y = close.cy();
@@ -110,9 +110,15 @@ public:
         }
         if (fit.w) {
             if (hover(fit)) ui.box(fit,0xe9f0fd,u(1));
-            const int k = u(.74);
-            ui.box({fit.cx()-k,fit.cy()-k,2*k,2*k},dim,2);
-            ui.box({fit.cx()-k+2,fit.cy()-k+2,2*k-4,2*k-4},hover(fit)?0xe9f0fd:paper,1);
+            const int k = u(maximized?.65:.74);
+            const int offset=maximized?u(.2):0;
+            auto outline=[&](int d){
+                const int x=fit.cx()-k+d,y=fit.cy()-k-d;
+                ui.box({x,y,2*k,2*k},dim,2);
+                ui.box({x+2,y+2,2*k-4,2*k-4},hover(fit)?0xe9f0fd:paper,1);
+            };
+            if(maximized)outline(offset);
+            outline(-offset);
         }
         if (grip.w) {
             const int ex = w.x+w.w-u(.68), ey = w.y+w.h-u(.68);
