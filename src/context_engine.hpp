@@ -123,6 +123,8 @@ class ContextEngine {
         constexpr auto limit=boardBudget-(sizeof(",\"board\":")-1);
         if (board.dump().size()<=limit) return board;
         Json state=board;
+        // Never sacrifice a window identity to include optional sizing hints.
+        if(state.erase("fit")&&state.dump().size()<=limit)return state;
         state["complete"]=false;
         auto rows=std::move(state["windows"]);
         auto& visible=state["windows"]=Json::array();

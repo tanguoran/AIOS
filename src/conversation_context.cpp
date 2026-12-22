@@ -2,6 +2,7 @@
 // the immutable messages assembled at launch, never this state or the UI tree.
 #include "conversation.hpp"
 #include "board_query.hpp"
+#include "layout_planner.hpp"
 #include "workspace.hpp"
 #ifdef AIOS_ORBIT
 #include "bridge.hpp"
@@ -213,6 +214,30 @@ bool Conversation::beginQuestion(long long now){
         }
     }
     return context.begin(current,turn,now,0,namedWindows);
+}
+
+// Advertise the same automatic creation budget at decision and execution.
+// The probe cannot move windows. It exposes capacity, never a surface or
+// a task's private body. Later requests recompute it from the live frame.
+static Json creationBudget(const demo::UI& ui,Assistance a){
+    a.layout.direct=true;
+    const layout::Planner planner(ui.model,a);
+    const auto b=planner.stationarySlot();
+    const int nodes=std::max(0,24-planner.nodes);
+    auto perLine=[&](const string& style){
+        const double size=ui.adaptiveTextSize(style,"字");
+        string sample;
+        for(int n=0;n<53;++n){
+            sample+="字";
+            if(ui.textWidthVU(sample,size,size>2)+1>b.w-4)return n;
+        }
+        return 53;
+    };
+    // Normal column, 2 VU insets, 3 VU title, 1 gap + 3 per body row.
+    const int rows=std::max(0,std::min(nodes-2,(b.h-7)/4));
+    return {{"stationary_vu",{b.w,b.h}},{"nodes_left",nodes},{"area_left",planner.remaining()},
+            {"marks_left",std::max(0,1024-planner.marks)},{"text_bytes",160},
+            {"title_cjk",perLine("heading")},{"body_cjk_per_row",perLine("")},{"body_rows",rows}};
 }
 
 Json Conversation::boardState(){
@@ -577,11 +602,14 @@ bool Conversation::prepareRequest(long long now){
     const bool visual=agent.deciding?agent.canvas:mode==Presentation::Compose&&!request.jsonMode&&!dismissal.requested;
     if(visual||dismissal.requested||agent.deciding)planLayout();
     if(context.shared()&&(!request.jsonMode||agent.deciding))context.observeNetwork(rounds+1,now,ui.connected);
-    const char* phase=agent.deciding?"decision":rounds==agent.rounds?"initial":recovery.hasFinalReceipt(request)?"final":
+    const char* phase=agent.deciding?"decision":rounds==agent.rounds?"initial":
+        (recovery.textRecovery||recovery.hasFinalReceipt(request))?"final":
         recovery.resumed?"recovery":reviewed&&!calls?"review":"tool";
     Json board;
     if(!context.restricted()){
-        if(!request.jsonMode||agent.deciding)board=boardState();
+        if(!request.jsonMode||agent.deciding||recovery.textRecovery)board=boardState();
+        if(visual&&board.is_object()&&board.value("frame_ready",false)&&assistance.layout.shareGeometry&&
+           !assistance.precise&&!recovery.commits)board["fit"]=creationBudget(ui,assistance);
 #ifdef AIOS_ORBIT
         if(orbitPlan||orbitLayout){
             if(orbitPlan)board=boardState();
@@ -615,12 +643,18 @@ bool Conversation::prepareRequest(long long now){
             system.erase(pos,end==string::npos?string::npos:end-pos);
         }
     }
+    constexpr std::string_view revise="\n[AIOS revise] ";
+    if(auto pos=system.find(revise);pos!=string::npos)system.erase(pos);
+    if(recovery.revisionReminder&&recovery.revisionPending)
+        system+=string(revise)+"The previous proposal failed validation. Use the newest tool receipt "
+            "and board to correct it now within the same scope. Submit the revision with canvas_apply. "
+            "Do not repeat rejected arguments or claim success. Stop if clarification is essential.";
     system+=string(tag)+projection.dump();
     return context.covered();
 }
 
 void Conversation::retireContext(long long now){
-    if(!compat&&ui.enabled&&!cancel&&context.covered()&&!request.jsonMode){
+    if(!compat&&ui.enabled&&!cancel&&context.covered()&&(!request.jsonMode||recovery.textRecovery)){
         auto outcome=presentationOutcome();
         cp::Id root=outcome=="reused"?planning.reuse:
                     (outcome=="shown"||outcome=="presented")?assistance.focus:0;

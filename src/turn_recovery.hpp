@@ -1,6 +1,7 @@
 #pragma once
 
 #include "inference.hpp"
+#include "ai_limits.hpp"
 
 #include <algorithm>
 #include <set>
@@ -15,9 +16,14 @@ struct TurnRecovery {
     bool resumed = false;
     bool verify = false;
     bool canvasProposal = false;
+    bool textRecovery = false;
+    bool textBlocked = false;
+    bool revisionPending = false, revisionReminder = false;
+    unsigned preflights = 0, feedbackRounds = 0;
     unsigned applies = 0, commits = 0;
     std::string issue = "none";
     std::string lastApply = "none";
+    std::string firstApply = "none";
 
     bool hasFinalReceipt(const Request& req) const {
         return commits || (applies && req.tools.empty());
@@ -26,9 +32,22 @@ struct TurnRecovery {
     void receipt(const std::string& tag, const std::string& status) {
         used.insert(tag);
         if (tag != "canvas_apply" && tag != "canvas_dismiss" && tag != "orbit_layout") return;
+        if(!applies)firstApply=status;
         ++applies;
         lastApply = status;
         if (status == "committed") ++commits;
+    }
+
+    // Permission, cancellation, uncertain transport and stale scene failures
+    // never confer a new write. An invalid alias can only be corrected within
+    // the unchanged, already selected set of roots.
+    bool mayRevise(const Json& reply) const {
+        if(commits||resumed||applies>=maxCanvasAttempts||lastApply!="rejected")return false;
+        const auto error=reply.value("error",std::string{});
+        return error=="invalid_request"||error=="quality_check"||error=="inspect_first"||
+            error=="invalid_or_stale_target"||error=="layout_unsatisfied"||error=="limit_exceeded"||
+            error=="unsupported_version"||error=="unsupported_feature"||error=="type_mismatch"||
+            error=="slot_mismatch"||error=="missing_dependency"||error=="stale_slot";
     }
 
     static bool repairable(const Result& r) {

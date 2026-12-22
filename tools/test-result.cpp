@@ -48,6 +48,15 @@ void rejected(){
     assert(result.action()&&result.attempts==2&&!result.commits&&!result.matched);
     assert(result.outcome=="not_submitted"&&result.reason=="area_limit");
     assert(result.feedback().find("未提交")!=std::string::npos);
+    assert(result.feedback().find("空间不足")!=std::string::npos);
+    for(const auto& issue:{"size_limit","invalid_request","continuous_space"}){
+        result.attempt(scene,"rejected",issue,{},false,230);
+        assert(!result.contentNotice().empty());
+    }
+    for(const auto& issue:{"protected","approval_required","interaction_changed","invalid_or_stale_target"}){
+        result.attempt(scene,"rejected",issue,{},false,240);
+        assert(result.contentNotice().empty());
+    }
     result.begin(13,scene,goal);
     scene.revision=4;
     result.attempt(scene,"committed","",{1},true,10);

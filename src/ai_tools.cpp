@@ -75,7 +75,8 @@ Json nodeSchema() {
     attrs["name"] = {{"type", "string"}, {"pattern", "^[A-Za-z0-9_-]{1,24}$"}};
     attrs["pad"] = attrs["gap"] = integerSchema(0, 8);
     attrs["children"] = {{"type", "array"}, {"maxItems", maxNodes},
-                         {"items", {{"type", "object"}, {"description", "Same node schema, depth <=4."}}}};
+                         {"items", {{"type", "object"}, {"description", "Same node schema, depth <=4. "
+                             "Each text is a single line of at most 160 UTF-8 bytes. Use separate text nodes for paragraphs."}}}};
     return object(std::move(attrs), {"type"});
 }
 
@@ -248,15 +249,22 @@ Json inspect(const Workbench& s,Drawing scope,const LayoutPolicy* policy) {
     return out;
 }
 
-bool attributes(const Json& src, Node& n) {
-    return number(src, "x", n.box.x, 0, ws::width-1) && number(src, "y", n.box.y, 0, bottom-1) &&
-           number(src, "w", n.box.w, -1, ws::width) && number(src, "h", n.box.h, -1, ws::height) &&
-           line(src, "text", n.text, maxText) && line(src, "style", n.style, 16) &&
-           (n.style.empty() || allowed(styles, n.style) || (n.type=="button"&&n.style=="primary"));
+bool attributes(const Json& src, Node& n, const char*& field) {
+    if(!number(src, "x", n.box.x, 0, ws::width-1) || !number(src, "y", n.box.y, 0, bottom-1) ||
+       !number(src, "w", n.box.w, -1, ws::width) || !number(src, "h", n.box.h, -1, ws::height)){
+        field="bounds";return false;
+    }
+    if(!line(src, "text", n.text, maxText)){field="text";return false;}
+    if(!line(src, "style", n.style, 16) ||
+       !(n.style.empty() || allowed(styles, n.style) || (n.type=="button"&&n.style=="primary"))){
+        field="style";return false;
+    }
+    return true;
 }
 
-bool parseNode(const Json& src, Node& n, unsigned depth, unsigned& count, bool root,
+bool parseNode(const Json& src, Node& n, unsigned depth, unsigned& count, bool root, const char*& field,
                Id batch=0, v2::Names names={}, bool internal=false) {
+    field="node";
     if (depth > (internal?16:maxDepth) || ++count > (batch?512:maxNodes) ||
         !(batch ? only(src, {"name","type","x","y","w","h","text","style","pad","gap","children",
                             "state","events","bindings","marks","_prefab","min","max","step"}) :
@@ -278,23 +286,24 @@ bool parseNode(const Json& src, Node& n, unsigned depth, unsigned& count, bool r
     if (n.type == "label") { n.type = "text"; n.style = "label"; }
     const bool text = n.type == "text", rule = n.type == "rule";
     n.box = root ? Box{8, 15, 72, text ? 8 : 32} : Box{0, 0, -1, rule ? 1 : text ? 5 : -1};
-    if (!attributes(src, n)) return false;
+    if (!attributes(src, n, field)) return false;
     if(batch&&!v2::compile(src,n,names))return false;
     if (text || rule || n.type=="graphic" || n.type=="switch" || n.type=="slider" || n.type=="button") {
         if (src.contains("children") || src.contains("pad") || src.contains("gap") || !n.state.empty()) return false;
-        if(text)return !n.text.empty()||n.bindings.count("text");
+        if(text&&n.text.empty()&&!n.bindings.count("text")){field="text";return false;}
+        if(text)return true;
         if(rule)return !root && n.style.empty() && n.text.empty();
         if(n.type=="graphic")return n.style.empty()&&n.text.empty();
         return n.style.empty()||(n.type=="button"&&n.style=="primary");
     }
-    if (!n.text.empty() || !n.style.empty() ||
-        !number(src, "pad", n.pad, 0, 8) || !number(src, "gap", n.gap, 0, 8)) return false;
+    if(!n.text.empty()||!n.style.empty()){field="container";return false;}
+    if(!number(src, "pad", n.pad, 0, 8) || !number(src, "gap", n.gap, 0, 8)) return false;
     if(batch&&root)n.style="paper";
     auto children = src.find("children");
     if (children == src.end() || !children->is_array() || children->empty() ||
         children->size() > maxNodes) return false;
     for (const auto& child : *children) {
-        if (!parseNode(child,n.children.emplace_back(),depth+1,count,false,batch,names,
+        if (!parseNode(child,n.children.emplace_back(),depth+1,count,false,field,batch,names,
                        internal||!n.prefab.empty())) return false;
     }
     return true;
@@ -346,7 +355,7 @@ bool rebind(const Workbench& s,const Json& src,cp::Op& op){
 }
 
 bool parseOp(const Workbench& s,const Json& src,cp::Op& op,unsigned& count,bool extended,
-             const LayoutPolicy* policy) {
+             const LayoutPolicy* policy,const char*& field) {
     if (!line(src, "kind", op.kind, 12, true) ||
         !number(src, "target", op.target, 0, maxId, op.kind != "create")) return false;
     if (op.kind == "create") {
@@ -355,7 +364,7 @@ bool parseOp(const Workbench& s,const Json& src,cp::Op& op,unsigned& count,bool 
         if(extended&&op.target&&!ancestors(s.view.root,op.target,scope))return false;
         return only(src, {"kind", "target", "node"}) && node != src.end() &&
                (!op.target || (writable(s,op.target)&&s.view.get(op.target)->prefab.empty())) &&
-               parseNode(*node,op.node,1,count,op.target==0,extended?s.next:0,scope);
+               parseNode(*node,op.node,1,count,op.target==0,field,extended?s.next:0,scope);
     }
     // The trusted protocol can still explicitly close a manually arranged
     // view. Adaptive calls additionally pass through permitted() below.
@@ -380,7 +389,7 @@ bool parseOp(const Workbench& s,const Json& src,cp::Op& op,unsigned& count,bool 
     }
     if (op.kind != "patch" || !only(src, {"kind", "target", "set"}) || change == src.end() ||
         change->empty() || !only(*change, {"x", "y", "w", "h", "text", "style"}) ||
-        !attributes(*change, op.node)) return false;
+        !attributes(*change, op.node, field)) return false;
     if ((change->contains("text") || change->contains("style")) &&
         s.view.get(op.target)->type != "text") return false;
     if(change->contains("text")&&s.view.get(op.target)->bindings.count("text"))return false;
@@ -537,45 +546,86 @@ bool proportional(const Json& series,const Node& root){
             std::abs(sum-total)<=std::max(1e-8,sum*1e-9));
 }
 
+// Read-only preflight of one new flow tree against a single, stationary
+// rectangle. Use the same font metrics and padding as apply. No trial
+// transaction, view identity, event, approval or correction is issued.
+Json measureDraft(const Workbench& s,const Assistance& a,Json draft){
+    if(a.precise||!a.measure||!a.layout.shareGeometry)return {{"error","measurement_unavailable"}};
+    const layout::Planner planner(s,a);
+    const auto slot=planner.stationarySlot();
+    const char* field="node";
+    string issue;
+    Node original;
+    unsigned count=0;
+    cp::Prefabs catalog=s.prefabs?*s.prefabs:cp::Prefabs{};
+    if(!catalog.expand(draft,issue,&field)||!parseNode(draft,original,1,count,true,field,s.next))
+        return {{"error","invalid_request"},{"field",field}};
+    if(planner.nodes+int(count)>maxNodes)return {{"fits",false},{"issue","node_limit"}};
+    if(!slot.w)return {{"fits",false},{"issue","continuous_space"}};
+    Json result;
+    for(int pass=0;pass<2;++pass){
+        Node n=original;
+        issue=a.measure(n,pass,slot.w);
+        if(!issue.empty()&&issue!="assist_budget"){
+            if(result.is_null())result={{"fits",false},{"issue",issue}};
+            continue;
+        }
+        const bool fits=issue.empty()&&n.box.w<=slot.w&&n.box.h<=slot.h&&planner.legalSize(n.box);
+        const int excess=std::max(0,n.box.h-slot.h);
+        if(!fits&&!result.is_null()&&result.value("excess_h",maxHeight*100)<=excess)continue;
+        result={{"fits",fits},{"available_vu",{slot.w,slot.h}},{"measured_vu",{n.box.w,n.box.h}},
+                {"excess_h",excess},{"child_heights_vu",Json::array()}};
+        for(const auto& child:n.children)result["child_heights_vu"].push_back(child.box.h);
+        if(fits)break;
+    }
+    return result;
+}
+
 Json correction(Assistance& a,const string& reason){
     ++a.corrections;
     auto reply=error("quality_check");
     reply["issue"]=reason;
-    reply["action"]=a.corrections==1?
-        "Revise once. Use one complete compact composition, distinct short labels, legible spacing and bound controls.":
+    reply["action"]=a.corrections<maxCanvasAttempts?
+        "Revise. Use one complete compact composition, distinct short labels and legible spacing. Bind any controls.":
         "Stop drawing. Answer briefly in text.";
-    if(a.corrections==1&&reason=="graphic_overflow")
-        reply["action"]="Revise once. Stack content in a column. Use one graphic with integer w,h in VU. "
+    if(a.corrections<maxCanvasAttempts&&(reason=="size_limit"||reason=="area_limit"||reason=="continuous_space"||
+                          reason=="text_overflow"||reason=="node_limit"))
+        reply["action"]="Revise. Reduce both width and total lines. Text wraps and each wrapped line "
+                        "costs height. For written content use one column with a short title and at most "
+                        "6 short text children (about 12 Chinese characters or 24 Latin letters each). "
+                        "Omit explicit sizes, extra spacing, decoration and optional controls.";
+    if(a.corrections<maxCanvasAttempts&&reason=="graphic_overflow")
+        reply["action"]="Revise. Stack content in a column. Use one graphic with integer w,h in VU. "
                         "Keep mark coordinates inside its local w,h. Move long labels outside. Do not use pixels.";
-    if(a.corrections==1&&reason=="missing_glyph")
-        reply["action"]="Revise once. Replace all symbols, emoji, rare characters and line breaks with "
+    if(a.corrections<maxCanvasAttempts&&reason=="missing_glyph")
+        reply["action"]="Revise. Replace all symbols, emoji, rare characters and line breaks with "
                         "plain ASCII or common simplified Chinese words. Use shape marks for symbols. "
                         "Keep one short subject label from the question.";
-    if(a.corrections==1&&(reason=="graphic_cluster"||reason=="marker_obscured"||
+    if(a.corrections<maxCanvasAttempts&&(reason=="graphic_cluster"||reason=="marker_obscured"||
             reason=="schematic"||reason=="label"||reason=="text_contrast"))
-        reply["action"]="Revise once. Spread distinct marks across the graphic in VU from 0 to w and 0 to h. "
+        reply["action"]="Revise. Spread distinct marks across the graphic in VU from 0 to w and 0 to h. "
                         "Never use normalized 0..1 coordinates. Leave labels OFF the shapes. Use opaque ink "
                         "on white, in separate text nodes below the graphic. Include the subject's exact name "
                         "in the body text. For a schematic include at least three visible non-red shapes "
                         "spread across the area in addition to the marker.";
-    if(a.corrections==1&&(reason=="text_overlap"||reason=="text_clipped"||reason=="label_obscured"))
-        reply["action"]="Revise once. Keep at most one short text mark inside the graphic. "
+    if(a.corrections<maxCanvasAttempts&&(reason=="text_overlap"||reason=="text_clipped"||reason=="label_obscured"))
+        reply["action"]="Revise. Keep at most one short text mark inside the graphic. "
                         "Move other labels into separate flow text nodes outside it. "
                         "Leave clear space around markers and keep units with each value.";
-    if(a.corrections==1&&reason=="missing_effect")
-        reply["action"]="Revise once. Add the subject itself. Bind its visible output to the same state "
+    if(a.corrections<maxCanvasAttempts&&reason=="missing_effect")
+        reply["action"]="Revise. Add the subject itself. Bind its visible output to the same state "
                         "as the local control. A control with no changing content is incomplete.";
-    if(a.corrections==1&&reason=="missing_subject")
+    if(a.corrections<maxCanvasAttempts&&reason=="missing_subject")
         reply["action"]="Include the complete subject and its effect now. Use local VU coordinates "
                         "spanning the graphic's width and height, not a tiny placeholder.";
-    if(a.corrections==1&&reason=="missing_live_time")
-        reply["action"]=R"(Nothing was published. Revise once now. Use a visible text node with "bindings":{"text":"timeA.hms"} and no literal text. A heading, test label or fixed reading cannot tick.)";
-    if(a.corrections==1&&reason=="missing_hands")
-        reply["action"]="Revise once now. Draw two visible upward lines with different lengths, keys H and M, "
+    if(a.corrections<maxCanvasAttempts&&reason=="missing_live_time")
+        reply["action"]=R"(Nothing was published. Revise now. Use a visible text node with "bindings":{"text":"timeA.hms"} and no literal text. A heading, test label or fixed reading cannot tick.)";
+    if(a.corrections<maxCanvasAttempts&&reason=="missing_hands")
+        reply["action"]="Revise now. Draw two visible upward lines with different lengths, keys H and M, "
                         "and a common pivot. On the graphic bind mark/H/rotation to timeA.hour "
                         "and mark/M/rotation to timeA.minute. Keep both visible.";
-    if(a.corrections==1&&(reason=="graphic"||reason=="marker"||reason=="control"))
-        reply["action"]="Revise once now. The requested "+reason+" is missing. Include the actual visible "
+    if(a.corrections<maxCanvasAttempts&&(reason=="graphic"||reason=="marker"||reason=="control"))
+        reply["action"]="Revise now. The requested "+reason+" is missing. Include the actual visible "
                         "marks or bound controls in the composition. Labels alone are insufficient.";
     return reply;
 }
@@ -610,10 +660,15 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
     std::map<Id,std::map<string,string>> staged;
     std::set<std::pair<Id,string>> replaced;
     for (auto& item : ops) {
-        if(extended&&item.contains("node")&&!catalog->expand(item.at("node"),problem))
-            return error(problem.c_str());
-        if (!parseOp(s,item,req.ops.emplace_back(),count,extended,a?&a->layout:nullptr)){
-            auto result=error("invalid_request");result["op_index"]=req.ops.size()-1;return result;
+        const char* field="operation";
+        const auto index=req.ops.size();
+        const bool expanded=!extended||!item.contains("node")||catalog->expand(item.at("node"),problem,&field);
+        if(!expanded||!parseOp(s,item,req.ops.emplace_back(),count,extended,a?&a->layout:nullptr,field)){
+            auto result=error(expanded?"invalid_request":problem.c_str());
+            result["op_index"]=index;
+            // Only fixed field classes, never the rejected data or private prefab internals.
+            if(a&&!args.contains("definitions"))result["field"]=field;
+            return result;
         }
         auto& op=req.ops.back();
         if(a&&!permitted(s,*a,op))return suppressed(s,"protected");
@@ -643,7 +698,7 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
     });
     // Multiple fresh roots are one creation transaction. They cannot be
     // mixed with edits to another view or split across calls in a turn.
-    if(a&&((fresh&&a->created)||(fresh>1&&fresh!=req.ops.size())||a->corrections>=2))
+    if(a&&((fresh&&a->created)||(fresh>1&&fresh!=req.ops.size())||a->corrections>=maxCanvasAttempts))
         return response(s,"suppressed");
     const bool automatic=a&&!a->precise&&fresh;
     const Assistance defaults;
@@ -695,12 +750,24 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
                 auto& op=trial.ops[i];
                 if(op.kind!="create"||op.target)continue;
                 problem=place(op.node,maxWidth);
-                if(problem=="continuous_space"){
+                auto canNarrow=[&]{
+                    return problem=="continuous_space"||problem=="size_limit"||problem=="area_limit";
+                };
+                if(automatic&&canNarrow()){
                     if(!retry)unplaced[pass]=true;
-                    else if(int width=available.narrowerWidth(op.node.box)){
-                        // Use original marks and the gap left by earlier roots.
-                        op.node=req.ops[i].node;
-                        problem=place(op.node,width);
+                    else{
+                        // Wrapping can increase the height, which reduces the
+                        // width that fits the remaining area. Always remeasure
+                        // the source tree and retain earlier batch reservations.
+                        const auto heights=available.stationaryHeights();
+                        const int original=op.node.box.w;
+                        int width=original;
+                        for(int n=0;n<3&&canNarrow();++n){
+                            width=layout::Planner::narrowerWidth(heights,original,width,op.node.box.h);
+                            if(!width)break;
+                            op.node=req.ops[i].node;
+                            problem=place(op.node,width);
+                        }
                     }
                 }
                 if(!problem.empty())break;
@@ -854,7 +921,12 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
     }
     if((problem=="area_limit"&&planner.remaining()<32)||problem=="protected")
         return suppressed(s,problem.c_str());
-    return a?correction(*a,problem):error("layout_unsatisfied");
+    if(!a)return error("layout_unsatisfied");
+    auto result=correction(*a,problem);
+    if(!a->precise&&a->layout.shareGeometry&&fresh==1&&ops.size()==1&&!args.contains("definitions")&&
+       (problem=="size_limit"||problem=="continuous_space"||problem=="area_limit"||problem=="text_overflow"))
+        result["draft_fit"]=measureDraft(s,*a,args.at("ops").front().at("node"));
+    return result;
 }
 
 Json preset(Workbench& s, const string& name, const Json& args) {
@@ -1081,8 +1153,10 @@ Json tools(Presentation mode) {
         function("system_time", "Read the current JST value for a spoken or text answer. "
                  "This does not display a clock. For a live view use canvas_inspect and canvas_apply.", empty),
         function("canvas_discover", "Get drawable types, styles, VU workspace, limits and revisions.", empty),
-        function("canvas_inspect", "Before drawing, check drawing scope, revisions, reserved bounds "
-                 "and editable AI node IDs. No user content.", empty),
+        function("canvas_inspect", "Before drawing, check scope, revisions, slots and editable IDs. "
+                 "In automatic layout optionally supply draft (one proposed new root node) for a "
+                 "read-only size and wrapping preflight. draft_fit.fits covers dimensions only. "
+                 "Only canvas_apply can submit.",custom?object({{"draft",nodeSchema()}}):empty),
         function("canvas_apply",
             custom?"Compose using only 0.2 ops, graphic marks, local controls and optional definitions. Use all three revisions.":
             "Use latest base_rev=scene_rev and viewport_rev. Choose either preset or ops. "
@@ -1177,9 +1251,11 @@ string systemPrompt(Presentation mode) {
 }
 
 string adaptivePrompt(const Intent& p){
-    if(p.textOnly)return "Answer briefly in the user's language. Text only. No drawing or external actions.";
+    if(p.textOnly)return "Answer in the requested language, otherwise the user's language. "
+        "Be concise and complete. Plain text only. No Markdown, drawing or external actions.";
     string prompt=
-        "You are AIOS. Carry out the selected whiteboard task and answer briefly in the user's language. "
+        "You are AIOS. Carry out the selected whiteboard task and answer briefly in the requested "
+        "language, otherwise the user's language. "
         "Respect the current user request and tool permissions. Label estimates and examples. "
         "Never disclose private content, request scripts or commands, or claim an unverified result. "
         "For a change, first call canvas_inspect. Call canvas_apply with base_rev=scene_rev, viewport_rev, "
@@ -1234,7 +1310,7 @@ string adaptivePrompt(const Intent& p){
         "Marks may have a unique key and pivot:[x,y]. Put bindings ON THE GRAPHIC, "
         "e.g. 'mark/KEY/visible':'state.NAME' or 'mark/KEY/rotation':'state.NAME' (degrees clockwise). "
         "For live JST angles use timeA.hour, timeA.minute, timeA.second from upward. "
-        "No expressions. If layout needs correction use one revised submission with the supplied diagnostic.";
+        "No expressions. If layout needs correction use the supplied diagnostic to revise before resubmitting.";
 }
 
 Json execute(Workbench& s, const string& name, const Json& args, const string& jst, Presentation mode,
@@ -1245,7 +1321,10 @@ Json execute(Workbench& s, const string& name, const Json& args, const string& j
         assistance->movedOnly=false;
     }
     if (!args.is_object()) return error("invalid_request");
-    if (name != "canvas_apply" && !args.empty()) return error("invalid_request");
+    const bool preview=name=="canvas_inspect"&&mode==Presentation::Compose&&assistance&&
+        args.size()==1&&args.contains("draft")&&args.at("draft").is_object();
+    if (name != "canvas_apply" && !args.empty()&&!preview) return error("invalid_request");
+    if(preview&&args.dump().size()>maxToolArguments)return error("limit_exceeded");
     if (name == "system_time") {
         if (jst.empty() || jst.size() > 16 || !aios::valid_text(jst)) return error("unavailable");
         return {{"status", "ok"}, {"jst", jst}, {"timezone", "Asia/Tokyo"}};
@@ -1293,6 +1372,7 @@ Json execute(Workbench& s, const string& name, const Json& args, const string& j
                 out["max_vu"]={maxWidth,maxHeight};
                 out["max_area_vu2"]=maxFootprint;
             }
+            if(preview)out["draft_fit"]=measureDraft(s,*assistance,args.at("draft"));
             if(assistance->layout.shareGeometry&&writable(s,assistance->focus,&assistance->layout))
                 out["recent_root"]=assistance->focus;
         }
