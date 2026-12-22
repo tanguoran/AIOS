@@ -45,7 +45,7 @@ struct BoardItem {
     const cp::Node& root;
     Summary summary;
     string caption;
-    bool clear, heading=false;
+    bool clear, heading=false, singleText=false;
 };
 
 // Queries, local actions and every provider round must agree on which
@@ -73,10 +73,21 @@ std::vector<BoardItem> boardItems(const demo::UI& ui){
             item.caption=found->second.captionText(s.view);
             const auto& source=found->second;
             const auto* label=s.view.get(source.captionNode);
-            item.heading=label&&label->type=="text"&&!source.captionMark&&
-                (source.captionRank==3||(label==&root&&root.style=="label"));
+            item.heading=label&&label->publicTitle&&!source.captionMark;
             item.clear=found->second.clear;
             item.summary.scan(root);
+            // A single line displayed on its own can identify its view
+            // locally. Never promote a body line to a public title.
+            item.singleText=!item.heading&&!source.hms&&!source.pairedHands&&
+                !item.summary.control&&!item.summary.graphic&&source.labels.size()==1&&
+                source.labels.front().second==0;
+            if(item.singleText){
+                const auto* text=s.view.get(source.labels.front().first);
+                if(text&&text->type=="text"&&!text->internal&&text->prefab.empty()&&
+                   text->data.empty()&&!text->bindings.count("text")&&text->text.size()<=64)
+                    item.caption=text->text;
+                else item.singleText=false;
+            }
             item.summary.clock=source.hms||source.pairedHands;
             // A timestamp in an otherwise named window is not its identity.
             if(item.summary.clock&&item.caption.empty()){
@@ -125,7 +136,8 @@ void Conversation::dropPreview(){
 }
 
 void Conversation::point(Id owner){
-    if(!owner||!includes(ui.model.aiRoots,owner)||!ui.model.view.get(owner))return;
+    if(!owner&&!selection)return;
+    if(owner&&(!includes(ui.model.aiRoots,owner)||!ui.model.view.get(owner)))return;
     selection=owner;
     ++attentionEpoch;
     dropPreview();
@@ -166,6 +178,7 @@ bool Conversation::beginQuestion(long long now,string* presentationCues){
     dismissal={};
     bool group=false;
     namedWindows.clear();
+    namedNodes.clear();
     BoardMentions names(current);
     if(!compat&&!request.jsonMode){
         if(!boardReady())return false;
@@ -173,9 +186,23 @@ bool Conversation::beginQuestion(long long now,string* presentationCues){
         // the model can consume this grant, and only for the complete set.
         const auto removal=boardRemoval(current);
         group=removal.quantity!=BoardRemoval::One;
-        for(const auto& item:boardItems(ui))if(includes(s.aiRoots,item.root.id)){
+        const auto items=boardItems(ui);
+        for(const auto& item:items)if(includes(s.aiRoots,item.root.id)){
+            const auto& visible=ui.frame().views.at(item.root.id);
             names.add(item.root.id,item.caption);
-            if(!removal.matches(item.heading?item.caption:string{},item.summary.role()))continue;
+            // Bind a user's own words to rendered public nodes without
+            // copying an arbitrary text field into the provider payload.
+            for(const auto& label:visible.labels){
+                if(label.second)continue;
+                const auto* text=s.view.get(label.first);
+                if(text&&!text->internal&&text->prefab.empty()&&text->type=="text"&&
+                   text->data.empty()&&!text->bindings.count("text"))names.add(text->id,text->text);
+            }
+            if(removal.selected){
+                // Only a deliberate pointer selection can resolve "this".
+                // A task inferred from conversation history has no authority.
+                if(!selection||item.root.id!=selection)continue;
+            }else if(!removal.matches(item.heading||item.singleText?item.caption:string{},item.summary.role()))continue;
             ++dismissal.matched;
             if(item.root.pinned){++dismissal.pinned;continue;}
             auto ref="d"+std::to_string(turn)+"_"+std::to_string(dismissal.targets.size()+1);
@@ -185,9 +212,21 @@ bool Conversation::beginQuestion(long long now,string* presentationCues){
         // requirement when the user only asked about the existing window.
         auto masked=names.resolve();
         if(presentationCues&&!names.order.empty())*presentationCues=std::move(masked);
-        namedWindows=std::move(names.order);
-        dismissal.requested=group||dismissal.matched>0;
+        namedNodes=std::move(names.order);
+        for(const auto& item:items)if(includes(s.aiRoots,item.root.id)){
+            const auto id=item.root.id;
+            const auto& visible=ui.frame().views.at(id);
+            if(namedNodes.count(id)){
+                namedWindows[id]=namedNodes.at(id);
+                if(item.heading)namedNodes[visible.captionNode]=namedWindows[id];
+            }
+            for(const auto& label:visible.labels)
+                if(!label.second&&namedNodes.count(label.first))
+                    namedWindows.emplace(id,namedNodes.at(label.first));
+        }
+        dismissal.requested=group||removal.selected||dismissal.matched>0;
         dismissal.ambiguous=dismissal.matched&&!removal.accepts(dismissal.matched);
+        if(removal.selected&&!dismissal.matched)dismissal.ambiguous=true;
         if(dismissal.ambiguous||dismissal.targets.size()>s.runtime.discover().maxOps||
            dismissal.references().dump().size()>ContextEngine::budget/2) dismissal.targets.clear();
     }
@@ -242,9 +281,15 @@ Json Conversation::boardState()const{
         if(match!=namedWindows.end())view["mention"]=match->second;
         const bool focused=root.id==selection&&root.id==context.anchor();
         if(focused)view["selected"]=true;
-        if(s.runtime.manual(root.id))view["manual"]=true;
-        if(root.pinned)view["pinned"]=true;
-        if(root.pinned||s.runtime.manual(root.id))view["protected"]=true;
+        if(s.runtime.manual(root.id)){
+            view["manual"]=true;
+            view["position_locked"]=true;
+        }
+        if(root.pinned){
+            view["pinned"]=true;
+            view["protected"]=true;
+        }
+        if(includes(s.aiRoots,root.id))view["editable"]=includes(assistance.layout.editable,root.id);
         if(!item.clear)view["obscured"]=true;
         auto grant=std::find_if(dismissal.targets.begin(),dismissal.targets.end(),
             [&](const auto& entry){return entry.second.matches(root);});
@@ -418,13 +463,20 @@ void Conversation::planLayout(){
         bool focused=false;
         if(!ui.focus.empty())for(const auto& h:ui.hits)
             if(h.owner==id&&h.action==ui.focus)focused=true;
-        if(!includes(s.aiRoots,id)||root.pinned||focused||s.runtime.manual(id)||
-           !root.visible||ui.drag.owner==id){
+        const auto& displayed=ui.frame().views;
+        const auto found=displayed.find(id);
+        if(!policy.shareGeometry||!includes(s.aiRoots,id)||root.pinned||!root.prefab.empty()||focused||
+           !root.visible||root.internal||ui.drag.owner==id||found==displayed.end()||
+           !found->second.placed||!found->second.id.matches(root)){
             policy.frozen.push_back(id);
             continue;
         }
-        const bool directlySelected=planning.anchor==id&&planning.explicitEdit&&selection==id;
-        if(context.owns(id)||directlySelected)policy.editable.push_back(id);
+        // Content editing follows the displayed AI-native view across
+        // tasks. Layout and automatic reflow have separate authority.
+        policy.editable.push_back(id);
+        const auto& nodes=found->second.rendered;
+        policy.rendered.insert(nodes.begin(),nodes.end());
+        if(s.runtime.manual(id))continue;
         if(!planning.primary||!includes(s.adaptedRoots,id)||!assistance.shiftedRoots.empty())continue;
         if(context.owns(id)&&id!=ui.lastControlOwner)policy.movable.push_back(id);
         policy.previewable.push_back(id);
@@ -499,7 +551,7 @@ bool Conversation::prepareRequest(long long now){
 #ifdef AIOS_ORBIT
     if(orbitLayout)visual=false;
 #endif
-    if(visual)planLayout();
+    if(visual||dismissal.requested)planLayout();
     if(context.shared()&&!request.jsonMode)context.observeNetwork(rounds+1,now,ui.connected);
     const char* phase=!rounds?"initial":recovery.hasFinalReceipt(request)?"final":
         recovery.resumed?"recovery":reviewed&&!calls?"review":"tool";
@@ -558,6 +610,7 @@ void Conversation::retireContext(long long now){
     context.finish(now);
     dismissal={};
     namedWindows.clear();
+    namedNodes.clear();
     aliases=ViewAliases{};
     if(startAttention==attentionEpoch)selection=0;
     else if(selection&&ui.model.view.get(selection))context.select(selection);

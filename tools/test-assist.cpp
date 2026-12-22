@@ -267,11 +267,143 @@ void checkContent(demo::UI& ui){
     assert(!ui.secondsOfDay&&ui.model.view.root.children.empty());
 }
 
+void checkManualEdits(demo::UI& ui){
+    using namespace ai::layout;
+    demo::Workbench s;
+    const auto mode=Presentation::Compose;
+    const auto initial=Json::parse(R"({"base_rev":0,"viewport_rev":1,"catalog_rev":1,"ops":[
+        {"kind":"create","node":{"type":"column","x":20,"y":18,"w":17,"h":13,"pad":2,"gap":1,
+          "children":[{"type":"title","text":"Clock","w":7,"h":4},
+                      {"type":"text","bindings":{"text":"timeA.hms"},"w":13,"h":4}]}},
+        {"kind":"create","node":{"type":"column","x":42,"y":18,"w":8,"h":7,"pad":2,
+          "children":[{"type":"text","text":"hi","w":3,"h":3}]}},
+        {"kind":"create","node":{"type":"text","x":116,"y":18,"w":17,"h":6,"text":"Spare"}}
+    ]})");
+    assert(ai::execute(s,"canvas_apply",initial,{},mode).at("status")=="committed");
+    const auto clock=s.aiRoots.at(0),tile=s.aiRoots.at(1),spare=s.aiRoots.at(2);
+    s.adaptedRoots=s.aiRoots;
+    assert(s.move(clock,59,87)&&s.move(tile,32,93));
+    const auto before=s.view;
+    const auto title=before.get(clock)->children.at(0).id;
+    const auto digits=before.get(clock)->children.at(1).id;
+    const auto label=before.get(tile)->children.front().id;
+    auto patch=[](cp::Id id,Json set){return Json{{"kind","patch"},{"target",id},{"set",set}};};
+    auto request=[&](Json ops){return Json{{"base_rev",s.view.revision},{"viewport_rev",s.view.viewport},
+        {"catalog_rev",s.catalogRev},{"ops",ops}};};
+    auto rename=patch(title,{{"text","JST Clock"}});
+    auto update=patch(label,{{"text","OK"},{"style","strong"}});
+    auto serial=ai::execute(s,"canvas_inspect",Json::object(),{},mode);
+    assert(serial.at("occupied").size()==2&&serial.at("ai_nodes").size()==1);
+    assert(ai::execute(s,"canvas_apply",request(Json::array({rename})),{},mode).at("status")=="rejected");
+    ai::Assistance a;
+    a.inputEpoch=s.interactionSerial;
+    a.layout.direct=true;
+    a.layout.restrictEdits=true;
+    a.layout.exclusions={{2,12,117,72}};
+    a.active=[](){return true;};
+    int proofs=0;
+    a.proof=[&](const auto& candidate,const auto& roots,const auto& adapted){
+        ++proofs;
+        return ui.proof(candidate,roots,false,adapted);
+    };
+    auto inspect=[&](){return ai::execute(s,"canvas_inspect",Json::object(),{},mode,&a);};
+    auto apply=[&](Json ops){return ai::execute(s,"canvas_apply",request(ops),{},mode,&a);};
+    assert(inspect().at("ai_nodes").empty());
+    assert(apply(Json::array({rename})).at("status")!="committed");
+    a.layout.editable={clock,tile};
+    auto nodes=inspect().at("ai_nodes");
+    assert(nodes.size()==5&&nodes[0].at("manual")==true&&nodes[3].at("manual")==true);
+    assert(nodes[1].at("style")=="heading"&&nodes[1].at("text_source")=="literal");
+    assert(nodes[2].at("text_source")=="timeA.hms"&&!nodes[2].contains("text"));
+    for(const auto& n:nodes)assert(!n.contains("text")&&!n.contains("name")&&!n.contains("bindings"));
+    for(const auto& invalid:{patch(spare,{{"text","no"}}),patch(digits,{{"text","fake"}}),
+            patch(title,{{"text","oops"},{"w",-1}}),patch(tile,{{"x",17}}),
+            Json{{"kind","remove"},{"target",clock}}})
+        assert(apply(Json::array({update,invalid})).at("status")!="committed");
+    a.layout.frozen={clock};
+    assert(inspect().at("ai_nodes").size()==2);
+    assert(apply(Json::array({update,rename})).at("status")!="committed");
+    a.layout.frozen.clear();
+    s.runtime.busy(label);
+    assert(inspect().at("error")=="interaction_changed");
+    assert(apply(Json::array({update})).at("error")=="busy");
+    s.runtime.busy(0);
+    assert(!proofs&&s.view.revision==before.revision&&s.view.get(label)->text=="hi");
+    a.layout.editable.push_back(spare);
+    assert(inspect().at("ai_nodes").size()==6);
+    const auto ops=Json::array({rename,update,patch(spare,{{"text","ok"}})});
+    auto reply=apply(ops);
+    assert(reply.at("status")=="committed"&&proofs==2&&a.confirmedRoots.size()==3);
+    assert(s.view.revision==before.revision+1&&s.runtime.manual(clock)&&s.runtime.manual(tile));
+    for(auto id:s.aiRoots)assert(same(before.get(id)->bounds,s.view.get(id)->bounds));
+    assert(s.view.get(label)->text=="OK"&&s.view.get(label)->style=="strong"&&s.view.get(spare)->text=="ok");
+    assert(s.view.get(title)->text=="JST Clock"&&s.view.get(title)->bounds.w==13);
+    assert(s.view.get(digits)->bindings.at("text")=="timeA.hms");
+    assert(same(before.get(digits)->bounds,s.view.get(digits)->bounds));
+    assert(inspect().at("scene_rev")==s.view.revision);
+    // Compare only the digits. A changed title or system label cannot
+    // stand in for a successfully restyled live binding.
+    auto sample=[&](){
+        std::swap(ui.model.view,s.view);
+        std::swap(ui.model.adaptedRoots,s.adaptedRoots);
+        ui.draw();
+        std::swap(ui.model.adaptedRoots,s.adaptedRoots);
+        std::swap(ui.model.view,s.view);
+        const auto r=ui.physical(s.view.get(digits)->bounds);
+        std::vector<canvas::RGB> pixels;
+        for(int row=0;row<r.h;++row){
+            auto line=ui.pixels.begin()+(r.y+row)*ui.W+r.x;
+            pixels.insert(pixels.end(),line,line+r.w);
+        }
+        return pixels;
+    };
+    auto original=sample();
+    assert(apply(Json::array({patch(digits,{{"style","value"}})})).at("status")=="committed");
+    auto styled=sample();
+    assert(original!=styled&&ui.liveSeconds);
+    ++ui.secondsOfDay;
+    assert(styled!=sample());
+    --ui.secondsOfDay;
+    // Styling the only live content as a heading must not reduce it to
+    // decoration or turn the bound text into a public title.
+    for(auto style:{"heading","headline"}){
+        assert(apply(Json::array({patch(digits,{{"style",style}})})).at("status")=="committed");
+        assert(!s.view.get(digits)->isHeading()&&s.view.get(digits)->bindings.at("text")=="timeA.hms");
+        const auto frame=sample();
+        ++ui.secondsOfDay;
+        assert(frame!=sample());
+        --ui.secondsOfDay;
+    }
+    // The user stacks two cards. The third can still be edited and must
+    // pass a real proof even when the existing windows exhaust the budget.
+    assert(s.move(spare,35,93));
+    a.inputEpoch=s.interactionSerial;
+    a.layout.exclusions={{0,6,160,81},{0,87,30,13},{80,87,80,13}};
+    const auto stacked=s.view;
+    assert(close(stacked.get(tile)->bounds,stacked.get(spare)->bounds,0));
+    assert(!Planner(s,a).remaining());
+    const int priorProofs=proofs;
+    assert(apply(Json::array({patch(title,{{"text","Clock"}})})).at("status")=="committed");
+    assert(proofs==priorProofs+1&&s.view.get(title)->text=="Clock");
+    for(auto id:s.aiRoots)assert(same(stacked.get(id)->bounds,s.view.get(id)->bounds));
+    a.precise=true;
+    a.measure=[](cp::Node&,int,int){return std::string{};};
+    const auto collision=Json::parse(R"({"kind":"create","node":{"type":"text","x":32,"y":93,"w":8,"h":7,"text":"no"}})");
+    assert(apply(Json::array({collision})).at("status")=="suppressed");
+    assert(s.view.revision==stacked.revision+1&&proofs==priorProofs+1);
+    a.precise=false;
+    ++s.interactionSerial;
+    assert(apply(Json::array({patch(label,{{"text","no"}})})).at("error")=="interaction_changed");
+    assert(s.view.get(label)->text=="OK");
+    std::printf("PASS %g px/VU manual content patches, width retry, atomic rollback and preserved clock\n",ui.unit);
+}
+
 void checkMetrics(double unit,const char* atlas) {
     demo::UI ui(int(160*unit),int(100*unit));
     assert(ui.openType(atlas) && ui.unit==unit);
     checkNarrowLayout(ui);
     checkContent(ui);
+    checkManualEdits(ui);
     // Sum independent atlas advances before rounding to whole VU. Mixed scripts
     // and proportional Latin text catch byte counts and fixed-cell estimates.
     for(bool bold:{false,true}) {
@@ -487,11 +619,21 @@ void checkRootBatch(){
     };
     auto parallel=Json::array();
     for(const auto& op:ops)parallel.push_back(call(op));
-    assert(ai::combineCreations(parallel).at("ops")==ops);
+    assert(ai::combineOperations(parallel).at("ops")==ops);
     parallel.push_back(call(ops[0]));
-    assert(ai::combineCreations(parallel).is_null());
-    assert(ai::combineCreations(Json::array({call(ops[0]),call(ops[1],1)})).is_null());
-    assert(ai::combineCreations(Json::array({call(ops[0]),call({{"kind","remove"},{"target",1}})})).is_null());
+    assert(ai::combineOperations(parallel).is_null());
+    assert(ai::combineOperations(Json::array({call(ops[0]),call(ops[1],1)})).is_null());
+    assert(ai::combineOperations(Json::array({call(ops[0]),call({{"kind","remove"},{"target",1}})})).is_null());
+    Json patch={{"kind","patch"},{"target",42},{"set",{{"text","hello"}}}};
+    Json style={{"kind","patch"},{"target",42},{"set",{{"style","strong"}}}};
+    Json other=patch;
+    other["target"]=43;
+    auto updates=Json::array({call(patch),call(other),call(style)});
+    assert(ai::combineOperations(updates).at("ops")==Json::array({patch,other,style}));
+    updates.push_back(call(patch));
+    assert(ai::combineOperations(updates).is_null());
+    assert(ai::combineOperations(Json::array({call(patch),call(ops[0])})).is_null());
+    assert(ai::combineOperations(Json::array({call(patch),call(other,1)})).is_null());
     auto small=[](cp::Node& n,int,int){
         n.box={0,0,12,8};
         return n.text=="bad"?std::string("text_overflow"):std::string{};

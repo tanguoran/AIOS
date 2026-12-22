@@ -61,13 +61,14 @@ struct BoardRemoval {
     enum Quantity { One, All, Both };
     std::string name;
     Quantity quantity=One;
-    bool matches(const std::string& heading,const std::string& role)const{
+    bool selected=false;
+    bool matches(const std::string& caption,const std::string& role)const{
         if(name.empty())return false;
         if(role=="clock"&&(name=="clock"||name=="时钟"||name=="钟表"))return true;
-        if(heading.empty())return false;
+        if(caption.empty())return false;
         BoardMentions target(name);
-        target.add(1,heading);
-        if(quantity!=One)target.add(1,heading+"s");
+        target.add(1,caption);
+        if(quantity!=One)target.add(1,caption+"s");
         return target.resolve()=="\1";
     }
     bool accepts(size_t count)const{
@@ -106,7 +107,12 @@ inline BoardRemoval boardRemoval(std::string text){
                " on the canvas"," on the board"," from whiteboard"," from canvas"},true);
         if(strip({"all ","every "}))quantity=BoardRemoval::All;
         else if(strip({"both ","the two ","these two "}))quantity=BoardRemoval::Both;
-        strip({"of the ","the "});
+        if(quantity==BoardRemoval::One){
+            if(q=="it"||q=="this"||q=="that"||q=="this one"||q=="that one"||
+               q=="the selected window"||q=="the selected card")
+                return {{},quantity,true};
+            strip({"this ","that ","the "});
+        }else strip({"of the ","the "});
         if(strip({" widgets"," windows"," cards"," tiles"," containers"},true)){
             if(quantity==BoardRemoval::One)quantity=BoardRemoval::All;
         }else strip({" widget"," window"," card"," tile"," container"},true);
@@ -126,7 +132,19 @@ inline BoardRemoval boardRemoval(std::string text){
         strip({"白板上的","画布上的","白板上","画布上"});
         if(strip({"所有的","全部的","所有","全部","每个"}))quantity=BoardRemoval::All;
         else if(strip({"这两个","这俩","两个","这两只"}))quantity=BoardRemoval::Both;
+        if(quantity==BoardRemoval::One){
+            if(q=="它"||q=="这个"||q=="那个"||q=="选中的窗口"||q=="选中的卡片")
+                return {{},quantity,true};
+            strip({"这个","那个","这张","那张"});
+        }
         strip({"小组件","组件","窗口","容器","卡片","控件"},true);
+    }
+    for(const auto& pair:{std::pair<Word,Word>{"\"","\""},{"'","'"},{"“","”"},{"「","」"}}){
+        const auto [left,right]=pair;
+        if(q.size()>left.size()+right.size()&&q.substr(0,left.size())==left&&q.substr(q.size()-right.size())==right){
+            q.remove_prefix(left.size());q.remove_suffix(right.size());trim();
+            break;
+        }
     }
     if(q.empty()||q.size()>64||q.find_first_of(".,!?/:;|&+")!=q.npos)return {};
     for(Word word:{"，","。","？","、","！","；","全部","所有","每个","和","以及","或者","浏览器","白板","画布","文件","不要"})

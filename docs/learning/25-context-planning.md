@@ -26,7 +26,9 @@ MCP 规定宿主怎样通过客户端与服务器协作。典型客户端用 `to
 
 用户输入 `remove memo` 时，来宾核对标题和已显示的实例。单数必须唯一匹配。`remove all clocks` 可以跨任务匹配多个时钟。[BoardDismissal](../../src/board_dismissal.hpp) 把本轮引用限定在未固定的匹配窗口。模型可在一次 `canvas_dismiss` 的 `targets` 数组中传回完整集合，或在同一响应中分成多条工具调用。验证通过后只提交一次，保留原对象，再核对场景、新帧和命中区。下一次模型 POST 根据 `board.dismissal` 回答。`verified` 表示已确认，`unconfirmed` 或没有新帧时不能宣称已移除。
 
-批量创建优先使用一个 `canvas_apply.ops` 数组。[combineCreations](../../src/ai_tools.cpp) 也能合并同一响应中的多个纯新建调用，要求除 `ops` 外的参数一致。每个新根按顺序预留空间，整组共用节点和面积预算。所有新根通过试绘后才发布。每个调用 ID 收到同一笔提交的回执。任务记录每一个新根，后续不能只凭最后一个窗口仍在就宣称整组可复用。
+批量创建优先使用一个 `canvas_apply.ops` 数组。[combineOperations](../../src/ai_tools.cpp) 也能合并同一响应中的多个纯新建调用或多个不冲突的内容补丁，要求除 `ops` 外的参数一致。每个新根按顺序预留空间，整组共用节点和面积预算。所有新根通过试绘后才发布。每个调用 ID 收到同一笔提交的回执。任务记录每一个新根，后续不能只凭最后一个窗口仍在就宣称整组可复用。
+
+输入栏可能盖住白板底部。提交时，[UI::recordFrame](../../src/protocol_ui.cpp) 会记录上一帧是否有输入栏或回答面板。它们收起后，[Conversation::launch](../../src/conversation.cpp) 会让出事件循环，等不含旧遮挡的画面真正写出才生成请求。点击或拖动原生窗口可更新选择，点白板空白处可取消选择。`remove this one` 依赖实际点选，不能用历史任务猜测。明确点名的独立文字卡片则按本地显示文字匹配，详见[上下文与权限](../context-engine.md#位置与分工)。
 
 ## 3　C1 里保存什么
 

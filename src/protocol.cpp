@@ -318,13 +318,15 @@ bool obscures(const Node& original,const Node& candidate,const std::set<Id>& rel
 }
 
 bool readOnlyFields(const Node& n) {
-    return n.id || n.generation || n.contentRevision || n.pinned || !same(n.bounds, {});
+    return n.id || n.generation || n.contentRevision || n.publicTitle || n.pinned || !same(n.bounds, {});
 }
 
-bool allocate(Node& n, Id& next, Receipt& result) {
+bool allocate(Node& n, Id& next, Receipt& result, bool topLevel=false) {
     if (readOnlyFields(n) || !next) return false;
     n.id = next++;
     n.generation = n.contentRevision = result.revision+1;
+    n.publicTitle=n.type=="text"&&!n.internal&&n.prefab.empty()&&n.data.empty()&&
+                  !n.bindings.count("text")&&(n.headingStyle()||(topLevel&&n.style=="label"));
     if (!n.name.empty()&&!n.internal) result.created[n.name] = n.id;
     for (auto& c : n.children) if (!allocate(c, next, result)) return false;
     return true;
@@ -347,6 +349,27 @@ Id pinnedBranch(const Node& root, Id id) {
         if (top.pinned && byId(top, id)) return top.id;
     }
     return 0;
+}
+
+// A manually placed view can accept a content edit without releasing its
+// rectangle. Never descend into private prefab implementations.
+bool contentPatch(const Node& n,const Op& op,bool fillColumn=false) {
+    if(op.kind!="patch"||!n.visible||n.internal||!n.prefab.empty())return false;
+    if(n.id!=op.target)
+        return std::any_of(n.children.begin(),n.children.end(),[&](const Node& child){
+            return contentPatch(child,op,n.type=="column"&&n.box.w>0);
+        });
+    if(!n.action.empty()||!n.data.empty())return false;
+    if(n.type=="graphic")return op.fields.size()==1&&op.fields.front()=="marks";
+    if(n.type!="text")return false;
+    bool changed=false;
+    for(const auto& field:op.fields){
+        if(field=="style"||(field=="text"&&!n.bindings.count("text")))changed=true;
+        // The local fitter may widen a clipped label to its column's
+        // existing inner width as part of the same text or style patch.
+        else if(field!="w"||!fillColumn||op.node.box.w!=-1)return false;
+    }
+    return changed;
 }
 
 string patch(Node& target, const Op& op) {
@@ -401,7 +424,7 @@ string execute(Node& root, const Op& op, Id busy, Id firstNew, Id& next, Receipt
     if (op.kind == "create") {
         if (!container(*target)) return "invalid_tree";
         Node n = src;
-        if (!allocate(n, next, result)) return "denied";
+        if (!allocate(n, next, result, !op.target)) return "denied";
         target->children.push_back(std::move(n));
     } else if (op.kind == "patch") {
         return patch(*target, op);
@@ -482,7 +505,7 @@ Runtime::Runtime(Catalog allow) : catalog_(std::move(allow)) {
 }
 
 Receipt Runtime::apply(const Request& req, Id nowMs) {
-    return commit(req,{},nowMs);
+    return commit(req,{},nowMs,nullptr);
 }
 
 bool Runtime::markManual(Id root) {
@@ -493,11 +516,13 @@ bool Runtime::markManual(Id root) {
     return false;
 }
 
-Receipt Runtime::applyLayout(const Request& req,const std::vector<Shift>& shifts) {
-    return commit(req,shifts,0);
+Receipt Runtime::applyLayout(const Request& req,const std::vector<Shift>& shifts,
+                             const std::vector<Id>& manualEdits) {
+    return commit(req,shifts,0,&manualEdits);
 }
 
-Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id nowMs) {
+Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id nowMs,
+                        const std::vector<Id>* manualEdits) {
     Receipt result;
     result.status = "rejected";
     result.revision = scene_.revision;
@@ -517,14 +542,19 @@ Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id n
     if (req.turn != turn_) return reject("cancelled");
     if (expired()) return reject("expired");
     Key key{catalog_};
-    if (shifts.size()>catalog_.maxOps||!key.build(req)) {
+    if (shifts.size()>catalog_.maxOps||(manualEdits&&manualEdits->size()>catalog_.maxNodes)||!key.build(req)) {
         // Do not cache unbounded input. A malformed submission still consumes
         // its sequence number and cannot be replaced by a smaller operation.
         if (cache_.count(req.request)) return reject("id_conflict");
         high_ = std::max(high_, req.request);
         return reject("limit_exceeded");
     }
-    // The same request with a different release set is never a replay.
+    // A different entry point, grant or release set is never a replay.
+    key.number(manualEdits!=nullptr);
+    if(manualEdits){
+        key.number(manualEdits->size());
+        for(Id id:*manualEdits)key.number(id);
+    }
     key.number(shifts.size());
     for(const auto& move:shifts) {
         key.number(move.root);key.box(move.before);key.box(move.after);
@@ -551,8 +581,13 @@ Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id n
             return result;
         }
         Node candidate = scene_.root;
-        std::set<Id> released;
-        if(!shifts.empty()&&busy_)return reject("busy");
+        std::set<Id> released,editable;
+        if(busy_&&(!shifts.empty()||(manualEdits&&!manualEdits->empty())))return reject("busy");
+        if(manualEdits)for(Id id:*manualEdits){
+            const auto* root=scene_.get(id);
+            if(!req.assist||!manual(id)||!root||!root->visible||root->pinned||root->internal||
+               !root->prefab.empty()||!editable.insert(id).second)return reject("denied");
+        }
         for(const auto& m:shifts) {
             const auto* n=scene_.get(m.root);
             if(!n||!m.root||!n->visible||n->pinned||manual(m.root)||
@@ -566,6 +601,12 @@ Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id n
             result.failedOp = static_cast<int>(i);
             if (!has(catalog_.ops, op.kind)) return reject("unsupported_feature");
             if (op.kind == "clear" && req.ops.size() != 1) return reject("invalid_request");
+            if(manualEdits)for(const auto& root:scene_.root.children){
+                if(!root.pinned&&!manual(root.id))continue;
+                if(op.parent&&byId(root,op.parent))return reject("denied");
+                if(byId(root,op.target)&&(!editable.count(root.id)||!contentPatch(root,op)))
+                    return reject("denied");
+            }
             auto error = execute(candidate, op, busy_, next_, next, result);
             if (!error.empty()) return reject(error);
             error = Validation{catalog_}.tree(candidate);
@@ -592,9 +633,9 @@ Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id n
         }
         // Auto-sized pinned windows may also move indirectly via child edits.
         for (const auto& n : scene_.root.children) {
-            if (!n.pinned&&!(req.assist&&manual(n.id))) continue;
+            if (!n.pinned&&!((req.assist||manualEdits)&&manual(n.id))) continue;
             const auto* kept = byId(candidate, n.id);
-            if(!n.pinned&&!kept&&std::any_of(req.ops.begin(),req.ops.end(),[&](const Op& op){
+            if(!manualEdits&&!n.pinned&&!kept&&std::any_of(req.ops.begin(),req.ops.end(),[&](const Op& op){
                 return op.kind=="remove"&&op.target==n.id;
             }))continue;
             if (!kept || !same(n.bounds, kept->bounds)) return reject("denied");
