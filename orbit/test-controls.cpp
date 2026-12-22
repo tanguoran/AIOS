@@ -1,3 +1,4 @@
+#include "test-layout.hpp"
 #include "browser.hpp"
 #include <cassert>
 #include <cstdio>
@@ -7,8 +8,29 @@ using namespace canvas;
 
 namespace {
 // Parser fixtures only, never shipped as a model response or installed in a guest.
-std::string freePlan(std::string edge) {
-    return R"({"tab":"tabA","layout":")" + edge + R"(","controls":[
+native::Json freeScene(const std::string& edge) {
+    // Use the same absolute design coordinates the model provides. The
+    // direction is a fixture parameter only, never sent to the compiler.
+    const bool vertical = edge=="left" || edge=="right";
+    const int x = edge=="right" ? 71 : 1, y = edge=="bottom" ? 54 : 1;
+    auto nodes = native::Json::array();
+    auto add = [&](const char* type,const char* binding,Rect box,const char* when=nullptr) {
+        nodes.push_back({{"type",type},{"bind",binding},{"x",box.x},{"y",box.y},{"w",box.w},{"h",box.h}});
+        if (when) nodes.back()["visible_when"]=when;
+    };
+    const Rect action = vertical ? Rect{x,19,28,5} : Rect{86,y,6,5};
+    add("button","tabA.back",vertical ? Rect{x,1,28,5} : Rect{1,y,6,5});
+    add("text_input","tabA.address",vertical ? Rect{x,7,28,5} : Rect{8,y,70,5});
+    add("button","tabA.go",vertical ? Rect{x,13,28,5} : Rect{79,y,6,5});
+    add("surface","tabA.page",vertical ? Rect{edge=="left" ? 30 : 0,0,70,60}
+                                       : Rect{0,edge=="top" ? 7 : 0,100,53});
+    add("button","tabA.reload",action,"idle");
+    add("button","tabA.stop",action,"busy");
+    add("button","tabA.forward",vertical ? Rect{x,25,28,5} : Rect{93,y,6,5});
+    return {{"version","0.3"},{"width",100},{"height",60},{"nodes",nodes}};
+}
+std::string freePlan(const std::string& edge) { return freeScene(edge).dump(); }
+const std::string oldToolbar = R"({"tab":"tabA","layout":"top","controls":[
       {"type":"button","action":"Web.Back"},
       {"type":"text_input","id":"address","submit":"Web.Navigate"},
       {"type":"button","action":"Web.Navigate","source":"address"},
@@ -16,7 +38,6 @@ std::string freePlan(std::string edge) {
       {"type":"button","action":"Web.Reload"},
       {"type":"button","action":"Web.Stop"},
       {"type":"button","action":"Web.Forward"}]})";
-}
 const std::string prefab = R"({"tab":"tabA","ref":"app/orbit/NavigationBar@1.0.0","variant":"compact"})";
 
 void contracts() {
@@ -24,7 +45,9 @@ void contracts() {
     std::string error;
     assert(!schema('A').empty() && !schema('B').empty() && schema('C').empty());
     assert(compileControls('A',freePlan("left"),plan,error));
-    assert(plan.order[1] == Part::Address);
+    assert(plan.custom && placeControls(plan,700,480,false)[Part::Page].x==210);
+    for (char mode : {'A','B','C','S'})
+        assert(!compileControls(mode,oldToolbar,plan,error));
     assert(!compileControls('B',freePlan("top"),plan,error));
     assert(!compileControls('A',prefab,plan,error));
     assert(!compileControls('C',prefab,plan,error));
@@ -32,21 +55,26 @@ void contracts() {
     assert(!compileControls('B',R"({"tab":"tabB","ref":"app/orbit/NavigationBar@1.0.0","variant":"compact"})",
                             plan,error));
     assert(!compileControls('B',prefab.substr(0,prefab.size()-1)+R"(,"tab":"tabA"})",plan,error));
-    auto invalid = freePlan("top");
-    invalid.replace(invalid.find("Web.Forward"),11,"Web.Back");
-    assert(!compileControls('A',invalid,plan,error) && error == "duplicate_route");
-    invalid = freePlan("top");
-    invalid.replace(invalid.find("source\":\"address"),16,"source\":\"private");
-    assert(!compileControls('A',invalid,plan,error));
-    assert(plan.edge == Edge::Left);
+    auto invalid = freeScene("top");
+    invalid["nodes"].back()["bind"]="tabA.back";
+    assert(!compileControls('A',invalid.dump(),plan,error) && error == "duplicate_route");
+    invalid = freeScene("top");
+    invalid["nodes"][2]["source"]="private";
+    assert(!compileControls('A',invalid.dump(),plan,error));
+    invalid = freeScene("top");
+    invalid["nodes"].erase(1);
+    assert(!compileControls('A',invalid.dump(),plan,error) && error=="missing_input");
+    // Rejected replacements must not change the previously usable scene.
+    assert(placeControls(plan,700,480,false)[Part::Page].x==210);
     for (const auto* edge : {"top","bottom","left","right"}) {
         assert(compileControls('A',freePlan(edge),plan,error));
         for (bool busy : {false,true}) {
             auto layout = placeControls(plan,700,480,busy);
-            for (auto part : plan.order) {
+            for (auto part : {Part::Back,Part::Forward,Part::Address,Part::Go,Part::Reload,Part::Stop}) {
                 auto r = layout[part];
                 if (part == (busy ? Part::Reload : Part::Stop)) { assert(!r.w); continue; }
                 assert(r.x >= 0 && r.y >= 0 && r.w >= 32 && r.h >= 32);
+                if (part == Part::Address) assert(r.w>=180);
                 assert(r.x+r.w <= 700 && r.y+r.h <= 480);
                 assert(layout.hit(r.cx(),r.cy()) == part);
             }
@@ -55,24 +83,30 @@ void contracts() {
 }
 
 void partialPlan() {
-    auto decl = freePlan("bottom");
-    decl.erase(decl.find(",\n      {\"type\":\"button\",\"action\":\"Web.Reload"));
-    decl += "]}";
+    auto decl = freeScene("bottom");
+    auto& nodes = decl["nodes"];
+    const auto stop=nodes[5], forward=nodes[6];
+    nodes.erase(nodes.begin()+4,nodes.end());
     Browser browser;
     std::string error;
     int calls = 0;
     browser.command = [&](const auto&,const auto&){++calls;};
-    assert(browser.configure('A',decl,error));
+    assert(browser.configure('A',decl.dump(),error));
     browser.resize(700,480);
     assert(browser.pageRect().y == 0 && browser.pageRect().h == 424);
     browser.state({"http://127.0.0.1:8777/",{},false,true,true});
     browser.input({Input::KeyDown,0,0,106,4}); // No Forward
     browser.input({Input::KeyDown,0,0,63}); // No Reload
     assert(calls==0);
-    auto extra = decl.substr(0,decl.size()-2) + R"(,{"type":"button","action":"Web.Stop"}]})";
-    assert(!browser.configure('A',extra,error) && error=="incomplete_pair");
-    extra = decl.substr(0,decl.size()-2) + R"(,{"type":"button","action":"Web.Forward"}]})";
-    assert(browser.configure('A',extra,error));
+    // Stop is independently available while busy. Its slot may only be
+    // shared with a mutually exclusive control.
+    nodes.push_back(stop);
+    assert(browser.configure('A',decl.dump(),error));
+    nodes.push_back(freeScene("bottom")["nodes"][4]);
+    nodes.back()["visible_when"]="busy";
+    assert(!browser.configure('A',decl.dump(),error) && error=="node_overlap");
+    nodes.back()=forward;
+    assert(browser.configure('A',decl.dump(),error));
     browser.input({Input::KeyDown,0,0,106,4});
     assert(calls==1);
 }
@@ -272,6 +306,61 @@ void customViewport(Raster& r) {
     browser.draw(r,bounds);
     assert(std::count(r.pixels.begin(),r.pixels.end(),0x111111)==r.W*r.H-16);
     r.clip = {0,0,r.W,r.H};
+}
+
+// Use the same public scene as the integration guide, with a live frame.
+// A press that spans a state change must not turn Reload into Stop.
+void mixedControls() {
+    const auto layout=R"({"version":"0.3","width":116,"height":66,"nodes":[
+        {"type":"surface","bind":"tabA.page","x":0,"y":0,"w":116,"h":57},
+        {"type":"prefab","ref":"app/orbit/AddressField@1.0.0","variant":"compact","x":0,"y":57,"w":116,"h":9},
+        {"type":"button","bind":"tabA.back","x":3,"y":46,"w":8,"h":8,"overlay":true,
+         "style":{"tone":"blue","shape":"round","variant":"filled"}},
+        {"type":"button","bind":"tabA.reload","x":105,"y":46,"w":8,"h":8,"overlay":true,"visible_when":"idle"},
+        {"type":"button","bind":"tabA.stop","x":105,"y":46,"w":8,"h":8,"overlay":true,"visible_when":"busy"}
+    ]})";
+    Browser browser;
+    std::string error;
+    std::vector<std::string> actions;
+    browser.command=[&](const auto& action,const auto&){actions.push_back(action);};
+    int downs=0;
+    browser.pageInput=[&](const auto& input){if(input.type==Input::Down)++downs;};
+    browser.resize(928,528);
+    assert(browser.configure('A',layout,error,true));
+    State state{"https://example.org/",{},false,true};
+    browser.state(state);
+    std::vector<uint32_t> page(928*456,0xffffff);
+    browser.frame(page.data(),928,456);
+    assert(browser.hasFrame()&&browser.visibility().at("idle")&&!browser.visibility().at("busy"));
+    auto click=[&](int x,int y){
+        browser.input({Input::Down,x,y});
+        browser.input({Input::Up,x,y});
+    };
+    click(24,368); // Transparent corner.
+    assert(downs==1&&actions.empty());
+    click(56,400);
+    assert(downs==1&&actions==std::vector<std::string>{"back"});
+    browser.input({Input::Down,872,400});
+    state.busy=true;
+    browser.state(state);
+    browser.input({Input::Up,872,400});
+    assert(actions.size()==1&&browser.visibility().at("busy")&&!browser.visibility().at("idle"));
+    click(872,400);
+    click(872,400);
+    assert(actions.size()==2&&actions.back()=="stop");
+    state.busy=false;
+    browser.state(state);
+    click(872,400);
+    assert(downs==1&&actions.size()==3&&actions.back()=="reload");
+    auto changed=native::Json::parse(layout);
+    changed["nodes"][0]["y"]=9;
+    changed["nodes"][1]["y"]=0;
+    assert(browser.configure('A',changed.dump(),error,true));
+    assert(browser.hasFrame()&&actions.size()==3);
+    click(300,36);
+    assert(downs==1&&actions.size()==3);
+    click(300,496);
+    assert(downs==2&&actions.size()==3);
 }
 
 void exercise(char mode, const std::string& decl, Raster& r, const char* preview) {
@@ -577,5 +666,6 @@ int main(int argc, char** argv) {
     webControls('B',prefab,r,argc > 6 ? argv[6] : nullptr);
     failedNavigation(r);
     customViewport(r);
+    mixedControls();
     std::puts("Orbit control contracts, private address editing, rendering and input passed.");
 }

@@ -524,7 +524,7 @@ public:
                     reply["role"]!="tool" || !reply.contains("tool_call_id") ||
                     reply["tool_call_id"]!=id) return false;
                 const auto& name=call["function"]["name"].get_ref<const Text&>();
-                if (restricted() && (name.rfind("canvas_",0)==0 || name=="orbit_layout")) return false;
+                if (restricted() && name.rfind("canvas_",0)==0) return false;
             }
         }
         firstSend=false;

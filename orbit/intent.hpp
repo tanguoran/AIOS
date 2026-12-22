@@ -8,7 +8,7 @@ struct WebIntent {
     enum Target { None, Literal, Homepage };
     Target target=None;
     std::string address;
-    std::string prepare(std::string& user,bool publicWeb=true);
+    std::string prepare(std::string& user,bool publicWeb=true,char mode=0);
     bool bindHostname(const std::string& hostname);
     std::string contract(char mode,bool bound) const;
     struct Plan { std::string ui,url; };

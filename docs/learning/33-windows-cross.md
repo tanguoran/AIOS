@@ -31,14 +31,15 @@
 
 **让 AI 打开网页**。已完成一键配置并构建 Orbit 时，双击 **AIOS.cmd** 或 **AIOS-DeepSeek.cmd** 使用与 Mac 日常机对应的 WA。等云端启用，按 / 后输入 `open www.kernel.org in orbit` 并回车。AI 入口先显示画布，收到请求后才会布置控件和导航。用户主动提问可能计费。未配置云端时 **AIOS.cmd** 继续启动基础离线画布。显式 `.\AIOS.cmd run --base --deepseek` 可继续在原基础盘上使用云端。
 
-**让 AI 设计 Orbit 界面**　用 **AIOS.cmd** 进入 WA，保持 Orbit 可见，按 / 依次单独输入下列问题。首次可直接从空白页开始。网页导航需要单独授权，重排不会刷新网页。B/WB 仅支持普通和紧凑预制变体。详见[能力边界与回归](34-orbit-viewport.md)。
+**让 AI 设计 Orbit 界面**　用 **AIOS.cmd** 进入 WA，保持 Orbit 可见，按 / 依次单独输入下列问题。首次可直接从空白页开始。网页导航需要单独授权，重排不会刷新网页。B/WB 可以自由放置预绑定的页面、地址栏或导航栏，也能加装饰和分组。详见[原生 Canvas 和验收](35-native-canvas.md)。
 
 1. 请把 Orbit 的地址栏放到底部，后退和刷新做成左侧独立的蓝色圆按钮，尽量把空间留给网页。
 2. 只把左侧按钮改为青色方形，其他位置保持不变。
 3. 只保留网页，隐藏所有导航控件。
 4. 恢复 Orbit 的紧凑导航预制件。
+5. 使用地址栏预制件，在网页左下角悬浮一个圆形后退按钮，右下角放刷新按钮。
 
-调试时看 `ai orbit status`。核对 `layout`、`order`、`bound` 和 `displayed`，并确认重排没有增加 `actions` 或更换 `document`。常规模式的纯布局请求只开放一次 `orbit_layout`，模型收到提交结果和已显示的实际状态后再作答。网页可能因可用宽度改变而自行重新排版。
+调试时看 `ai orbit status`。核对 `layout`、`order`、`bound` 和 `displayed`，并确认重排没有增加 `actions` 或更换 `document`。常规模式的纯布局请求通过 `canvas_layout` 提交，可在失败时修正，最多提交成功一次，模型收到提交结果和已显示的实际状态后再作答。网页可能因可用宽度改变而自行重新排版。
 
 | 用途 | 在项目根目录运行 |
 | --- | --- |
@@ -57,14 +58,14 @@
 
 以上命令中的 `all` 可换为 `x86_64` 或 `aarch64`。新电脑先运行 `.\AIOS.cmd setup`。基础版与 Orbit 各有独立的构建和发布入口。先执行 `build all` 可同时保留显式离线入口。日常启动读取当前镜像，更新时待旧窗口正常关机再重开。Orbit 使用 `out/cross/state/<架构>/orbit/<模式>/objects.img`，外置控件用 `WA-scene`。初次进入新模式会看到空的对象盘，原盘仍在 `out/cross/state/<架构>/objects.img`，用 `.\AIOS.cmd run` 返回。两台电脑不交换对象盘、浏览数据或密钥。
 
-W 和 C 都由独立 Orbit 客户端提供手动界面。WA、WB 和对应的本地模式 A、B 通过 Canvas 接入，A 可自由组合窗内页面与导航控件或使用预制件，B 选预绑定变体。仅 WA 可加 `--scene` 做单页外置控件实验。C、A、B 的浏览服务只能访问隔离的来宾测试站。W、WA、WB 通过来宾代理访问公网。使用 `--terminal` 时输入 `ai orbit status` 查看服务状态，自动密钥通道与调试或终端参数互斥。
+W 和 C 都由独立 Orbit 客户端提供手动界面。WA、WB 和对应的本地模式 A、B 通过 Canvas 接入，A 可自由组合页面、导航控件和预制件，B 可安排预绑定组件和装饰。三种模式共用 Canvas 绘制与输入。仅 WA 可加 `--scene` 做单页外置控件实验。C、A、B 的浏览服务只能访问隔离的来宾测试站。W、WA、WB 通过来宾代理访问公网。使用 `--terminal` 时输入 `ai orbit status` 查看服务状态，自动密钥通道与调试或终端参数互斥。
 
 外置控件实验 `--scene` 默认使用 Mac 验收分辨率 1280×800。可单独指定 `--resolution`，最小窗口 72×48 VU 的内容需放入 1280×800 的共享表面。常规模式继续沿用已保存的分辨率。
 
 ### Orbit 构建与验证
 
 1. 项目便携 Python 读取 `tools/cross/orbit-amd64.lock` 和 `orbit-arm64.lock`。软件包来自 Debian 官方 HTTPS 索引，按固定 SHA-256 校验。两个架构共用缓存，锁定 WPE WebKit 2.54.5-1。首轮核对了索引摘要，未独立验证 OpenPGP 签名。若 Debian 滚动仓库已移除某一版本，恢复与锁中摘要一致的归档或重新审核依赖。禁止跳过校验。
-2. `orbit_compile.py` 用 Zig 和 musl 构建静态 Core、画布、Orbit、启动器、测试站和代理。`orbit_root.py` 提取开发头文件与库，`orbit_web.py` 编译 glibc 版 `web-runtime`，检查 ELF 目标及加载器。Windows 和 Mac 共用 `orbit/` 中的浏览、输入、布局、授权和 WebKit 源码。
+2. `orbit_compile.py` 用 Zig 和 musl 构建静态 Core、画布、Orbit、启动器、测试站和代理。`orbit_root.py` 提取开发头文件与库，`orbit_web.py` 编译 glibc 版 `web-runtime`，检查 ELF 目标及加载器。Windows 和 Mac 共用 `src/native_*` 的场景、输入和绘制，以及 `orbit/` 的浏览、端口和 WebKit 源码。
 3. `orbit_disk.py` 在临时 QEMU 中格式化新建的 1 GiB 空白文件，由相应架构来宾解包、创建 Linux 链接并生成 GLib schema 缓存。只读卷含 GStreamer 核心插件和 34 个媒体插件。启动时对象盘为 vda，只读 ORBITWEB 为 vdb。使用 2 个虚拟 CPU、3 GiB 来宾内存及 VirtIO Sound 单路播放。WebKit 运行在独立的用户、网络和挂载环境中，只暴露播放设备。未配置麦克风和摄像头。
 4. 离线回归在临时对象盘启动同一套程序，用 QMP 操作指针键盘并核对帧缓冲、沙箱和退出状态。媒体测试只在临时 initramfs 加入测试站。公网测试在内存中比较网页像素。另用 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/test_deepseek_vm.py --orbit WA` 验证随机值握手、无自动导航和清除。真实模型、实际扬声器听感和 Mac UTM 分开验收。
 

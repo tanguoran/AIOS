@@ -14,8 +14,10 @@ int main(){
         return turn.accept(choice,"请打开百科",0,intent,plan,grant);
     };
     assert(turn.prompt().find("orbit_open")==std::string::npos);
+    assert(turn.prompt().find("canvas_layout")==std::string::npos);
     assert(!decide({{"action","canvas"}}));
     assert(!decide({{"action","inspect"}}));
+    assert(!decide({{"action","canvas_layout"}}));
     assert(!decide({{"action","orbit_layout"}}));
     assert(!decide({{"action","answer"},{"targets",{"d4_1"}}}));
     assert(!decide({{"action","retrieve"},{"query","  "}}));
@@ -59,14 +61,41 @@ int main(){
     turn={};
     turn.deciding=turn.canvas=true;
     turn.layout=true;
-    assert(turn.prompt().find("Orbit's internal UI")!=std::string::npos);
+    const auto offered=turn;
+    Json window={{"title","Sample"},{"protected",true},{"layout_provider","Sample"}};
+    projection["board"]["windows"]=Json::array({window});
+    turn.bind(projection);
+    assert(turn.prompt().find("{\"action\":\"canvas_layout\"}")!=std::string::npos);
+    assert(turn.prompt().find("layout_provider")!=std::string::npos);
+    assert(turn.prompt().find("Orbit")==std::string::npos&&turn.prompt().find("tabA")==std::string::npos);
+    assert(!decide({{"action","orbit_layout"}}));
+    assert(!decide({{"action","canvas_layout"},{"open","targetA"}}));
+    assert(!decide({{"action","canvas_layout"},{"targets",{"Sample"}}}));
+    assert(decide({{"action","canvas_layout"}})&&turn.action=="canvas_layout");
+    turn=offered;
     turn.prefabOnly=true;
-    assert(turn.prompt().find("normal or compact navigation prefab")!=std::string::npos);
-    assert(turn.prompt().find("Orbit's internal UI")==std::string::npos);
-    turn.prefabOnly=false;
+    turn.bind(projection);
+    assert(turn.prompt().find("Only the offered prefabs")!=std::string::npos);
+    assert(turn.prompt().find("optional prefabs")==std::string::npos);
+    assert(decide({{"action","canvas_layout"}}));
+    // A title alone cannot grant layout. There must be one unambiguous
+    // provider on the current, fully projected frame.
+    for(const std::string hidden:{"absent","duplicate","partial","pending"}){
+        turn=offered;
+        auto filtered=projection;
+        auto& state=filtered["board"];
+        if(hidden=="absent")state["windows"][0].erase("layout_provider");
+        if(hidden=="duplicate")state["windows"].push_back(window);
+        if(hidden=="partial")state["complete"]=false;
+        if(hidden=="pending")state["frame_ready"]=false;
+        turn.bind(filtered);
+        assert(!turn.layout&&turn.prompt().find("canvas_layout")==std::string::npos);
+        assert(!decide({{"action","canvas_layout"}}));
+    }
+    turn=offered;
     assert(!turn.correctFormat({{"action","dismiss"},{"targets",{"forged"}}}));
     assert(turn.correctFormat({{"action","canvas"},{"extra","no"}}));
-    assert(!turn.correctFormat({{"action","canvas"}})&&!decide({{"action","orbit_layout"}}));
+    assert(!turn.correctFormat({{"action","canvas"}})&&!decide({{"action","canvas_layout"}}));
     turn.maxBatch=2;
     turn.candidates={{"d1",{11,1,1}},{"d2",{12,2,2}}};
     assert(!decide({{"action","canvas"},{"relation","update"}}));
@@ -87,6 +116,12 @@ int main(){
     AgentKnowledge index;
     index.capabilities(false,false,false,"");
     assert(index.search({"canvas clock"})["results"].empty());
+    assert(index.search({"layout"})["results"].empty());
+    AgentKnowledge layout;
+    layout.capabilities(true,false,true,"");
+    const auto evidence=layout.search({"layout"});
+    assert(evidence.at("results").size()==1&&evidence.at("results")[0]["source"]=="canvas.layout");
+    assert(evidence.dump().find("canvas_layout")!=std::string::npos&&evidence.dump().find("Orbit")==std::string::npos);
     index.capabilities(true,true,false,"");
     index.add("board.window.1",42,"Clock 时钟");
     auto result=index.search({"时钟 clock"});

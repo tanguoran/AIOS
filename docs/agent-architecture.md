@@ -1,6 +1,6 @@
 # AIOS 当前架构与故障定位
 
-2026-12-22 · Windows 原生 QEMU · x86-64 / ARM64 · 自适应会话 · Orbit WA
+2026-12-22 · Windows 原生 QEMU · x86-64 / ARM64 · 自适应会话 · Orbit A / B / C 与公网配置
 
 这两张图按当前源码绘制。第一张看进程和数据归属，第二张看一条命令从提出到验证的过程。长期的 L0–L6 分层见[系统架构](architecture.md)。
 
@@ -23,12 +23,17 @@ flowchart TB
             Chat <--> Worker["IInferenceBackend · HTTPS 工作线程"]
             Chat <--> Canvas["Canvas · 试绘、事务、命中区"]
             Session <--> Canvas
-            Chat <--> Bridge["Orbit Bridge · 场景与导航分开授权"]
-            Bridge --> Layout["Canvas 0.3 局部几何与样式校验"]
-            Layout --> Browser["Orbit Browser · 控件绘制与输入"]
-            Browser <--> Surface["Orbit Host · 窗框、合成与命中"]
+            Chat <-->|"canvas_layout"| Provider["原生应用接口 · 当前窗口与公开目录"]
+            Provider <--> Bridge["Orbit 适配器 · 端口、预制件与业务状态"]
+            Chat <-->|"orbit_open"| Bridge
+            Bridge --> Layout["Canvas 0.3 · 类型、来源、投影、绑定计划"]
+            Layout --> Instance["Canvas 实例 · 草稿、焦点、命中、绘制"]
+            Instance <-->|"动作与状态"| Browser["Orbit 浏览会话 · 导航与文档"]
+            Instance <--> Surface["Canvas 窗框合成 · App Surface"]
             Surface --> Canvas
         end
+        Private["C / W 独立客户端 · 私有预绑定和同一 Canvas 运行时"] -->|"App Surface 整窗"| Surface
+        Private <-->|"私有会话"| Web
         Canvas --> FB["fbdev · 写帧结果"]
         FB --> Context
         Chat -->|"单独授权的状态查询"| Core["aios-core · 能力与对象服务"]
@@ -63,7 +68,7 @@ flowchart TD
     C -->|"可选草稿"| Draft["只读试排 · 字宽、换行和超出高度"]
     Draft -->|"尺寸反馈"| C
     V -->|"dismiss"| B["模型提交整组关闭引用"]
-    V -->|"orbit_layout / orbit_open"| O["模型给出控件结构或受限站点计划"]
+    V -->|"canvas_layout / orbit_open"| O["模型给出控件结构或受限站点计划"]
     C -->|"正式提交"| G{"OS 重新校验实际参数与当前状态"}
     B --> G
     O --> G
@@ -73,7 +78,7 @@ flowchart TD
     T -->|"画布与浏览器界面"| M["最新投影和工具回执 · 模型收尾"]
     T -->|"独立导航请求"| N["Orbit 系统状态"]
     E -->|"画布参数可修复 · 最多三次自动改稿"| C
-    E -->|"Orbit 布局校验失败 · 未授权导航且未提交"| O
+    E -->|"应用布局校验失败 · 未授权导航且未提交"| O
     E -->|"新建普通卡片仍未能提交"| Q["无工具云端正文 · 保留未提交状态"]
     E -->|"已无修改权限"| Display
     Q --> Display
@@ -96,7 +101,7 @@ flowchart TD
 | [空间与试排](../src/ai_tools.cpp) | 根据 `board.fit` 选择呈现方式，按需给 `canvas_inspect` 提供 `draft` | [排版器](../src/layout_planner.hpp) 求出不挪动旧窗口的可用宽高组合。使用实际字体测量每段换行后的高度。试排没有写权限 |
 | [编辑](../src/presentation_plan.hpp) | 选目标、布局、内容、图元和绑定 | 核对临时节点编号与根窗口所属关系。试绘通过才提交。实际渲染要求由计划字段决定 |
 | [关闭](../src/board_dismissal.hpp) | 选一个或多个完整原生窗口 | 一次原子提交，核对场景、显示帧及命中区。只丢弃未保存视图，不删除已存对象 |
-| [Orbit 界面](learning/34-orbit-viewport.md) | 在 A 中决定页面、输入、按钮与装饰的局部几何和样式，也可选预制件。B 只选预制变体 | 校验端口、最小尺寸、相交和冻结的会话。重排不触发导航。原生输入与网页表面共用投影 |
+| [原生应用 UI](learning/35-native-canvas.md) | A 组合端口、预制件、图元与条件控件，B 安排预绑定组件和装饰，C 保留私有整窗 | Canvas 统一校验、命中、编辑和绘制。Core 核验授权和操作，重排不触发导航 |
 | [网页](../orbit/bridge.cpp) | 请求访问用户明确指定的站点 | 字面地址替换为 targetA，具名站点锁定域名。首次绑定先校验布局再申请导航。重试不能更换目标或重放导航 |
 | [结果](../src/result_verification.hpp) | 解释工具结果，写给用户的答复 | 区分尝试、成功提交和已写帧。中断或协议出错时显示系统状态，避免凭文字宣称成功 |
 

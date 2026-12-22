@@ -64,6 +64,7 @@ int main(){
     const auto board=PresentationPlan::boardPrompt();
     assert(board.find("board.windows")!=std::string::npos&&board.find("frame_ready")!=std::string::npos);
     assert(board.find("canvas_apply")==std::string::npos);
+    assert(board.find("Orbit")==std::string::npos&&board.find("application surfaces")!=std::string::npos);
     for(const auto& name:PresentationPlan::goals()){
         assert(decide({{"action","canvas"},{"goal",name}}));
         const auto g=plan.goal();

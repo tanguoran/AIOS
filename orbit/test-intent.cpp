@@ -1,5 +1,6 @@
 #include "controls.hpp"
 #include "intent.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 
@@ -8,7 +9,12 @@ using orbit::WebIntent;
 using std::string;
 
 // Host parser fixtures only. Never send these declarations to a guest or model.
-const string freeUI = R"({"tab":"tabA","layout":"left","controls":[
+const string freeUI = R"({"version":"0.3","width":100,"height":60,"nodes":[
+    {"type":"text_input","bind":"tabA.address","x":1,"y":1,"w":28,"h":6},
+    {"type":"button","bind":"tabA.back","x":1,"y":9,"w":12,"h":6},
+    {"type":"button","bind":"tabA.go","x":17,"y":9,"w":12,"h":6},
+    {"type":"surface","bind":"tabA.page","x":30,"y":0,"w":70,"h":60}]})";
+const string oldToolbar = R"({"tab":"tabA","layout":"left","controls":[
     {"type":"text_input","id":"address","submit":"Web.Navigate"},
     {"type":"button","action":"Web.Back"},
     {"type":"button","action":"Web.Navigate","source":"address"},
@@ -37,8 +43,13 @@ void checkUI(const WebIntent& request, char mode, const string& ui, bool allowed
     assert(error.empty() == allowed);
     if (allowed) {
         assert(plan.url == request.address);
-        if (mode == 'A') assert(controls.edge == orbit::Edge::Left);
-        if (mode == 'B') assert(controls.compact);
+        const auto items=controls.plan.project(orbit::catalog(),700,480,{"idle"});
+        const auto surface=std::find_if(items.begin(),items.end(),[](const auto& item) {
+            return item.id=="tabA.page";
+        });
+        assert(surface!=items.end());
+        if (mode == 'A') assert(controls.custom && surface->box.x==210 && surface->box.w==490);
+        if (mode == 'B') assert(controls.prefab && surface->box.y==48 && surface->box.h==432);
     }
 }
 
@@ -58,12 +69,18 @@ void explicitSite() {
     checkUI(request, 'B', prefabUI, true);
     checkUI(request, 'A', prefabUI, false);
     checkUI(request, 'B', freeUI, false);
+    checkUI(request, 'A', oldToolbar, false);
+    checkUI(request, 'B', oldToolbar, false);
     checkUI(request, 'B', prefabUI.substr(0, prefabUI.size()-1) + R"(,"events":{}})", false);
     checkUI(request, 'B', prefabUI.substr(0, prefabUI.size()-1) + R"(,"url":"https://example.org/"})", false);
     auto privateSource = freeUI;
-    const string field = R"("source":"address")";
-    privateSource.replace(privateSource.find(field), field.size(), R"("source":"cookie")");
+    const string field = R"("bind":"tabA.address")";
+    privateSource.replace(privateSource.find(field), field.size(), R"("bind":"tabA.cookie")");
     checkUI(request, 'A', privateSource, false);
+    const auto go=freeUI.find(R"("bind":"tabA.go")");
+    auto overridden=freeUI;
+    overridden.insert(go,R"("source":"cookie",)");
+    checkUI(request, 'A', overridden, false);
     checkUI(request, 'A', freeUI.substr(0, freeUI.size()-1) + R"(,"script":"run"})", false);
 
     for (auto bad : {R"("targetB")", R"("targetA/path")", R"("https://example.org/")",
@@ -75,11 +92,26 @@ void explicitSite() {
     reject(request, R"({"ui":null,"open":null,"\u006fpen":"targetA"})");
     reject(request, R"({"ui":null,"open":"targetA","script":"run"})");
     reject(request, R"({"ui":{"tab":"tabA","tab":"tabA"},"open":"targetA"})");
-    reject(request, R"({"ui":{"controls":[{"type":"button","type":"surface"}]},"open":"targetA"})");
+    reject(request, R"({"ui":{"version":"0.3","nodes":[{"type":"button","type":"surface"}]},"open":"targetA"})",false);
     reject(request, envelope("null", alias) + "{}");
     reject(request, envelope("null", alias) + string(1, '\0'));
     reject(request, string(4097, ' '));
-    reject(request, envelope("null", alias), false);
+    WebIntent::Plan rejected;
+    assert(request.validate(envelope("null",alias),false,rejected)=="missing_initial_ui");
+    assert(rejected.ui.empty()&&rejected.url.empty());
+    assert(request.validate(envelope("null","null"),false,rejected)=="no_plan");
+    assert(request.validate(envelope("null",R"("targetB")"),false,rejected)=="unapproved_target");
+    string layout="Use app/orbit/NavigationBar@1.0.0 or tabA.address with tabA.go.";
+    auto original=layout;
+    assert(request.prepare(layout,true,'A').empty()&&layout==original&&request.address.empty());
+    layout="Use app/orbit/Page@1.0.0 with https://example.org/hidden";
+    assert(request.prepare(layout,true,'B').empty()&&layout=="Use app/orbit/Page@1.0.0 with targetA");
+    layout="tabA.address";
+    assert(request.prepare(layout,true,'B').empty()&&layout=="targetA");
+    layout="tabA.address/private";
+    assert(request.prepare(layout,true,'A').empty()&&layout=="targetA");
+    layout="app/orbit/Page@1.0.0/unlisted";
+    assert(!request.prepare(layout,true,'A').empty());
 }
 
 void firstCustomBinding() {
@@ -103,7 +135,7 @@ void firstCustomBinding() {
         string error;
         assert(orbit::compileControls('A',result.ui,plan,error));
         assert(plan.custom==(declaration==ui) && plan.prefab==(declaration==prefab));
-        assert(!orbit::compileControls('B',result.ui,plan,error));
+        assert(orbit::compileControls('B',result.ui,plan,error)==(declaration==prefab));
         assert(!orbit::compileControls('S',result.ui,plan,error));
         reject(request,envelope(declaration,alias));  // Already bound.
         reject(request,envelope(declaration,R"("example.org")"),false);
@@ -230,7 +262,7 @@ void sceneBinding() {
 }
 
 void toolbarEdits() {
-    // orbit_layout receives the raw UI object, never a navigation envelope.
+    // A layout operation receives the raw UI object, never a navigation envelope.
     for (char mode : {'A', 'B'}) {
         const auto& ui = mode == 'A' ? freeUI : prefabUI;
         orbit::Controls plan;

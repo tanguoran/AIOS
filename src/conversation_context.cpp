@@ -240,6 +240,25 @@ static Json creationBudget(const demo::UI& ui,Assistance a){
             {"title_cjk",perLine("heading")},{"body_cjk_per_row",perLine("")},{"body_rows",rows}};
 }
 
+void Conversation::projectLayout(Json& window)const{
+    const auto* target=canvas::native::provider();
+    if(!target)return;
+    // This is the public composition the provider compiled. Never copy live
+    // editor values, application contents or the model's raw request bytes.
+    window["layout_provider"]=target->name();
+    window["toolbar"]=target->arrangement();
+    window["controls_displayed"]=target->presented();
+    const auto conditions=target->visibility();
+    if(!conditions.empty())window["visibility"]=conditions;
+    const auto viewport=target->viewport();
+    if(viewport.w>0&&viewport.h>0)window["viewport_vu"]={viewport.w,viewport.h};
+    const auto scene=target->scene();
+    if(!scene.empty()){
+        auto declaration=parseArguments(scene);
+        if(declaration.is_object())window["scene"]=std::move(declaration);
+    }
+}
+
 Json Conversation::boardState(){
     const bool ready=boardReady();
     Json state={{"frame_ready",ready},{"complete",ready},{"windows",Json::array()}};
@@ -256,24 +275,13 @@ Json Conversation::boardState(){
     }
 #ifdef AIOS_ORBIT
     if(ui.appHost){
-        if(orbit::bridgeDiscover()){
+        if(const auto* app=canvas::native::provider();app&&app->discover()){
             const auto window=ui.appHost->window();
             const auto b=window.bounds;
             if(window.state=="visible"){
-                Json browser={{"role","browser"},{"title","Orbit"},{"bounds",{b.x,b.y,b.w,b.h}},
+                Json browser={{"role",app->role()},{"title",app->name()},{"bounds",{b.x,b.y,b.w,b.h}},
                               {"protected",true}};
-                if(orbit::layoutMode()&&(orbitLayout||orbit::bridgeReady())){
-                    browser["toolbar"]=orbit::layoutName();
-                    browser["controls_displayed"]=orbit::layoutPresented();
-                }
-                if(orbit::layoutMode()=='A'){
-                    const auto viewport=orbit::layoutViewport();
-                    if(viewport.w&&viewport.h)browser["viewport_vu"]={viewport.w,viewport.h};
-                    // Only canonical, compiled enums and geometry, never input
-                    // values, raw tool bytes, history, page contents or URLs.
-                    const auto scene=orbit::layoutScene();
-                    if(!scene.empty())browser["scene"]=parseArguments(scene,4096);
-                }
+                projectLayout(browser);
                 windows.push_back(std::move(browser));
             }else if(window.state=="pending")state["complete"]=false;
             else state["orbit"]=window.state;
@@ -520,8 +528,9 @@ Json Conversation::snapshot(bool full){
 #ifdef AIOS_ORBIT
     // The local window exists independently of the model's right to discover
     // it. Autonomous C/W clients and private browser contents stay local.
-    if(ui.appHost&&context.shared()&&context.canvasAllowed()&&orbit::bridgeDiscover())
-        data["browser"]=browserWindow();
+    const auto* app=canvas::native::provider();
+    if(ui.appHost&&context.shared()&&context.canvasAllowed()&&app&&app->discover())
+        data[app->role()]=browserWindow();
 #endif
     data["views"]=Json::array();
     const auto& local=assistance.layout;
@@ -601,11 +610,16 @@ bool Conversation::prepareRequest(long long now){
         agent.candidates.clear();
         agent.canvas=!s.quiet&&!s.dismissed&&!s.runtime.suppressed()&&context.canvasAllowed()&&boardReady();
         agent.maxBatch=s.runtime.discover().maxOps;
+        const bool canPlan=agent.canvas&&!granted&&!recovery.verify;
+        auto* target=canPlan?canvas::native::provider():nullptr;
+        layoutOffer=target&&target->available()?target:nullptr;
+        agent.layout=layoutOffer!=nullptr;
+        agent.prefabOnly=layoutOffer&&layoutOffer->prefabOnly();
 #ifdef AIOS_ORBIT
-        const bool browser=agent.canvas&&!granted&&!recovery.verify;
-        agent.navigation=browser?orbit::availableNavigation():string{};
-        agent.layout=browser&&orbit::offerLayout();
-        agent.prefabOnly=agent.layout&&orbit::layoutMode()=='B';
+        agent.navigation=canPlan?orbit::availableNavigation():string{};
+        // A registered layout provider owns initial setup as well as edits.
+        // The separate navigation plan is still available for an actual visit.
+        if(target&&agent.navigation=="setup")agent.navigation.clear();
 #endif
     }
     const bool visual=agent.deciding?agent.canvas:mode==Presentation::Compose&&!request.jsonMode&&!dismissal.requested;
@@ -620,12 +634,15 @@ bool Conversation::prepareRequest(long long now){
         if(visual&&board.is_object()&&board.value("frame_ready",false)&&assistance.layout.shareGeometry&&
            !assistance.precise&&!recovery.commits)board["fit"]=creationBudget(ui,assistance);
 #ifdef AIOS_ORBIT
-        if(orbitPlan||orbitLayout){
-            if(orbitPlan)board=boardState();
+        if(orbitPlan){
+            board=boardState();
             for(auto& window:board["windows"])
                 if(window.at("role")!="browser")window.erase("title");
         }
 #endif
+        if(agent.action=="canvas_layout")
+            for(auto& window:board["windows"])
+                if(!window.contains("layout_provider"))window.erase("title");
     }
     auto projection=context.prepare(snapshot(visual&&context.shared()),phase,now,visual,board);
     if(agent.deciding){
@@ -657,7 +674,7 @@ bool Conversation::prepareRequest(long long now){
     if(recovery.revisionReminder&&recovery.revisionPending)
         system+=string(revise)+"The previous proposal failed validation. Use the newest tool receipt "
             "and board to correct it now within the same scope. Submit the revision with "+
-            (agent.action=="orbit_layout"?"orbit_layout":"canvas_apply")+". "
+            (agent.action=="canvas_layout"?"canvas_layout":"canvas_apply")+". "
             "Do not repeat rejected arguments or claim success. Stop if clarification is essential.";
     system+=string(tag)+projection.dump();
     return context.covered();
@@ -672,12 +689,11 @@ void Conversation::retireContext(long long now){
             root=0;
             outcome=!recovery.commits?"rejected":dismissalVerified()?"shown":"unconfirmed";
         }
-#ifdef AIOS_ORBIT
-        // A toolbar receipt can never make a selected native view the
-        // result of this task or confer ownership of it.
-        if(orbitLayout&&recovery.applies)
-            outcome=!recovery.commits?"rejected":orbit::layoutPresented()?"shown":"unconfirmed";
-#endif
+        // An internal layout receipt never confers ownership of a whiteboard root.
+        if(agent.action=="canvas_layout"&&recovery.applies){
+            root=0;
+            outcome=!recovery.commits?"rejected":layoutPresented()?"shown":"unconfirmed";
+        }
         if(layouts.preview){
             outcome="waiting";
             previewTask=context.task();
@@ -689,6 +705,7 @@ void Conversation::retireContext(long long now){
         if(root)previousInput=ui.model.interactionSerial;
     }else if(cancel)dropPreview();
     context.finish(now);
+    layoutOffer=nullptr;
     agent={};
     dismissal={};
     namedWindows.clear();

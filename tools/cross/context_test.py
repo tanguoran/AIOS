@@ -1,4 +1,4 @@
-"""Check actual WA HTTPS requests against a disposable loopback provider."""
+"""Check WA and WB HTTPS requests against a disposable loopback provider."""
 import argparse
 from collections import Counter
 import importlib.util
@@ -88,27 +88,83 @@ ORBIT_UI = {
     "repair": ("Put those controls below the page.", "Moved the controls below the page."),
     "reject": ("Try another arrangement.", "Kept the current arrangement."),
     "page": ("Hide all the controls and keep just the page.", "Only the page remains."),
+    "group": ("Group a status label and icon above the page and float Back over it.",
+              "Added the status group and floating button."),
     "compact": ("Switch to the compact navigation prefab.", "Applied the compact navigation bar."),
 }
 ORBIT_DRAFT = "quartzsmoke"
+NAV_PREFAB = "app/orbit/NavigationBar@1.0.0"
+PAGE_PREFAB = "app/orbit/Page@1.0.0"
+PREFAB_UI = {
+    "embedded": ("Put a compact navigation bar below the page.", "The compact controls are below the page."),
+    "bind": ("Add a separate back button.", "The extra binding was rejected."),
+    "navigate": ("Make the bar more spacious.", "The navigation request was rejected."),
+    "normal": ("Switch to the normal navigation prefab.", "Applied the normal navigation bar."),
+}
+REJECTED_LAYOUTS = {"reject", "bind", "navigate"}
 
 
-def check_layout_schema(schema):
+def check_layout_schema(schema, prefab=False):
     require(set(schema["properties"]) == {"version", "width", "height", "nodes", "background", "ref", "variant"}
             and schema["required"] == ["version"] and schema["additionalProperties"] is False,
-            "Wrong Orbit scene or prefab contract")
+            "Wrong canvas scene or prefab contract")
+    node = schema["properties"]["nodes"]["items"]["properties"]
+    if prefab:
+        raw = json.dumps(schema)
+        require('"bind"' not in raw and "tabA." not in raw and "prefab" in node["type"]["enum"]
+                and not ({"surface", "button", "text_input"} & set(node["type"]["enum"]))
+                and {NAV_PREFAB, PAGE_PREFAB} <= set(node["ref"]["enum"]),
+                "Prefab-only layout exposed private bindings or lost an embedded prefab")
+        return
+    require({"group", "prefab", "ellipse", "text", "line", "surface", "button", "text_input", "panel"}
+            <= set(node["type"]["enum"]) and {"children", "visible_when", "overlay", "bind", "style"} <= node.keys()
+            and "busy" in node["visible_when"]["enum"] and "tabA.address" in node["bind"]["enum"],
+            "Missing general layout features or active provider ports")
 
 
 def orbit_ui_plan(case, overlap=False):
-    if case == "compact":
-        return dict(version="0.3", ref="app/orbit/NavigationBar@1.0.0", variant="compact")
+    if case in ("compact", "normal"):
+        return dict(version="0.3", ref=NAV_PREFAB, variant=case)
+    if case in PREFAB_UI:
+        plan = dict(version="0.3", width=116, height=66, nodes=[
+            dict(type="prefab", ref=NAV_PREFAB, variant="compact", x=0, y=57, w=116, h=9),
+            dict(type="prefab", ref=PAGE_PREFAB, x=0, y=0, w=116, h=57),
+        ])
+        if case == "bind":
+            plan["nodes"][0]["w"] = 100
+            plan["nodes"].append(dict(type="button", bind="tabA.back", x=102, y=58, w=7, h=7))
+        elif case == "navigate":
+            plan["open"] = "targetA"
+        return plan
+    if case == "group":
+        return dict(version="0.3", width=116, height=66, background="ink", nodes=[
+            dict(type="surface", bind="tabA.page", x=0, y=12, w=116, h=54),
+            dict(type="group", x=4, y=1, w=52, h=10, children=[
+                dict(type="ellipse", x=0, y=0, w=9, h=9, visible_when="idle",
+                     style=dict(tone="rose", variant="filled")),
+                dict(type="text", x=10, y=0, w=30, h=8, font=18, text="Ready", style=dict(tone="teal")),
+                dict(type="line", x=10, y=8, w=30, h=1, style=dict(tone="blue")),
+            ]),
+            dict(type="button", bind="tabA.forward", x=17, y=32, w=8, h=8, overlay=True, visible_when="canBack"),
+            dict(type="button", bind="tabA.back", x=5, y=32, w=8, h=8, overlay=True,
+                 style=dict(shape="round", tone="teal", variant="filled")),
+        ])
     if case in ("page", "reject"):
         plan = dict(version="0.3", width=116, height=66, background="ink",
                     nodes=[dict(type="surface", bind="tabA.page", x=0, y=0, w=116, h=66)])
         if case == "reject":
             plan["open"] = "targetA"  # Never a layout grant.
         return plan
-    bar = 57 if case == "repair" else 0
+    if case == "left":
+        return dict(version="0.3", width=116, height=66, background="ink", nodes=[
+            dict(type="surface", bind="tabA.page", x=38, y=0, w=78, h=66),
+            dict(type="panel", x=1, y=0, w=36, h=19, style=dict(tone="teal", variant="filled")),
+            dict(type="text_input", bind="tabA.address", x=2, y=1, w=34, h=7,
+                 style=dict(shape="round", variant="outline")),
+            dict(type="button", bind="tabA.back", x=2, y=10, w=8, h=7),
+            dict(type="button", bind="tabA.go", x=12, y=10, w=24, h=7),
+        ])
+    bar = 57 if case in ("bottom", "repair") else 0
     tone = "blue" if case == "custom" else "teal"
     return dict(version="0.3", width=116, height=66, background="ink", nodes=[
         dict(type="surface", bind="tabA.page", x=0, y=0 if bar else 10, w=116, h=56),
@@ -125,8 +181,16 @@ class OrbitUIHandler(checks.ContextHandler):
     """Keep navigation, layout and read-only questions separate, including during repair."""
     def respond(self, prompt, tools, request):
         wire = str(request).lower()
-        require(not any(s in wire for s in (ORBIT_DRAFT, "example.org", "orbitfixture")),
-                "Orbit draft or literal navigation target escaped the guest")
+        require(not any(s in wire for s in (ORBIT_DRAFT, "example.org", "orbitfixture", "orbit_layout")),
+                "Orbit draft, literal navigation target or obsolete app layout tool escaped the guest")
+        system = request["messages"][0]["content"]
+        if self.server.fixture.prefab:
+            # A malicious tool call may be echoed in its assistant message.
+            # The tool schema, current state and tool receipts cannot reveal ports.
+            require("tabA." not in system and all("tabA." not in t["content"] for t in tools),
+                    "A private prefab port was offered or copied into a receipt")
+        if "[AIOS decision]" in system:
+            require('{"action":"canvas_layout"}' in system, "Layout provider missing from the decision")
         super().respond(prompt, tools, request)
 
     def check_browser(self, ctx, current):
@@ -135,21 +199,24 @@ class OrbitUIHandler(checks.ContextHandler):
         require(board["complete"] and board["frame_ready"] and board["revision"] == 0
                 and len(board["windows"]) == 1, "Unverified Orbit frame or unexpected canvas write")
         browser = board["windows"][0]
-        layout = current if current in ("none", "compact") else "custom"
-        require(browser["role"] == "browser" and browser["title"] == "Orbit" and browser["protected"]
+        layout = current if current in ("none", "compact", "normal") else "custom"
+        require(browser["role"] == "browser" and browser["title"] == browser["layout_provider"] == "Orbit"
+                and browser["protected"]
                 and browser["bounds"] == test.orbit_bounds and browser["viewport_vu"] == [116, 66]
                 and browser.get("toolbar", "none") == layout and browser.get("controls_displayed", False) == (layout != "none")
                 and not ({"url", "draft", "history", "screenshot", "document", "page_text"} & browser.keys()),
                 "Wrong Orbit viewport, private browser state or stale toolbar")
         require(browser.get("scene") == (orbit_ui_plan(current) if layout == "custom" else None),
                 "Browser context lost committed geometry or style, or projected an uncommitted draft")
+        require(browser.get("visibility") == ({"idle": True, "canBack": False} if current == "group" else None),
+                "Conditional state did not match the displayed scene or exposed private slot state")
         return layout
 
     def decide(self, prompt, projection):
         test = self.server.fixture
-        require(prompt == ORBIT_UI[test.ui_case][0], "Wrong or unredacted Orbit question")
+        require(prompt == test.ui_cases[test.ui_case][0], "Wrong or unredacted Orbit question")
         self.check_browser(projection, test.ui_previous)
-        return {"action": {"open": "orbit_open", "describe": "answer"}.get(test.ui_case, "orbit_layout")}
+        return {"action": {"open": "orbit_open", "describe": "answer"}.get(test.ui_case, "canvas_layout")}
 
     def open_or_describe(self, tools, request, ctx, answer):
         test = self.server.fixture
@@ -159,17 +226,20 @@ class OrbitUIHandler(checks.ContextHandler):
         require(not tools and names <= {"system_status", "system_time"}, "Unexpected Orbit tools or receipts")
         self.check_browser(ctx, test.ui_previous)
         if case == "open":
-            retry = bool(test.events)
+            attempt = len(test.events)
             system = request["messages"][0]["content"]
             users = [m["content"] for m in request["messages"] if m["role"] == "user"]
             require(not names and request["response_format"] == {"type": "json_object"}
-                    and phase == ("tool" if retry else "initial") and len(test.events) <= 1
+                    and phase == ("tool" if attempt else "initial") and attempt <= 2
                     and users == [ORBIT_UI["open"][0]] and "targetA" in system
-                    and system.count("[AIOS Orbit validation]") == int(retry)
-                    and ("node_overlap" in system) == retry, "Missing layout feedback or a changed Orbit target")
-            # The invalid first scene cannot navigate. The valid second one
-            # explicitly declines the target and must not bind or navigate.
-            answer = json.dumps(dict(open=None if retry else "targetA", ui=orbit_ui_plan("custom", overlap=not retry)))
+                    and system.count("[AIOS Orbit validation]") == attempt
+                    and ("missing_initial_ui" in system) == (attempt > 0)
+                    and ("node_overlap" in system) == (attempt == 2),
+                    "Missing layout feedback or a changed Orbit target")
+            # Missing UI and overlap both fail before any grant. The last
+            # response explicitly declines the target and cannot bind either.
+            answer = json.dumps(dict(open=None if attempt == 2 else "targetA",
+                                     ui=orbit_ui_plan("custom", overlap=attempt == 1) if attempt else None))
         else:
             require(phase == "initial" and "response_format" not in request and test.ui_previous == "style",
                     "Read-only address question re-entered planning or missed the styled layout")
@@ -181,7 +251,7 @@ class OrbitUIHandler(checks.ContextHandler):
     def execute(self, prompt, tools, request, ctx):
         test = self.server.fixture
         case = test.ui_case
-        question, answer = ORBIT_UI[case]
+        question, answer = test.ui_cases[case]
         require(prompt == question and ctx["coverage"] == "board", "Wrong Orbit question or scope")
         if case in ("open", "describe"):
             return self.open_or_describe(tools, request, ctx, answer)
@@ -190,34 +260,42 @@ class OrbitUIHandler(checks.ContextHandler):
         final = step == attempts
         phase = "final" if final else "tool" if step else "initial"
         require("response_format" not in request and ctx["phase"] == phase and step <= attempts
-                and all(t["tool_call_id"] == "call_orbit_layout" for t in tools),
+                and all(t["tool_call_id"] == "call_canvas_layout" for t in tools),
                 "Wrong Orbit execution phase, permission or receipt")
         functions = [t["function"] for t in request.get("tools", [])]
-        require([f["name"] for f in functions] == ([] if final else ["orbit_layout"]),
+        require([f["name"] for f in functions] == ([] if final else ["canvas_layout"]),
                 "Orbit retry lost its tool or acquired additional capabilities")
         if not final:
-            check_layout_schema(functions[0]["parameters"])
-        current = case if final and case != "reject" else test.ui_previous
+            check_layout_schema(functions[0]["parameters"], test.prefab)
+        current = case if final and case not in REJECTED_LAYOUTS else test.ui_previous
         layout = self.check_browser(ctx, current)
         if step and case == "repair":
             rejected = json.loads(tools[0]["content"])
             feedback = rejected["feedback"]
+            require(rejected.get("diagnostic") == {"at": "nodes[4]", "parent_wh": [116, 66],
+                    "conflicts_with": "nodes[3]", "conflict_xywh": [83, 58, 18, 7],
+                    "proposed_xywh": [92, 58, 7, 7]}, "Missing concrete layout correction")
             require(rejected["status"] == "rejected" and feedback["issue"] == "node_overlap"
                     and feedback["attempt"] == 1 and feedback["retries_left"] == 3 and feedback["committed"] is False,
                     "Missing corrective feedback for overlapping buttons")
         if final:
             receipt = json.loads(tools[-1]["content"])
-            if case == "reject":
-                require(receipt["status"] == "rejected", "Layout granted a navigation attempt")
+            if case in REJECTED_LAYOUTS:
+                require(receipt["status"] == "rejected" and "feedback" not in receipt,
+                        "Layout granted a forbidden action or allowed an unauthorized retry")
+                if case == "bind":
+                    require(receipt["error"] == "private_prefab", "Expected private binding denial")
             else:
                 require(receipt["status"] == "committed" and receipt["layout"] == layout
                         and receipt["navigation"] is False, "Missing non-navigating layout commit")
+                if test.prefab:
+                    require(not receipt.get("order"), "Prefab receipt exposed internal wiring")
         test.events.append((case, phase))
         self.headers_for(200, "text/event-stream")
         if final:
             self.event({"content": answer}, "stop")
         else:
-            self.call("orbit_layout", orbit_ui_plan(case, overlap=case == "repair" and not step))
+            self.call("canvas_layout", orbit_ui_plan(case, overlap=case == "repair" and not step))
             self.event({}, "tool_calls")
         self.wfile.write(b"data: [DONE]\n\n")
 
@@ -370,7 +448,7 @@ class BoardHandler(checks.ContextHandler):
         if prompt == PLAN:
             return {"action": "orbit_open", "site": "Orbit", "hostname": "example.org"}
         if prompt == TOOLBAR:
-            return {"action": "orbit_layout"}
+            return {"action": "canvas_layout"}
         if prompt == QUESTION:
             return {"action": "inspect" if test.shared else "answer"}
         if prompt == SHOW_RECIPE:
@@ -598,7 +676,7 @@ class BoardHandler(checks.ContextHandler):
                     "Bad scope for removal of a short text view")
         else:
             require({"canvas_inspect", "canvas_apply"} <= names and
-                    not ({"canvas_dismiss", "orbit_layout"} & names), "Wrong edit tools")
+                    not ({"canvas_dismiss", "canvas_layout"} & names), "Wrong edit tools")
             if step:
                 inspect = json.loads(tools[0]["content"])
                 require(tools[0]["tool_call_id"] == "call_canvas_inspect" and
@@ -676,7 +754,7 @@ class BoardHandler(checks.ContextHandler):
                 and "dismiss_targets" not in board and "dismissal" not in board,
                 "Wrong creation frame, stale dismissal or changed recipe and Orbit")
         names = {t["function"]["name"] for t in request.get("tools", [])}
-        require("canvas_dismiss" not in names and "orbit_layout" not in names and
+        require("canvas_dismiss" not in names and "canvas_layout" not in names and
                 len(tools) == (0, 1, 3)[step], "Unexpected tools for parallel creation")
         if step:
             inspect = json.loads(tools[0]["content"])
@@ -818,7 +896,7 @@ class BoardHandler(checks.ContextHandler):
         expected = ["call_canvas_inspect"] if repair else ["call_canvas_inspect"] + ["call_canvas_apply"] * 2
         require([t["tool_call_id"] for t in tools] == expected[:step],
                 "Unexpected clock tool sequence")
-        require("orbit_layout" not in names, "Clock request entered Orbit planning")
+        require("canvas_layout" not in names, "Clock request received application layout access")
         if repair and step == 2:
             require(not names and request.get("response_format") == {"type": "json_object"},
                     "Clock repair must request a single JSON object without tools")
@@ -894,43 +972,43 @@ class BoardHandler(checks.ContextHandler):
         require(latest["content"] == TOOLBAR and "response_format" not in request,
                 "Rewritten layout prompt or JSON planner")
         functions = [t["function"] for t in request.get("tools", [])]
-        require([f["name"] for f in functions] == ([] if tools else ["orbit_layout"]),
+        require([f["name"] for f in functions] == ([] if tools else ["canvas_layout"]),
                 "Unexpected layout permissions")
         browsers = [w for w in board["windows"] if w["role"] == "browser"]
-        require(len(browsers) == 1 and browsers[0]["title"] == "Orbit" and
+        require(len(browsers) == 1 and browsers[0]["title"] == browsers[0]["layout_provider"] == "Orbit" and
                 browsers[0]["protected"] and browsers[0]["bounds"] == test.orbit_bounds and
+                browsers[0]["viewport_vu"] == [116, 66] and
                 all("title" not in w for w in board["windows"] if w["role"] != "browser"),
                 "Wrong toolbar target or unrelated window names")
+        expected = {"left": "bottom", "reject": "left"}.get(case)
+        if tools and case != "reject":
+            expected = case
+        require(browsers[0].get("scene") == (orbit_ui_plan(expected) if expected else None),
+                "Wrong control geometry or a rejected layout replaced the previous frame")
         if tools:
             require(case != "clarify" and len(tools) == 1 and
-                    tools[0]["tool_call_id"] == "call_orbit_layout", "Unexpected layout receipt")
+                    tools[0]["tool_call_id"] == "call_canvas_layout", "Unexpected layout receipt")
             receipt = json.loads(tools[0]["content"])
+            require(browsers[0]["toolbar"] == "custom" and browsers[0]["controls_displayed"] is True,
+                    "Custom controls were not displayed")
             if case == "reject":
-                require(receipt["status"] == "rejected" and browsers[0]["toolbar"] == "left",
+                require(receipt["status"] == "rejected" and "feedback" not in receipt,
                         "Layout with a navigation field was not rejected atomically")
             else:
-                require(receipt["status"] == "committed" and receipt["layout"] == case
-                        and receipt["navigation"] is False and browsers[0]["toolbar"] == case
-                        and browsers[0]["controls_displayed"] is True,
+                require(receipt["status"] == "committed" and receipt["layout"] == "custom"
+                        and receipt["navigation"] is False,
                         "Missing layout commit or displayed controls")
         else:
-            # Older models may still emit an edge layout. The advertised
-            # contract now offers a free scene and the optional prefab.
             check_layout_schema(functions[0]["parameters"])
         test.events.append("layout-final" if tools else "layout-initial")
         self.headers_for(200, "text/event-stream")
         if tools or case == "clarify":
             self.event({"content": TOOLBAR_REPLIES[case]}, "stop")
         else:
-            args = dict(tab="tabA", layout="bottom" if case == "reject" else case, controls=[
-                dict(type="text_input", id="address", submit="Web.Navigate"),
-                dict(type="button", action="Web.Back"),
-                dict(type="button", action="Web.Navigate", source="address"),
-                dict(type="surface", source="Web.PageView"),
-            ])
+            args = orbit_ui_plan("bottom" if case == "reject" else case)
             if case == "reject":
                 args["open"] = "targetA"
-            self.call("orbit_layout", args)
+            self.call("canvas_layout", args)
             self.event({}, "tool_calls")
         self.wfile.write(b"data: [DONE]\n\n")
 
@@ -1074,12 +1152,12 @@ class Console:
 def check_toolbar(console, monitor, fixture):
     run = console.command
 
-    def state(edge):
-        bound = int(edge != "none")
+    def state(layout):
+        bound = int(layout != "none")
         status = run("ai orbit status").decode().split()
-        require({"mode=A", "layout=" + edge, f"bound={bound}", f"displayed={bound}",
+        require({"mode=A", "layout=" + layout, f"bound={bound}", f"displayed={bound}",
                  "actions=0", "document=0", "shown_document=0"} <= set(status),
-                "Unexpected navigation or binding state for " + edge)
+                "Unexpected navigation or binding state for " + layout)
         canvas = inspect_canvas(run)
         require(canvas["browser"] == dict(state="visible", protected=True, bounds=fixture.orbit_bounds),
                 "Toolbar change moved the browser")
@@ -1096,20 +1174,20 @@ def check_toolbar(console, monitor, fixture):
                 "Model response replaced or obscured by a canvas receipt")
         require(fixture.events[start:] == ["layout-initial"] + ["layout-final"] * calls,
                 "Unexpected layout requests")
-        edge = {"clarify": "none", "reject": "left"}.get(case, case)
-        require(state(edge) == original, "Toolbar change altered the whiteboard")
+        require(state("custom" if calls else "none") == original, "Toolbar change altered the whiteboard")
         if calls:
-            # At 8 px/VU this moved window's content spans (4,184)..(932,712).
-            # The first control is the address field, inset 8 px from the bar.
+            # The moved content starts at (4,184) px. The two model scenes
+            # put a teal panel at y=57 or y=0 VU, then a white address field.
             rgb = frame(monitor)
-            for side, y in (("bottom", 656), ("left", 184)):
+            for side, y in (("bottom", 184 + 57*8), ("left", 184)):
                 def row(dy):
-                    offset = ((y + dy) * monitor.width + 30) * 3
+                    offset = ((y + dy) * monitor.width + 60) * 3
                     return rgb[offset:offset + 144*3]
-                visible = (row(4).count(b"\xf4\xf7\xfb") >= 130 and
+                visible = (row(4).count(bytes.fromhex("00746c")) >= 130 and
                            row(13).count(b"\xff\xff\xff") >= 130 and
-                           row(43).count(b"\xff\xff\xff") >= 130)
-                require(visible == (side == edge), "Wrong address bar pixels for " + case)
+                           row(58).count(b"\xff\xff\xff") >= 130)
+                require(visible == (side == ("left" if case == "reject" else case)),
+                        "Wrong address bar pixels for " + case)
 
 
 def check_orbit_ui(console, monitor, fixture):
@@ -1119,11 +1197,12 @@ def check_orbit_ui(console, monitor, fixture):
     monitor.move(16, 16)
     fixture.orbit_bounds = [2, 12, 117, 72]
     fixture.ui_previous = "none"
+    mode = "B" if fixture.prefab else "A"
 
     def state(layout):
         status = set(run("ai orbit status").decode().split())
         bound = int(layout != "none")
-        require({"mode=A", "layout=" + layout, f"bound={bound}", f"displayed={bound}",
+        require({"mode=" + mode, "layout=" + layout, f"bound={bound}", f"displayed={bound}",
                  "actions=0", "document=0", "shown_document=0"} <= status,
                 "Layout did not reach the frame or triggered navigation")
         canvas = inspect_canvas(run)
@@ -1136,15 +1215,15 @@ def check_orbit_ui(console, monitor, fixture):
         return window_pixels(monitor, rgb, (3+x, 17+y, w, h))
 
     state("none")
-    for case, (question, reply) in ORBIT_UI.items():
+    for case, (question, reply) in fixture.ui_cases.items():
         fixture.ui_case = case
         start = len(fixture.events)
         if case == "open":
             run("ask " + ORBIT_OPEN, reply)
-            run("ai status", "last_requests=3", "last_tools=0", "last_commits=0", "feedback_rounds=1",
+            run("ai status", "last_requests=4", "last_tools=0", "last_commits=0", "feedback_rounds=2",
                 "action=orbit_open")
-            require(fixture.events == [("open", "initial"), ("open", "tool")] and not fixture.errors,
-                    "Expected one correction before the declined navigation")
+            require(fixture.events == [("open", "initial"), ("open", "tool"), ("open", "tool")] and not fixture.errors,
+                    "Expected two corrections before the declined navigation")
             state("none")
             continue
         if case == "describe":
@@ -1163,8 +1242,9 @@ def check_orbit_ui(console, monitor, fixture):
                 and serial.count(reply.encode()) == 1 and b"[presentation=" not in serial,
                 "Missing layout reply or unexpected retry")
         run("ai status", f"last_requests={calls+2}", f"last_tools={calls}", f"last_applies={calls}",
-            f"last_commits={int(case != 'reject')}", f"feedback_rounds={calls-1}", "local_receipt=0")
-        state("compact" if case == "compact" else "custom")
+            f"last_commits={int(case not in REJECTED_LAYOUTS)}", f"feedback_rounds={calls-1}", "local_receipt=0",
+            "action=canvas_layout")
+        state(case if case in ("compact", "normal") else "custom")
         rgb = frame(monitor)
         if case == "custom":
             hint = sample(7, 3, 36, 3)
@@ -1192,11 +1272,31 @@ def check_orbit_ui(console, monitor, fixture):
         elif case == "page":
             require(all(sample(1, y, 112, 7) == b"\xff"*(112*7*64*3) for y in (1, 58)),
                     "Removing the controls left visible toolbar pixels")
-        else:
+        elif case == "group":
+            require(sample(7, 4) == bytes.fromhex("b12c59")*64
+                    and sample(20, 9) == bytes.fromhex("2159da")*64
+                    # Low-contrast teal text on ink must become readable.
+                    and sample(20, 2, 17, 6).count(bytes.fromhex("101d31")) > 2000
+                    and sample(20, 2, 17, 6).count(bytes.fromhex("ffffff")) > 10
+                    and sample(6, 33, 6, 6).count(b"\xff\xff\xff") < 300
+                    and sample(18, 34, 6, 6) == b"\xff"*(6*6*64*3),
+                    "Missing conditional ellipse, group offset, text, line or overlaid control")
+        elif case in ("compact", "normal"):
+            height = 6 if case == "compact" else 7
             require(sample(30, 0, 40) == bytes.fromhex("f4f7fb")*(40*64)
-                    and sample(60, 2, 10, 2) == b"\xff"*(10*2*64*3)
-                    and sample(30, 6, 40) == b"\xff"*(40*64*3), "Missing compact prefab or wrong bar height")
-        if case != "reject":
+                    and sample(75, 2, 10, 2) == b"\xff"*(10*2*64*3)
+                    and sample(30, height, 40) == b"\xff"*(40*64*3)
+                    and sample(30, 57, 40) == b"\xff"*(40*64*3),
+                    "Missing full navigation prefab or old embedded bar survived")
+        else:
+            require(sample(30, 57, 40) == bytes.fromhex("f4f7fb")*(40*64)
+                    and sample(75, 60, 10, 2) == b"\xff"*(10*2*64*3)
+                    and sample(30, 0, 40) == b"\xff"*(40*64*3), "Wrong embedded navigation or page pixels")
+            if case == "embedded":
+                embedded = sample(0, 0, 115, 65)
+            else:
+                require(sample(0, 0, 115, 65) == embedded, "Denied edit changed the embedded layout")
+        if case not in REJECTED_LAYOUTS:
             fixture.ui_previous = case
     run("ai off", "Key and history cleared.")
     run("ai status", "cloud=off key=missing")
@@ -1717,9 +1817,13 @@ def check_content(console, monitor, fixture):
     run("ai status", "cloud=off key=missing")
 
 
-def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False, content=False, orbit_ui=False):
+def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False, content=False,
+              orbit_ui=False, prefab=False):
+    orbit_ui = orbit_ui or prefab
     with tempfile.TemporaryDirectory(dir="build") as tmp, Fixture(Path(tmp)) as fixture:
         fixture.http.RequestHandlerClass = OrbitUIHandler if orbit_ui else ContentHandler if content else BoardHandler
+        fixture.prefab = prefab
+        fixture.ui_cases = PREFAB_UI if prefab else ORBIT_UI
         fixture.clock_case = clock
         fixture.dismiss = dismiss
         fixture.edit = edit
@@ -1737,7 +1841,7 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False, cont
             with initrd.open("ab") as out:
                 out.write(b"\0" * (-out.tell() % 4))
                 out.write(guard.data)
-        with guest(arch, "WA", initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
+        with guest(arch, "WB" if prefab else "WA", initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
             console = Console(serial, fixture)
             if clock or dismiss or edit or recipe or content or orbit_ui:
                 console.wait(0, b"Protocol ready 1280x800 uid=1000", b"AIOS: eth0 ready ip=",
@@ -1761,14 +1865,16 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False, cont
                 check_clock(console, monitor, fixture)
             else:
                 board(console, monitor, fixture)
-            decisions = (len(ORBIT_UI) if orbit_ui else len(CONTENT_STEPS) if content
+            decisions = (len(fixture.ui_cases) if orbit_ui else len(CONTENT_STEPS) if content
                          else 10 if recipe else 6 if edit else 7 if dismiss
                          else 1 if clock else 30)
             require(fixture.pending is None and len(fixture.decisions) == decisions and
                     len(fixture.snapshots) == decisions + len(fixture.events),
                     "Skipped or repeated decision or execution request")
-    if orbit_ui:
-        print("PASS", arch, "WA mock HTTPS, redacted Orbit open repair, geometry, styling, answer, draft and prefab")
+    if prefab:
+        print("PASS", arch, "WB mock HTTPS, embedded prefabs, private binding and navigation denial, full prefab")
+    elif orbit_ui:
+        print("PASS", arch, "WA mock HTTPS, canvas_layout, redacted navigation, group, overlay, draft and prefab")
     elif content:
         print("PASS", arch, "WA mock HTTPS, draft fit, bounded revisions, structured text recovery and narrow Chinese card")
     elif recipe:
@@ -1784,7 +1890,9 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False, cont
 
 
 def test(arch, clock_only=False, dismiss_only=False, edit_only=False, recipe_only=False, content_only=False,
-         orbit_ui_only=False):
+         orbit_ui_only=False, prefab_only=False):
+    if prefab_only:
+        return run_guest(arch, prefab=True)
     if orbit_ui_only:
         return run_guest(arch, orbit_ui=True)
     if content_only:
@@ -1802,6 +1910,7 @@ def test(arch, clock_only=False, dismiss_only=False, edit_only=False, recipe_onl
         run_guest(arch, recipe=True)
         run_guest(arch, content=True)
         run_guest(arch, orbit_ui=True)
+        run_guest(arch, prefab=True)
     for case in CLOCK_STEPS:
         run_guest(arch, clock=case)
 
@@ -1816,10 +1925,11 @@ if __name__ == "__main__":
     group.add_argument("--recipe-only", action="store_true", help="Run only the interactive recipe removal test")
     group.add_argument("--content-only", action="store_true", help="Run only draft, revision and text recovery tests")
     group.add_argument("--orbit-ui-only", action="store_true", help="Run only the Orbit layout and styling tests")
+    group.add_argument("--prefab-only", action="store_true", help="Run the separate WB prebound layout tests")
     args = parser.parse_args()
     openssl = vm.PROJECT / ".cache/win/debug/mingw64/bin"
     if (openssl / "openssl.exe").is_file():
         os.environ["PATH"] = str(openssl) + os.pathsep + os.environ["PATH"]
     for target in vm.ARCHES if args.arch == "all" else (args.arch,):
         test(target, args.clock_only, args.dismiss_only, args.edit_only, args.recipe_only, args.content_only,
-             args.orbit_ui_only)
+             args.orbit_ui_only, args.prefab_only)

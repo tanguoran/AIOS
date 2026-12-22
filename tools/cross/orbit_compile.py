@@ -19,7 +19,8 @@ def units(folder, names):
 
 
 # Mirror orbit/Build.mk. Retain the directory to distinguish both main.cpp files.
-BROWSER = units("orbit", "browser controls controls-paint surface session")
+BROWSER = (units("src", "native_binding native_input native_paint") +
+           units("orbit", "browser controls surface session"))
 PROGRAMS = {
     "aios-protocol": (units("src", BASE["aios-protocol"]) + BROWSER
                       + units("orbit", "bridge intent host")),

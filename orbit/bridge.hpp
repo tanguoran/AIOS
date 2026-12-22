@@ -1,5 +1,6 @@
 #pragma once
 #include "api.hpp"
+#include <nlohmann/json.hpp>
 #include "raster.hpp"
 #include "protocol.hpp"
 
@@ -26,7 +27,7 @@ std::string availableNavigation();
 bool offerLayout();
 std::string bindingContract(bool controlsOnly,const std::string& hostname={});
 std::string installBinding(const std::string& json, bool& navigated, bool& canRepair);
-std::string installLayout(const std::string& args);
+std::string installLayout(const std::string& args,nlohmann::json& diagnostic);
 bool layoutPresented();
 char layoutMode();
 std::string layoutName();

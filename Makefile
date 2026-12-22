@@ -20,14 +20,14 @@ test-orbit-policy:
 test-orbit-intent:
 	@bash tools/setup-json.sh
 	@mkdir -p out/host
-	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/intent.cpp orbit/controls.cpp orbit/test-intent.cpp -o out/host/test-orbit-intent
+	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/intent.cpp orbit/controls.cpp src/native_binding.cpp orbit/test-intent.cpp -o out/host/test-orbit-intent
 	@out/host/test-orbit-intent
 	@python3 -B tools/test-orbit-packaging.py
 
 test-orbit-controls: test-orbit-policy test-orbit-intent
 	@bash tools/setup-json.sh
 	@mkdir -p out/host
-	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/browser.cpp orbit/controls.cpp orbit/controls-paint.cpp orbit/test-controls.cpp src/raster.cpp -o out/host/test-orbit-controls
+	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/browser.cpp orbit/controls.cpp src/native_binding.cpp src/native_input.cpp src/native_paint.cpp orbit/test-controls.cpp src/raster.cpp -o out/host/test-orbit-controls
 	@out/host/test-orbit-controls
 
 test-orbit: out/orbit/.built test-orbit-controls
@@ -63,9 +63,11 @@ connect-canvas-a:
 test-canvas-a:
 	@bash tools/setup-json.sh
 	@mkdir -p out/host
-	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/controls.cpp orbit/test-scene.cpp -o out/host/test-scene
+	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/controls.cpp src/native_binding.cpp orbit/test-scene.cpp -o out/host/test-scene
 	@out/host/test-scene
-	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/browser.cpp orbit/controls.cpp orbit/controls-paint.cpp tools/test-external.cpp src/protocol.cpp src/raster.cpp -o out/host/test-external
+	$(CXX) $(AI_CXXFLAGS) tools/test-native-binding.cpp src/native_binding.cpp src/native_input.cpp src/native_paint.cpp src/raster.cpp -o out/host/test-native-binding
+	@out/host/test-native-binding
+	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/browser.cpp orbit/controls.cpp src/native_binding.cpp src/native_input.cpp src/native_paint.cpp tools/test-external.cpp src/protocol.cpp src/raster.cpp -o out/host/test-external
 	@out/host/test-external
 
 test-orbit-extra: out/orbit/.built

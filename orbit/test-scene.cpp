@@ -1,3 +1,4 @@
+#include "test-layout.hpp"
 #include "controls.hpp"
 #include "scene.hpp"
 #include <cassert>
@@ -52,14 +53,14 @@ void localViewport() {
     std::string error;
     assert(compileControls('A',localUI,plan,error) && plan.custom && !plan.free && !plan.prefab);
     assert(!compileControls('A',localUI,plan,error,{700,422}) && error=="control_too_small");
-    assert(plan.background=="ink" && plan.viewport.width==700 && plan.viewport.height==480);
+    assert(plan.plan.background=="ink" && plan.plan.grid.width==700 && plan.plan.grid.height==480);
     assert(Json::parse(plan.declaration)==Json::parse(localUI));
     assert(plan.order==std::vector<Part>({Part::Go,Part::Address,Part::Back}));
-    const auto& go=plan.styles[size_t(Part::Go)];
+    const auto& go=plan.plan.layers[0].item.style;
     assert(go.display=="label" && go.tone=="blue" && go.variant=="filled" && go.radius({0,0,104,32})==16);
-    assert(plan.styles[size_t(Part::Address)].radius({0,0,180,32})==10);
-    assert(plan.panels.size()==2 && plan.panels.front().style.radius({0,0,700,480})==0);
-    assert(plan.panels.front().style.tone=="teal" && plan.panels.back().style.tone=="rose");
+    assert(plan.plan.layers[3].item.style.radius({0,0,180,32})==10);
+    assert(plan.plan.layers.size()==6 && plan.plan.layers[1].item.style.radius({0,0,700,480})==0);
+    assert(plan.plan.layers[1].item.style.tone=="teal" && plan.plan.layers.back().item.style.tone=="rose");
     // Adjacent painted edges and input regions agree at fractional scales.
     for (auto [w,h] : {std::pair{700,480},std::pair{931,553},std::pair{1347,877}}) {
         const auto layout=placeControls(plan,w,h,false);
@@ -76,11 +77,20 @@ void localViewport() {
     page["nodes"]=Json::array({page["nodes"][2]});
     page["nodes"][0].update({{"y",0},{"w",700},{"h",480}});
     assert(compileControls('A',page.dump(),plan,error));
-    assert(plan.custom && plan.order.empty() && plan.panels.empty());
+    assert(plan.custom && plan.order.empty() && plan.plan.layers.size()==1);
     auto layout=placeControls(plan,913,567,true);
     assert(!layout.bar.h && layout.hit(0,0)==Part::Page && layout.hit(912,566)==Part::Page);
     assert(!layout[Part::Address].w && !layout[Part::Go].w);
 
+    const auto mixed=R"({"version":"0.3","width":700,"height":480,"nodes":[
+        {"type":"prefab","ref":"app/orbit/AddressField@1.0.0","x":0,"y":0,"w":700,"h":56},
+        {"type":"surface","bind":"tabA.page","x":0,"y":56,"w":700,"h":424},
+        {"type":"button","bind":"tabA.back","overlay":true,"x":8,"y":70,"w":48,"h":48}
+    ]})";
+    assert(compileControls('A',mixed,plan,error));
+    layout=placeControls(plan,700,480,false);
+    assert(layout[Part::Address].w>=180&&layout[Part::Go].w&&layout.hit(30,90)==Part::Back);
+    assert(!compileControls('B',mixed,plan,error)&&error=="private_prefab");
     for (const auto& variant : {"compact","normal"}) {
         auto prefab=Json::parse(versioned);
         prefab["variant"]=variant;
@@ -95,15 +105,25 @@ void invalidLocalViewport() {
     std::string error;
     assert(compileControls('A',localUI,plan,error));
     const auto original=plan.declaration;
+    Json diagnostic;
+    auto small=Json::parse(localUI);
+    small["nodes"][0]["w"]=60;
+    assert(!compileControls('A',small.dump(),plan,error,{700,480},&diagnostic));
+    assert(error=="control_too_small"&&diagnostic.at("at")=="nodes[0]"&&
+           diagnostic.at("minimum_wh")==Json::array({104,32})&&plan.declaration==original);
     auto reject=[&](const std::string& bytes,char mode='A'){
         assert(!compileControls(mode,bytes,plan,error) && !error.empty());
         assert(plan.custom && !plan.free && !plan.prefab && plan.declaration==original);
-        assert(plan.panels.size()==2 && plan.styles[size_t(Part::Go)].display=="label");
+        assert(plan.plan.layers.size()==6 && plan.plan.layers[0].item.style.display=="label");
         assert(placeControls(plan,700,480,false).hit(684,464)==Part::Back);
     };
     for (char mode : {'B','S','C'}) {
         reject(localUI,mode);
-        reject(versioned,mode);
+        if(mode!='B')reject(versioned,mode);
+        else{
+            Controls prebound;
+            assert(compileControls('B',versioned,prebound,error)&&prebound.prefab&&prebound.compact);
+        }
     }
     const auto doc=Json::parse(localUI);
     auto change=[&](int i,const char* key,const Json& value){

@@ -4,7 +4,6 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
-#include <set>
 
 namespace orbit {
 namespace {
@@ -33,22 +32,12 @@ bool token(unsigned char c){
 }
 // Do not give a model the opportunity to reinterpret duplicate keys.
 bool envelope(const std::string& s,Json& out) {
-    if(s.empty()||s.size()>4096||s.find('\0')!=s.npos||
-       std::count(s.begin(),s.end(),'{')>27||std::count(s.begin(),s.end(),'[')>1)return false;
-    std::vector<std::set<std::string>> keys;
-    bool duplicate=false;
-    out=Json::parse(s,[&](int,Json::parse_event_t event,Json& value){
-        if(event==Json::parse_event_t::object_start)keys.emplace_back();
-        if(event==Json::parse_event_t::key&&!keys.empty()&&
-           !keys.back().insert(value.get<std::string>()).second)duplicate=true;
-        if(event==Json::parse_event_t::object_end&&!keys.empty())keys.pop_back();
-        return true;
-    },false);
-    return !duplicate&&out.is_object()&&out.size()==2&&out.contains("ui")&&out.contains("open");
+    out=canvas::native::parseDeclaration(s);
+    return out.is_object()&&out.size()==2&&out.contains("ui")&&out.contains("open");
 }
 }
 
-std::string WebIntent::prepare(std::string& user,bool publicWeb) {
+std::string WebIntent::prepare(std::string& user,bool publicWeb,char mode) {
     *this={};
     // Redact independently of the language, the user's intent, and whether
     // this session allows public navigation.
@@ -66,6 +55,14 @@ std::string WebIntent::prepare(std::string& user,bool publicWeb) {
         while(end>start&&(text[end-1]==','||text[end-1]==';'||text[end-1]=='.'||text[end-1]=='!'))--end;
         auto word=text.substr(start,end-start);
         if(!addressLike(word))continue;
+        // A public catalog identifier may contain dots or an @version.
+        // Only a complete, exact token in the current contract is exempt.
+        const auto name=user.substr(start,end-start);
+        if((mode=='A'||mode=='B')&&catalog().prefab(name))continue;
+        if(mode=='A'||mode=='S'){
+            auto port=catalog().port(name);
+            if(port&&port->exposed)continue;
+        }
         if(length)return "Orbit: please request one site at a time.";
         auto hostStart=word.substr(0,8)=="https://"?8u:0u;
         auto path=word.find_first_of("/?#",hostStart);
@@ -124,6 +121,7 @@ std::string WebIntent::contract(char mode,bool bound) const {
             "without requesting navigation, open must be null. ";
     if(bound&&mode!='S')return result+"The browser is already configured. ui MUST be null.";
     if(bound)result+="For navigation without a layout change, ui may be null to keep the current controls. ";
+    if(!bound)result+="The first visit requires ui. When open is set, provide a complete non-null ui object. ";
     return result+"For the ui field alone follow this contract (it is a nested object, not a string): "+schema(mode);
 }
 
@@ -143,7 +141,8 @@ std::string WebIntent::validate(const std::string& bytes,bool bound,Plan& result
         else return "unapproved_target";
     }
     if(ui.is_null()){
-        if(!bound||next.url.empty())return "no_plan";
+        if(next.url.empty())return "no_plan";
+        if(!bound)return "missing_initial_ui";
     }else{
         if(!ui.is_object()||(bound&&!scene))return "unexpected_ui";
         next.ui=ui.dump();

@@ -72,9 +72,16 @@ struct AgentTurn {
         auto board=projection.find("board");
         if(board==projection.end()||!board->value("complete",false)||!board->value("frame_ready",false)){
             candidates.clear();
+            layout=false;
             if(board!=projection.end())for(auto& row:board->at("windows"))row.erase("ref");
             return;
         }
+        // The current tool has one implicit target. Never infer it from a
+        // window title, an incomplete frame or a choice between providers.
+        const auto& windows=board->at("windows");
+        if(layout)layout=std::count_if(windows.begin(),windows.end(),[](const Json& row){
+            return row.contains("layout_provider");
+        })==1;
         std::set<Text> present;
         for(const auto& row:board->at("windows"))
             if(row.contains("ref")&&!row.value("pinned",false)&&!row.value("obscured",false))
@@ -109,7 +116,7 @@ struct AgentTurn {
             "default for text, update for in-place edits. Use canvas with goal=default when asked to "
             "show a guide, list or step-by-step instructions the user can keep in view. board.fit "
             "estimates space for one new card without moving windows. If it is full or the user wants "
-            "plain text, answer in text. For ANY edit use relation=update and targets "
+            "plain text, answer in text. For edits to native whiteboard content use relation=update and targets "
             "with the ref of each affected WINDOW. A mention can identify a dragged text card. "
             "Never include patch fields or IDs here. Omit targets for new windows. Manual protects position only.";
         if(canvas)p+="\nThe whiteboard is the primary display. A request to show standalone material "
@@ -124,15 +131,16 @@ struct AgentTurn {
             "A title may identify the subject of a category. Controls can belong to the requested view. "
             "Manual windows with ref can be dismissed. Never guess by elimination, retarget a missing window, "
             "or close a parent to edit its contents. No stored data is deleted.";
-        if(prefabOnly)p+="\norbit_layout: Orbit offers only its normal or compact navigation prefab. "
-            "Choose answer to explain this limit for custom styles or free placement.";
-        else if(layout)p+=
-            "\norbit_layout: design Orbit's internal UI, page rectangle, address bar, buttons, colors and "
-            "appearance without navigation. Use this for browser styling, hiding or restoring controls, "
-            "an immersive page or a navigation prefab. The protected outer window allows this inner edit. "
-            "When Orbit is the only window, a general layout change refers to those controls.";
+        if(layout){
+            p+="\ncanvas_layout changes the internal layout of the window marked layout_provider. "
+               "Use it for control placement, visibility, styles, colors and surface geometry. "
+               "A protected outer frame still permits these inner changes. When this is the only window, "
+               "a general layout request refers to its inner layout. No application action is authorized. ";
+            p+=prefabOnly?"Only the offered prefabs expose application bindings. Respect their internal connections.":
+                "Compose the scene using the available nodes, bindings and optional prefabs.";
+        }
         if(navigation=="literal")p+="\norbit_open: explicitly requested navigation to redacted targetA.";
-        if(navigation=="setup")p+="\norbit_open: explicitly requested setup of Orbit controls, no navigation.";
+        if(navigation=="setup")p+="\norbit_open: explicitly requested session setup without navigation.";
         if(navigation=="homepage")p+="\norbit_open: explicitly requested public homepage only. "
             "Include site (the exact name in the current user message) and hostname (official public ASCII "
             "homepage domain without scheme or path). If uncertain choose answer to ask for clarification.";
@@ -160,7 +168,7 @@ struct AgentTurn {
         if(!candidates.empty())p+=R"(
 {"action":"canvas","relation":"update","targets":["copy ref here"]})";
         if(!candidates.empty())p+="\n{\"action\":\"dismiss\",\"targets\":[\"copy ref here\"]}";
-        if(layout)p+="\n{\"action\":\"orbit_layout\"}";
+        if(layout)p+="\n{\"action\":\"canvas_layout\"}";
         if(navigation=="homepage")p+="\n{\"action\":\"orbit_open\",\"site\":\"exact user substring\",\"hostname\":\"public hostname\"}";
         else if(!navigation.empty())p+="\n{\"action\":\"orbit_open\"}";
         return p;
@@ -217,7 +225,7 @@ struct AgentTurn {
             if(site.find_first_not_of(' ')==Text::npos||site.size()>96||user.find(site)==Text::npos)return false;
             hostname=choice.at("hostname").get<Text>();
             if(hostname.empty()||hostname.size()>96)return false;
-        }else if(choice.size()!=1||!(name=="answer"||(name=="inspect"&&canvas)||(name=="orbit_layout"&&layout)||
+        }else if(choice.size()!=1||!(name=="answer"||(name=="inspect"&&canvas)||(name=="canvas_layout"&&layout)||
                   (name=="orbit_open"&&(navigation=="literal"||navigation=="setup"))))return false;
         ++rounds;
         action=name;
