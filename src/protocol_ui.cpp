@@ -243,14 +243,23 @@ void UI::add(Rect r,string action,Id owner,Id target,int radius) {
     }
 }
 
+cp::Box UI::answerPreview(){return {86,work::orbY-3,32,6};}
+
+int UI::timeSample(const string& source) const {
+    if(!trialSource||source!=trialSource)return secondsOfDay;
+    // Advance the hour by a quarter turn, the minute by a quarter turn,
+    // or a digital reading by a second. Never mutate the system clock.
+    return (secondsOfDay+(source=="timeA.hour"?10800:source=="timeA.minute"?900:1))%86400;
+}
+
 double UI::binding(const cp::Node& n,const string& port,double fallback){
     auto it=n.bindings.find(port);
     if(it==n.bindings.end())return fallback;
     const string& source=it->second;
     if(source.rfind("timeA.",0)!=0)return model.localValue(source);
     liveSeconds=true;
-    if(source=="timeA.hour")return (secondsOfDay%43200)/120.;
-    if(source=="timeA.minute")return (secondsOfDay%3600)/10.;
+    if(source=="timeA.hour")return (timeSample(source)%43200)/120.;
+    if(source=="timeA.minute")return (timeSample(source)%3600)/10.;
     if(source=="timeA.second")return (secondsOfDay%60)*6.;
     return fallback;
 }
@@ -262,6 +271,11 @@ void UI::graphic(const cp::Node& n,Rect r,bool adaptive){
             const auto port="mark/"+m.key+"/";
             if(!binding(n,port+"visible",1))continue;
             degrees+=binding(n,port+"rotation");
+            if(observing){
+                auto source=n.bindings.find(port+"rotation");
+                if(source!=n.bindings.end())
+                    observing->rotation(m,source->second,unit,r.x+px(m.px),r.y+px(m.py));
+            }
         }
         const double angle=std::remainder(degrees,360.)*.017453292519943295;
         const double cs=std::cos(angle),sn=std::sin(angle);
@@ -554,7 +568,8 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
         bool localTime=textPort!=n.bindings.end()&&textPort->second=="timeA.hms";
         if(localTime){
             liveSeconds=true;
-            t=timeString(secondsOfDay/60)+":"+(secondsOfDay%60<10?"0":"")+to_string(secondsOfDay%60);
+            const auto seconds=timeSample(textPort->second);
+            t=timeString(seconds/60)+":"+(seconds%60<10?"0":"")+to_string(seconds%60);
         }else if(textPort!=n.bindings.end())t=numberLabel(binding(n,"text"));
         if(n.data=="time.jst")t=now;
         if(n.data=="camera.delta")t=model.summary();
@@ -573,6 +588,7 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
         auto s=n.style;
         if(observing&&!t.empty()&&s!="heading"&&s!="headline"&&s!="title"){
             observing->body=true;
+            observing->hms|=localTime&&n.data.empty();
             if(textPort==n.bindings.end()&&n.data.empty())observing->labels.emplace_back(n.id,0);
         }
         if(localTime){
@@ -831,7 +847,7 @@ void UI::cloudControls() {
     if(!reading){
         if(!answer.empty()||working){
             auto rows=wrap(answer.empty()?"正在回答…":answer,25,1.74);
-            Rect preview=physical({86,work::orbY-3,32,6});
+            Rect preview=physical(answerPreview());
             box(preview,white,px(3),226);
             label((working?rows.back():rows.front())+(rows.size()>1?"…":""),X(88),cy,1.74,dim);
             add(preview,"read",0,0,px(3));

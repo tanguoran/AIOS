@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ai_tools.hpp"
+#include "result_verification.hpp"
 
 #include <algorithm>
 #include <map>
@@ -15,6 +16,7 @@ struct PresentationPlan {
     bool primary=false, needsGraphic=false, needsControl=false, needsMarker=false;
     bool schematic=false, requiresNew=false, clarify=false, textOnly=false;
     bool explicitEdit=false;
+    demo::TimeDisplay time=demo::TimeDisplay::None;
     std::string relation="independent";
 
     static PresentationPlan make(std::string question, Intent& intent, cp::Id selected,
@@ -33,6 +35,9 @@ struct PresentationPlan {
             return p;
         }
         p.anchor=selected;
+        // The original request was classified before masking matching window
+        // titles. A caption named "Clock" must not erase the required source.
+        p.time=intent.time;
         const bool compare=has({"比较","对比","差异","区别","哪个","compare","versus"," vs ","side by side"});
         const bool steps=has({"流程","步骤","逐项","逐个","清单","勾选","checklist","step by step","check off"});
         // A window's on-screen position is supplied by the current frame.
@@ -54,17 +59,32 @@ struct PresentationPlan {
                             "change it","change the","edit this","add to","replace the","modify this"});
         p.requiresNew=has({"另一个","再来一个","新建","另外一","another ","a new ","separate "});
         p.needsMarker=has({"标出","标记","标一下","红点","mark the","mark it","red dot"});
-        p.needsGraphic=p.needsMarker||has({"地图","折线图","柱状图","示意图","指针时钟","指针钟","diagram",
-                                         "line chart","bar chart","map of","on the map","analog clock"});
+        p.needsGraphic=p.needsMarker||p.time==demo::TimeDisplay::Analog||
+            has({"地图","折线图","柱状图","示意图","指针时钟","指针钟","diagram",
+                 "line chart","bar chart","map of","on the map","analog clock","analogue clock"});
         p.schematic=spatial&&(!p.explicitEdit||p.needsGraphic);
         p.needsControl=intent.effect||has({"开关","按钮","勾选","滑块","逐项核对","自己调","切换","每放好","check off","switch ",
                                          "toggle","slider","let me adjust","button "});
-        p.primary=intent.review||compare||steps||p.explicitEdit||p.needsGraphic||p.needsControl||spatial||
+        p.primary=intent.review||p.time!=demo::TimeDisplay::None||compare||steps||p.explicitEdit||p.needsGraphic||p.needsControl||spatial||
                   has({"展示","画出","画一下","一起看","放一起","怎么分布","帮我理解","可视化","show me","draw "});
         intent.review=p.primary;
         p.relation=compare?"compare":steps?"steps":!selected?"independent":
                    p.explicitEdit&&!p.requiresNew?"update":"nearby";
         return p;
+    }
+
+    ResultGoal goal(const std::string& question)const{
+        ResultGoal g;
+        g.required=requiresNew||explicitEdit||needsGraphic||needsControl||time!=demo::TimeDisplay::None;
+        g.graphic=needsGraphic;
+        g.control=needsControl;
+        g.marker=needsMarker;
+        g.red=question.find("红")!=std::string::npos||question.find("red ")!=std::string::npos;
+        g.schematic=schematic;
+        g.requiresNew=requiresNew;
+        g.reuse=reuse;
+        g.time=time;
+        return g;
     }
 
     std::string prompt() const {
@@ -95,7 +115,7 @@ struct PresentationPlan {
 #endif
             "Only use numeric targets from this turn's canvas_inspect. "
             "Choose a compact composition for the current question. Distinct goals need distinct content. "
-            "Honor the available space and nodes_left. Each options entry is a paired outer size, including padding. "
+            "Honor available space and any provided nodes_left. Each options entry is a paired outer size, including padding. "
             "You may supply placement=its ref and relation=nearby, compare, steps or independent on canvas_apply. "
             "If an update is appropriate, use a listed editable target. Never move or remove roots via canvas_apply. "
             "Report only confirmed changes and distinguish the displayed state from a submitted request.";
@@ -108,6 +128,16 @@ struct PresentationPlan {
         if(needsControl)p+=" The user needs a working control.";
         if(requiresNew)p+=" Keep the original. Add a separate view.";
         if(reuse)p+=" No additional tool calls are needed.";
+        else if(time!=demo::TimeDisplay::None){
+            p+=" This request requires a working live JST display. Call canvas_inspect then canvas_apply. "
+               "All needed types are available. Skip system_time and discovery. Submit the finished view "
+               "without tests, placeholders or literal timestamps.";
+            if(time!=demo::TimeDisplay::Analog)
+                p+=R"( A compact live digital readout is sufficient. Use a visible text node with "bindings":{"text":"timeA.hms"} and omit its literal text field.)";
+            else
+                p+=" For an analog display bind two visible upward marks with a common pivot on the graphic: "
+                   "mark/H/rotation to timeA.hour and mark/M/rotation to timeA.minute, using actual mark keys.";
+        }
         return p;
     }
     static void advertise(Json& list){

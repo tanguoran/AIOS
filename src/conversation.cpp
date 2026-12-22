@@ -441,9 +441,12 @@ string Conversation::command(const string& line,demo::Questions* terminal){
             planning=PresentationPlan::make(cues,plan,context.anchor(),context.ambiguous(),
                 context.canvasAllowed()&&context.preference("visuals")!="off",!namedWindows.empty());
             const auto repeat=context.repeatRoot();
+            const auto& views=ui.frame().views;
+            auto shown=views.find(repeat);
             if(!verify&&!granted&&!planning.textOnly&&!planning.requiresNew&&!planning.explicitEdit&&repeat&&
                context.repeatRevision()==s.view.revision&&previousInput==s.interactionSerial&&
-               s.view.get(repeat)&&s.view.get(repeat)->visible)
+               s.view.get(repeat)&&s.view.get(repeat)->visible&&shown!=views.end()&&
+               shown->second.id.matches(*s.view.get(repeat))&&!planning.goal(current).missing(shown->second))
                 planning.reuse=repeat;
         }
     }
@@ -458,14 +461,14 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     }
     assistance.precise=plan.precise;
     assistance.inputEpoch=s.interactionSerial;
-    assistance.measure=[this,compact=context.preference("density")=="compact"](cp::Node& root,int pass){
+    assistance.measure=[this,compact=context.preference("density")=="compact"](cp::Node& root,int pass,int maxOuterWidth){
         if(compact&&!assistance.precise&&pass<2)pass=1-pass;
         namespace ws=canvas::workspace;
-        return assist::layout(root,ui,{0,ws::top,ws::width,ws::height},assistance.precise,pass);
+        return assist::layout(root,ui,{0,ws::top,ws::width,ws::height},assistance.precise,pass,maxOuterWidth);
     };
     assistance.proof=[this,effect=plan.effect](const cp::Runtime& candidate,const std::vector<cp::Id>& roots,
                             const std::vector<cp::Id>& adapted){
-        return ui.proof(candidate,roots,effect,adapted,planning.schematic?current:string{});
+        return ui.proof(candidate,roots,effect,adapted,planning.schematic?current:string{},verification.goal);
     };
     assistance.active=[this]{
 #ifdef AIOS_ORBIT
@@ -479,17 +482,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     verification={};
     waitingNotice=false;
     if(!compat&&!probing&&!structured){
-        ResultGoal goal;
-        goal.required=planning.requiresNew||planning.explicitEdit||planning.needsGraphic||
-                      planning.needsControl;
-        goal.graphic=planning.needsGraphic;
-        goal.control=planning.needsControl;
-        goal.marker=planning.needsMarker;
-        goal.red=current.find("红")!=string::npos||current.find("red ")!=string::npos;
-        goal.schematic=planning.schematic;
-        goal.requiresNew=planning.requiresNew;
-        goal.reuse=planning.reuse;
-        verification.begin(turn,s.view,goal);
+        verification.begin(turn,s.view,planning.goal(current));
     }
     reviewPending=mode==Presentation::Compose&&plan.review&&!planning.reuse;
     if(compat)reviewPending=mode==Presentation::PreferView||mode==Presentation::Clock;
@@ -595,7 +588,7 @@ bool Conversation::launch(){
     if(request.testDropDone)recovery.verify=false;
     // Freeze the decision before starting the worker. In particular, do not
     // stream a sentence following a recoverable refusal or a read-only reuse.
-    holdResponse=request.jsonMode||reviewPending||recovery.hasFinalReceipt(request)||
+    holdResponse=request.jsonMode||recovery.canvasProposal||reviewPending||recovery.hasFinalReceipt(request)||
         verification.action()||(!compat&&(planning.primary||reviewed||
         recovery.used.count("canvas_inspect")||recovery.used.count("canvas_discover")));
 #ifdef AIOS_ORBIT
@@ -622,7 +615,23 @@ void Conversation::work(){
         std::lock_guard<std::mutex> guard(lock);
         delta+=text;
     };
-    result=probing?probe(cfg,cancel):backend.generate(cfg,request,append,cancel);
+    if(recovery.canvasProposal){
+        // Avoid a second layer of JSON string escaping on a damaged drawing
+        // call. The real request retains its narrowed local capability list.
+        Request draft=request;
+        draft.tools=Json::array();
+        draft.jsonMode=true;
+        auto& system=draft.messages.at(0).at("content").get_ref<string&>();
+        const auto contextAt=system.find("\n[AIOS context] ");
+        system.insert(contextAt==string::npos?system.size():contextAt,
+            "\n[AIOS drawing recovery] Your previous canvas arguments were invalid JSON. Nothing was applied. "
+            "For this response only, return one complete JSON object containing the canvas_apply arguments "
+            "directly. No tool wrapper, quoted JSON, Markdown or commentary. Reuse scene_rev as base_rev, "
+            "viewport_rev and catalog_rev from the successful inspect. Include ops, an array of objects. "
+            "For a new view use one create operation with kind and a complete node. Use few marks, short "
+            "labels, quoted keys, and simple numbers. Omit optional fields. If impossible return {}.");
+        result=backend.generate(cfg,draft,append,cancel);
+    }else result=probing?probe(cfg,cancel):backend.generate(cfg,request,append,cancel);
     done=true;
 }
 
@@ -675,7 +684,8 @@ bool Conversation::finishPresentation(const string& status){
         return true;
     }
     if((verification.outcome=="shown"||verification.outcome=="reused")&&
-       result.error.empty()&&result.message.contains("content")&&result.message["content"].is_string()&&
+       status.rfind("AI done",0)==0&&result.error.empty()&&!result.message.contains("tool_calls")&&
+       result.message.contains("content")&&result.message["content"].is_string()&&
        !result.message.at("content").get_ref<const string&>().empty()){
         ui.localReceipt=false;
         publish(result.message.at("content").get<string>());
@@ -789,7 +799,8 @@ bool Conversation::recover(){
     granted=false;
     ui.answer.clear();
     reviewPending=false;
-    recovery.resume(request);
+    recovery.resume(request,!compat&&mode==Presentation::Compose&&assistance.inspected&&
+                    result.malformedCanvas&&planning.primary&&boardReady());
     if(!sendPacket("+[recovery=resume detail="+recovery.issue+"] "))finish("AI error: terminal_write");
     else if(!launch())finish(cancel?interrupted():"AI error: worker");
     return true;
@@ -839,17 +850,30 @@ Json Conversation::applyOrbitLayout(const string& raw){
 
 const char* Conversation::dispatchCalls(){
     auto& s=ui.model;
-    if(!recovery.allows(request,result.message.at("tool_calls")))return "AI error: replay_blocked";
+    const bool proposal=std::exchange(recovery.canvasProposal,false);
+    Json proposed;
+    if(proposal){
+        // Only the local dispatcher sees this normalized operation. Do not
+        // manufacture a provider call ID, append a fake tool receipt, or
+        // publish the raw JSON as a user-visible response.
+        if(result.message.contains("tool_calls")||!result.message.contains("content")||
+           !result.message.at("content").is_string())return "AI error: unexpected_tools";
+        proposed=Json::array({{{"function",{{"name","canvas_apply"},
+                          {"arguments",std::move(result.message["content"])}}}}});
+        result.message=Json::object();
+    }
+    const auto& operations=proposal?proposed:result.message.at("tool_calls");
+    if(!recovery.allows(request,operations))return "AI error: replay_blocked";
     if(request.jsonMode||request.tools.empty())return "AI error: unexpected_tools";
-    if(!compat)for(const auto& call:result.message.at("tool_calls")){
+    if(!compat)for(const auto& call:operations){
         const auto& name=call.at("function").at("name");
         if(std::none_of(request.tools.begin(),request.tools.end(),[&](const Json& entry){
            return entry.at("function").at("name")==name;
         }))return "AI error: unexpected_tools";
     }
     string batch;
-    request.messages.push_back(result.message);
-    for(const auto& call:result.message.at("tool_calls")){
+    if(!proposal)request.messages.push_back(result.message);
+    for(const auto& call:operations){
         if(!active())return interrupted();
         if(!compat&&recovery.applies&&request.tools.empty()){
             // Pair the provider's remaining call IDs but never dispatch past
@@ -950,7 +974,11 @@ const char* Conversation::dispatchCalls(){
         // Compare canonical calls and results, ignoring provider-generated IDs.
         // A new revision, argument or result lets the chain continue.
         batch+=Json(name).dump()+"\n"+args.dump()+"\n"+content+"\n";
-        request.messages.push_back({{"role","tool"},{"tool_call_id",call.at("id")},{"content",content}});
+        if(proposal){
+            request.tools=Json::array();
+            request.messages[0]["content"].get_ref<string&>()+="\n[AIOS canvas result] "+status+
+                ". End this turn in one plain sentence based on the latest verified board. No tools or JSON.";
+        }else request.messages.push_back({{"role","tool"},{"tool_call_id",call.at("id")},{"content",content}});
         if(!active())return interrupted();
     }
     if(recovery.resumed)recovery.restrictTools(request);
@@ -997,7 +1025,7 @@ bool Conversation::tick(){
         workerRunning=false;
         if(result.error.empty()&&reviewPending&&!result.message.contains("tool_calls")&&review())
             return true;
-        if(result.error.empty()&&holdResponse&&!verification.action()&&!probing&&
+        if(result.error.empty()&&holdResponse&&!verification.action()&&!probing&&!recovery.canvasProposal&&
            !result.message.contains("tool_calls")&&result.message.contains("content")&&
            result.message["content"].is_string())
             part=result.message["content"].get<string>();
@@ -1053,7 +1081,7 @@ bool Conversation::tick(){
         }
     }
 #endif
-    else if(result.message.contains("tool_calls")){
+    else if(recovery.canvasProposal||result.message.contains("tool_calls")){
         if(recovery.applies&&request.tools.empty()){
             if(!localReceipt("unexpected_tools"))finish(interrupted());
         }

@@ -31,6 +31,7 @@ struct Hit {
 };
 struct UI : canvas::Raster {
     explicit UI(int width,int height);
+    static cp::Box answerPreview();
 #ifdef AIOS_ORBIT
     orbit::Host* appHost=nullptr; // Live UI only. Trial renderers have no connection.
     std::vector<cp::Box> externalAreas() const;
@@ -78,8 +79,11 @@ struct UI : canvas::Raster {
     int textLines(const string& text,double sizeVU,int widthVU,bool bold=false) const;
     // Validate the actual rendered candidate without publishing a frame or firing input.
     string proof(const cp::Runtime& candidate,const std::vector<Id>& changedRoots,bool requireEffect,
-                 const std::vector<Id>& adapted,const string& spatialQuestion={});
+                 const std::vector<Id>& adapted,const string& spatialQuestion={},const ai::ResultGoal& goal={});
 private:
+    // Only the private trial renderer may advance a source independently.
+    const char* trialSource=nullptr;
+    int timeSample(const string& source) const;
     struct Proof;
     Proof* checks=nullptr;
     ai::FrameEvidence draftFrame,written;

@@ -32,6 +32,9 @@ struct Result {
     // Fixed local diagnostic only. Never copy an upstream message or payload here.
     std::string detail{};
     bool testDropped = false;
+    // Single, completed tool response with unusable canvas arguments. The
+    // bytes are discarded, never logged or repaired by the decoder.
+    bool malformedCanvas = false;
 };
 
 // Called synchronously for visible text only. Deltas are provisional until success.

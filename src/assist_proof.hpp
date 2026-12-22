@@ -99,7 +99,7 @@ UI::UI(const UI& source,Proof& proof):Raster(source.W,source.H),
     checks(&proof) {}
 
 string UI::proof(const cp::Runtime& candidate,const std::vector<Id>& changedRoots,bool requireEffect,
-                 const std::vector<Id>& adapted,const string& spatialQuestion){
+                 const std::vector<Id>& adapted,const string& spatialQuestion,const ai::ResultGoal& goal){
     if(changedRoots.empty())return requireEffect?"missing_effect":"";
     Proof state;
     UI preview(*this,state);
@@ -139,7 +139,8 @@ string UI::proof(const cp::Runtime& candidate,const std::vector<Id>& changedRoot
         };
         std::vector<RGB> decoration;
         bool subjectVisible=!requireEffect||!adaptive;
-        auto render=[&](bool inspectDiagram=false)->string{
+        ai::VisibleView subject;
+        auto render=[&](bool initial=false)->string{
             // A drag hit or a heading is not evidence of visible content.
             // Compare pixels after all clipping, bindings and overdraw.
             state.decorationOnly=true;
@@ -152,8 +153,7 @@ string UI::proof(const cp::Runtime& candidate,const std::vector<Id>& changedRoot
             preview.pixels=background;
             state.textInk.assign(preview.pixels.size(),0);
             state.labels.clear();
-            ai::VisibleView subject;
-            if(inspectDiagram){
+            if(initial){
                 subject.id=ai::ViewIdentity::from(*preview.model.view.get(id));
                 preview.probes.clear();
                 preview.observing=&subject;
@@ -161,22 +161,29 @@ string UI::proof(const cp::Runtime& candidate,const std::vector<Id>& changedRoot
             preview.element(*preview.model.view.get(id),id);
             preview.observing=nullptr;
             if(auto error=state.verify(preview,adaptive);!error.empty())return error;
-            if(inspectDiagram){
+            if(initial){
+                const bool diagram=adaptive&&!spatialQuestion.empty();
                 // Require actual distinct samples of the illustration, without
                 // letting its caption, container or controls supply the span.
                 int x0=W,y0=H,x1=-1,y1=-1;
                 for(const auto& p:preview.probes){
-                    if(p.point&&state.textInk[p.index])return "marker_obscured";
+                    if(diagram&&p.point&&state.textInk[p.index])return "marker_obscured";
                     if(preview.pixels[p.index]!=p.color)continue;
                     int x=int(p.index%W),y=int(p.index/W);
                     x0=std::min(x0,x);x1=std::max(x1,x);
                     y0=std::min(y0,y);y1=std::max(y1,y);
+                    subject.marker|=p.point;
+                    subject.red|=p.red;
                     if(!p.red)++subject.shapes;
                 }
-                if(auto issue=ai::ResultVerification::schematicIssue(subject,preview.model.view,spatialQuestion))
-                    return issue;
-                if(std::max(x1-x0,y1-y0)<std::max(px(3),std::min(region.w,region.h)/4))
-                    return "graphic_cluster";
+                if(diagram){
+                    if(auto issue=ai::ResultVerification::schematicIssue(subject,preview.model.view,spatialQuestion))
+                        return issue;
+                    if(std::max(x1-x0,y1-y0)<std::max(px(3),std::min(region.w,region.h)/4))
+                        return "graphic_cluster";
+                }
+                for(const auto& h:preview.hits)if(h.target)subject.control=true;
+                if(auto issue=goal.missing(subject))return issue;
             }
             if(!subjectVisible){
                 // A tiny corner placeholder can toggle pixels while leaving
@@ -196,9 +203,32 @@ string UI::proof(const cp::Runtime& candidate,const std::vector<Id>& changedRoot
             }
             return differs(decoration)?"":"empty_view";
         };
-        if(auto error=render(adaptive&&!spatialQuestion.empty());!error.empty())return error;
+        if(auto error=render(true);!error.empty())return error;
         const auto controls=preview.hits;
         std::vector<RGB> sample;
+        if(goal.time!=TimeDisplay::None){
+            // Exercise each required port in isolation. A static readout, an
+            // unrelated ticking mark or a fully covered hand cannot supply
+            // another port's evidence. The real frame and input stay untouched.
+            capture(sample);
+            auto changesPixels=[&](const char* port){
+                preview.trialSource=port;
+                preview.hits.clear();
+                preview.pixels=background;
+                preview.checks=nullptr;
+                preview.element(*root,id);
+                preview.checks=&state;
+                preview.trialSource=nullptr;
+                return differs(sample);
+            };
+            subject.hms=subject.hms&&changesPixels("timeA.hms");
+            if(!subject.hms||goal.time==TimeDisplay::Analog)
+                subject.pairedHands=subject.pairedHands&&changesPixels("timeA.hour")&&changesPixels("timeA.minute");
+            if(auto issue=goal.missing(subject))return issue;
+            preview.hits=controls;
+            for(int y=0;y<region.h;++y)
+                std::copy_n(sample.begin()+y*region.w,region.w,preview.pixels.begin()+(y+region.y)*W+region.x);
+        }
         std::map<Id,Rect> excluded;
         auto rememberControls=[&](){
             for(const auto& hit:preview.hits)if(hit.target){

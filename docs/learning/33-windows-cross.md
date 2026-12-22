@@ -91,6 +91,20 @@ Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密�
 
 在源码仓库运行 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/context_test.py all`。需要本机 OpenSSL。临时 WA 来宾会向本机 HTTPS 服务提交合成问题，用临时证书和随机测试值逐次核对请求，覆盖重复提问、拖动、收起与恢复、正文过滤、授权到期与撤销、工具执行前后的状态。测试不调用真实模型。
 
+### 验证白板上的自定义绘图
+
+正常关机后用 `AIOS.cmd` 启动新镜像。确认云端开启，在 Orbit 旁边留一些空间，向小球输入 `show me a clock`。观察时间是否持续变化。要看指针，可以明确说 `show me an analog clock`。当前时间源采用东京时间（JST）。模型决定外观和排版，来宾负责按秒更新，走时无需反复请求模型。
+
+在调试串口用 `ai status` 查看上一题。新建成功时应有 `last_commits=1`、`presentation=shown` 和 `evidence=verified`。相同问题复用已有结果时可以看到 `presentation=reused`。用 `ai canvas inspect` 对照 `scene_rev` 和 `display_revision`。再问一题或关闭云端会更新或清除这些诊断。
+
+| 观察 | 判断 |
+| --- | --- |
+| `last_refusal=missing_live_time` 或 `missing_hands` | 某次试绘缺少有效的实时输出。对照最后一次提交和显示结果，确认同轮改稿是否成功。 |
+| `last_issue=args_json`、`resumed=1` | 某次模型调用的参数格式不合法。检查 `last_applies`、`last_commits` 和 `presentation`，区分恢复成功与未提交。 |
+| `last_commits=1`、`presentation=shown`、`local_receipt=1` | 画面已显示，模型收尾未完成。保留原成果，系统不会重放提交。 |
+
+只测这两条故障路径可在源码目录运行 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/context_test.py all --clock-only`。两种架构均使用临时 WA 虚拟机和本机模拟 HTTPS 服务。测试会核对未发布的占位内容、参数格式恢复、时钟区域连续走时、Orbit 外框与导航次数。完整的 `context_test.py all` 也包含这组检查。
+
 ### 给本机分配虚拟核心和内存
 
 Windows 项目启动器读取 `out/cross/state/resources.ini`。两个架构共用这份本机设置，基础版和 Orbit 分开配置。以下设置已在本机 64 GiB 内存的开发环境测试。

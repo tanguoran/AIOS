@@ -20,7 +20,9 @@ struct Selection {
     unsigned version=0;
     string stage;
 };
-// Compatibility hint for the model's presentation policy only.
+// Required data output, independent of the view's shape or layout.
+enum class TimeDisplay { None, Live, Digital, Analog };
+TimeDisplay requestedTimeDisplay(string question);
 bool requestsClock(string question);
 struct Workbench {
     cp::Runtime runtime;

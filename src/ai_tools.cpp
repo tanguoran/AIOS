@@ -520,6 +520,15 @@ Json correction(Assistance& a,const string& reason){
     if(a.corrections==1&&reason=="missing_subject")
         reply["action"]="Include the complete subject and its effect now. Use local VU coordinates "
                         "spanning the graphic's width and height, not a tiny placeholder.";
+    if(a.corrections==1&&reason=="missing_live_time")
+        reply["action"]=R"(Nothing was published. Revise once now. Use a visible text node with "bindings":{"text":"timeA.hms"} and no literal text. A heading, test label or fixed reading cannot tick.)";
+    if(a.corrections==1&&reason=="missing_hands")
+        reply["action"]="Revise once now. Draw two visible upward lines with different lengths, keys H and M, "
+                        "and a common pivot. On the graphic bind mark/H/rotation to timeA.hour "
+                        "and mark/M/rotation to timeA.minute. Keep both visible.";
+    if(a.corrections==1&&(reason=="graphic"||reason=="marker"||reason=="control"))
+        reply["action"]="Revise once now. The requested "+reason+" is missing. Include the actual visible "
+                        "marks or bound controls in the composition. Labels alone are insufficient.";
     return reply;
 }
 
@@ -597,7 +606,27 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
         int pass;
     };
     std::vector<Variant> variants;
-    for(int pass=0;pass<(automatic?3:1);++pass){
+    constexpr int passes=3;
+    std::array<Box,passes> unplaced{};
+    std::array<int,maxWidth+1> heights{};
+    for(int attempt=0;attempt<(automatic?2*passes:1);++attempt){
+        const int pass=attempt%passes;
+        const bool retry=attempt>=passes;
+        int width=maxWidth;
+        if(retry){
+            // Only when every natural layout missed, remeasure from the
+            // original design in the widest gap that can fit its height.
+            if(attempt==passes){
+                if(!variants.empty())break;
+                heights=planner.stationaryHeights();
+            }
+            const auto b=unplaced[pass];
+            if(!b.w)continue;
+            width=b.w-1;
+            while(width>=8&&heights[width]<b.h)--width;
+            // Avoid squeezing a wide composition into a sliver.
+            if(width<8||width*2<b.w)continue;
+        }
         auto trial=req;
         layout::Placement placement;
         if(a){
@@ -605,16 +634,19 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
                 return error("interaction_changed");
             for(auto& op:trial.ops)if(op.kind=="create"&&!op.target){
                 if(!a->measure)return error("measurement_unavailable");
-                problem=a->measure(op.node,pass);
+                problem=a->measure(op.node,pass,width);
                 if(problem=="assist_budget")problem="size_limit";
                 if(!problem.empty()||a->precise)continue;
                 auto& b=op.node.box;
                 if(!planner.legalSize(b))problem="size_limit";
                 else if(b.w*b.h>planner.remaining())problem="area_limit";
                 else {
-                    placement=planner.find(b.w,b.h,preference,trial.ops.size()==1);
+                    placement=planner.find(b.w,b.h,preference,!retry&&trial.ops.size()==1);
                     if(placement)b=placement.box;
-                    else problem="continuous_space";
+                    else {
+                        if(!retry)unplaced[pass]=b;
+                        problem="continuous_space";
+                    }
                 }
             }
             if(!problem.empty())continue;
@@ -1047,6 +1079,7 @@ Intent intent(const Workbench& s,string q){
         has({"只听","别弹","只告诉我","只回答","不要打开","别打开","不用显示","只读给我听",
              "just answer","no pictures","no graphics","only tell me","just the answer"});
     if(p.textOnly)return p;
+    p.time=demo::requestedTimeDisplay(q);
     // A manipulation intended to demonstrate an effect needs visible output
     // beyond the control itself. Recording a choice is useful on its own.
     p.effect=has({"揭晓","揭开答案","亲手试","动手试",
@@ -1102,7 +1135,8 @@ string adaptivePrompt(const Intent& p){
     prompt+=p.precise?
         "Keep the user's exact layout. Use integer VU for all boxes. ":
         "The runtime sizes the root, labels and controls by content and places them. Omit their x,y,w,h in flow. "
-        "Inspect options. Each has one feasible outer w,h in VU, including padding. Never combine slots. "
+        "If inspect returns no options, omit placement and let the runtime find space. "
+        "Each available option has one feasible outer w,h in VU, including padding. Never combine slots. "
         "An optional placement string is a slot ref. Prefer a no-confirmation fit. Never move another root. "
         "Keep related items together. Use short labels in plain ASCII or common simplified Chinese. "
         "Use shape marks for dots, arrows and icons. Avoid emoji, symbol glyphs and duplicate state text. "

@@ -31,7 +31,7 @@ struct Assistance {
     bool precise=false, inspected=false;
     cp::Id focus=0, inputEpoch=0;
     unsigned corrections=0, created=0;
-    std::function<std::string(cp::Node&,int)> measure;
+    std::function<std::string(cp::Node&,int pass,int maxOuterWidth)> measure;
     std::function<std::string(const cp::Runtime&,const std::vector<cp::Id>&,
                               const std::vector<cp::Id>&)> proof;
     std::function<bool()> active;
@@ -52,6 +52,7 @@ Json parseArguments(const std::string& bytes, size_t limit=maxToolArguments);
 Presentation presentation(const demo::Workbench&, std::string question);
 struct Intent {
     bool textOnly=false, review=false, precise=false, effect=false;
+    demo::TimeDisplay time=demo::TimeDisplay::None;
 };
 Intent intent(const demo::Workbench&,std::string question);
 std::string adaptivePrompt(const Intent&);

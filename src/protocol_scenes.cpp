@@ -347,12 +347,10 @@ bool Workbench::reset() {
     return showClock() && compare(true);
 }
 
-bool requestsClock(string question) {
+static TimeDisplay timeRequest(string question,bool compatibility) {
     // Accept a whole display request, never a substring of "timer", quoted
     // content, a negation, or a question about a different time zone.
     for(char& c:question)if(c>='A'&&c<='Z')c+=32;
-    for(auto hint:{"analog","analogue","second hand","秒针","指针","表盘"})
-        if(question.find(hint)!=string::npos)return false;
     std::string_view text(question);
     auto take=[&](std::string_view word){
         if(text.substr(0,word.size())!=word)return false;
@@ -364,17 +362,47 @@ bool requestsClock(string question) {
     while(!text.empty()&&std::string_view(" .?!").find(text.back())!=text.npos)text.remove_suffix(1);
     for(std::string_view mark:{"。","！","？"})
         if(text.size()>=mark.size()&&text.substr(text.size()-mark.size())==mark)text.remove_suffix(mark.size());
+    if(!compatibility){
+        // Strip only complete display modifiers. Keep zone names, negations,
+        // literal readings and the rest of a compound task intact.
+        for(std::string_view suffix:{" please"," on the canvas"," on the whiteboard"}){
+            if(text.size()<suffix.size()||text.substr(text.size()-suffix.size())!=suffix)continue;
+            text.remove_suffix(suffix.size());
+            while(!text.empty()&&(text.back()==' '||text.back()==','))text.remove_suffix(1);
+        }
+    }
     take("请");take("帮我");
-    if(take("显示")||take("展示")||take("画出")||take("打开")){
+    if(!compatibility)take("在白板上");
+    if(take("显示")||take("展示")||take("画出")||take("打开")||(!compatibility&&take("画"))){
         take("一下");
-        take("一个");take("东京");
-        return text=="时间"||text=="时钟"||text=="当前时间";
+        if(!take("一个")&&!compatibility)take("个");
+        take("东京");
+        if(text=="时间"||text=="时钟"||text=="当前时间")return TimeDisplay::Live;
+        if(!compatibility){
+            if(text=="指针时钟"||text=="指针钟"||text=="指针式时钟")return TimeDisplay::Analog;
+            if(text=="数字钟"||text=="数字时钟")return TimeDisplay::Digital;
+        }
+        return TimeDisplay::None;
     }
     take("please ");
-    if(!take("show ")&&!take("display ")&&!take("open ")&&!take("bring up "))return false;
+    if(!take("show ")&&!take("display ")&&!take("open ")&&!take("bring up ")&&
+       (compatibility||!take("draw ")))return TimeDisplay::None;
     take("me ");
-    if(!take("the "))take("a ");
+    if(!take("the ")&&!take("a ")&&!compatibility)take("an ");
+    if(!compatibility)take("live ");
     if(!take("current "))take("tokyo ");
-    return text=="time"||text=="clock"||text=="time on the canvas"||text=="clock on the canvas";
+    if(text=="time"||text=="clock"||text=="time on the canvas"||text=="clock on the canvas")
+        return TimeDisplay::Live;
+    if(!compatibility){
+        if(text=="analog clock"||text=="analogue clock")return TimeDisplay::Analog;
+        if(text=="digital clock")return TimeDisplay::Digital;
+    }
+    return TimeDisplay::None;
+}
+TimeDisplay requestedTimeDisplay(string question){
+    return timeRequest(std::move(question),false);
+}
+bool requestsClock(string question){
+    return timeRequest(std::move(question),true)==TimeDisplay::Live;
 }
 } // namespace demo

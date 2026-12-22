@@ -14,6 +14,7 @@ struct TurnRecovery {
     std::set<std::string> used;
     bool resumed = false;
     bool verify = false;
+    bool canvasProposal = false;
     unsigned applies = 0, commits = 0;
     std::string issue = "none";
     std::string lastApply = "none";
@@ -52,9 +53,19 @@ struct TurnRecovery {
         }
     }
 
-    void resume(Request& req) {
+    void resume(Request& req, bool malformedCanvas=false) {
         resumed = true;
         restrictTools(req);
+        // A private JSON proposal is a different encoding of the one
+        // remaining capability. Never reopen a used or withdrawn tool.
+        if(malformedCanvas&&!applies&&used.count("canvas_inspect")){
+            for(const auto& entry:req.tools)if(entry.at("function").at("name")=="canvas_apply"){
+                auto allowed=Json::array({entry});
+                req.tools=std::move(allowed);
+                canvasProposal=true;
+                break;
+            }
+        }
         // Retain successful tool messages in order. Never append a partial
         // response or repeat the user question as a fresh instruction.
         auto& system = req.messages.at(0).at("content").get_ref<std::string&>();
