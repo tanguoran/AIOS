@@ -169,6 +169,52 @@ void browserQuestions() {
     }
 }
 
+void toolbarEdits() {
+    for (bool publicWeb : {false, true}) {
+        WebIntent request;
+        for (string text : {"change the layout", "Please adjust the layout.", "Could you change layout?",
+                            "change the layout again", "Change the Orbit layout", "change the layout of Orbit",
+                            "调整布局", "请帮我改一下布局。", "换个布局", "调整浏览器的布局",
+                            "把浏览器导航栏换到左侧竖排，地址栏放最上面，保留前进、后退和刷新。别重新加载网页。",
+                            "Put the address bar and buttons at the bottom", "Move the toolbar to the right"}) {
+            assert(request.prepare(text, publicWeb).empty());
+            assert(request.layoutTopic && request.layout && request.relevant);
+            assert(request.needsBinding(true) && request.needsBinding(false));
+            assert(request.address.empty() && request.target == WebIntent::None);
+            reject(request, envelope(freeUI, alias));
+        }
+        for (string text : {"Do not change the Orbit layout", "Don't rearrange the Orbit toolbar",
+                            "How do I change the Orbit layout?", "How to move the address bar?",
+                            "How do I change the layout?", "请不要调整浏览器布局", "如何把地址栏放在下面"}) {
+            assert(request.prepare(text, publicWeb).empty());
+            assert(request.layoutTopic && !request.layout && !request.relevant);
+            assert(!request.needsBinding(true) && !request.needsBinding(false));
+        }
+        for (string text : {"change the layout of Memo", "Change the Clock layout", "调整时钟的布局",
+                            "change the whiteboard layout", "change the page layout in Orbit",
+                            "更改白板布局", "修改浏览器里的网页正文布局", "change the layout of Notes in Orbit",
+                            "Where is Orbit?", "Where is the Orbit toolbar?", "Orbit 在哪儿？"}) {
+            assert(request.prepare(text, publicWeb).empty());
+            assert(!request.layoutTopic && !request.layout && !request.relevant);
+        }
+        string site = "Move the Orbit toolbar to the left without opening https://example.org/private";
+        assert(request.prepare(site, publicWeb).empty());
+        assert(request.layout && request.target == WebIntent::None && request.address.empty());
+        assert(site.find("targetA") != string::npos && site.find("private") == string::npos);
+    }
+    // orbit_layout receives the raw UI object, never a navigation envelope.
+    for (char mode : {'A', 'B'}) {
+        const auto& ui = mode == 'A' ? freeUI : prefabUI;
+        orbit::Controls plan;
+        string error;
+        assert(orbit::compileControls(mode, ui, plan, error));
+        for (const auto& bad : {envelope(ui, "null"), envelope(ui, alias),
+                                ui.substr(0, ui.size()-1) + R"(,"open":"targetA"})",
+                                ui.substr(0, ui.size()-1) + R"(,"tab":"tabA"})"})
+            assert(!orbit::compileControls(mode, bad, plan, error));
+    }
+}
+
 void unsafeSites() {
     for (string text : {"打开 127.0.0.1", "打开 10.1.2.3", "打开 https://192.168.1.100/",
                         "在浏览器打开 localhost", "打开 localhost", "打开 localhost:8080",
@@ -191,6 +237,7 @@ int main() {
     navigationOnly();
     layoutOnly();
     browserQuestions();
+    toolbarEdits();
     unsafeSites();
     std::puts("PASS Orbit Web intent, redaction, target authorization and A/B binding boundaries");
 }

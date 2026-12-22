@@ -105,6 +105,13 @@ void historyAndRecovery() {
     e.finish(15);
     e.begin("text only",6,16);
     assert(!e.canvasAllowed() && e.history(17).empty());
+    auto blocked=request(e,"text only",17);
+    assert(e.allowMessages(blocked,17));
+    auto controls=call;
+    controls["function"]["name"]="orbit_layout";
+    blocked.push_back({{"role","assistant"},{"tool_calls",Json::array({controls})}});
+    blocked.push_back({{"role","tool"},{"tool_call_id","c1"},{"content","{}"}});
+    assert(!e.allowMessages(blocked,17));
     e.finish(18);
     e.command("default",19);
     assert(e.canvasAllowed());

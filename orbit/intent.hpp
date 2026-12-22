@@ -7,7 +7,7 @@ namespace orbit {
 struct WebIntent {
     enum Target { None, Literal, Homepage };
     Target target=None;
-    bool relevant=false, layout=false;
+    bool relevant=false, layout=false, layoutTopic=false;
     std::string address;
     std::string prepare(std::string& user,bool publicWeb=true);
     bool needsBinding(bool ready) const {

@@ -95,7 +95,8 @@ private:
     std::atomic_bool done{false},cancel{false};
     bool probing=false,share=false,granted=false,wipeAfterJoin=false;
 #ifdef AIOS_ORBIT
-    bool orbitPlan=false;
+    bool orbitPlan=false,orbitLayout=false;
+    Json applyOrbitLayout(const std::string&);
 #endif
     Presentation mode=Presentation::Automatic;
     bool reviewPending=false,reviewed=false;
