@@ -31,6 +31,11 @@ flowchart TB
             Instance <-->|"动作与状态"| Browser["Orbit 浏览会话 · 导航与文档"]
             Instance <--> Surface["Canvas 窗框合成 · App Surface"]
             Surface --> Canvas
+            Workspace["显示尺寸 → 全屏 VU 和系统顶栏"] --> Canvas
+            Workspace --> Context
+            Canvas -->|"悬停或选中"| Close["本地关闭 · 复验目标和显示修订"]
+            Close -->|"仅移除视图"| Session
+            Surface -->|"用户确认结束会话"| Quick["原位空地址框 · Canvas 输入组件"]
         end
         Private["C / W 独立客户端 · 私有预绑定和同一 Canvas 运行时"] -->|"App Surface 整窗"| Surface
         Private <-->|"私有会话"| Web
@@ -40,6 +45,8 @@ flowchart TB
         Core <--> Data["vda · 用户对象盘"]
         Bridge -->|"发现、绑定、重排与单次导航"| Core
         Browser <-->|"Session · 尺寸、输入与帧"| Web["独立 web-runtime · WPE WebKit"]
+        Quick -->|"用户提交有效网址"| Supervisor["orbit-launch · 等待旧进程回收后重启"]
+        Supervisor --> Web
         Runtime["vdb · 只读浏览器环境"] --> Web
         Web --> Egress["受限出口代理"]
     end

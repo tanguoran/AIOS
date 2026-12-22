@@ -20,7 +20,22 @@ struct Port {
 struct Slot {
     Id id;
     Id when;
-    Slot(Id id,Id when={}):id(std::move(id)),when(std::move(when)){}
+    scene::Style style{};
+    Slot(Id id,Id when={},scene::Style style={}):id(std::move(id)),when(std::move(when)),style(std::move(style)){}
+};
+// A provider may offer named, prebound rows. Metrics are logical pixels at
+// the minimum scale. Canvas owns sizing, projection, painting and input.
+struct RowMetrics {
+    int control=40, inset=8, padding=8, gap=8;
+    int height() const {return control+2*padding;}
+    int width(int cells) const {return 2*inset+(cells-1)*(control+gap)+180;}
+};
+struct RowVariant {
+    Id name;
+    std::string description;
+    RowMetrics metrics;
+    std::string tone;
+    std::vector<Slot> slots;
 };
 struct Prefab {
     Id ref;
@@ -29,6 +44,8 @@ struct Prefab {
     Id emptyAction;
     Id stretch;
     std::string description;
+    std::vector<RowVariant> variants{};
+    bool hasRow() const {return !slots.empty()||!variants.empty();}
 };
 struct Catalog {
     std::vector<Port> ports;
@@ -49,6 +66,7 @@ struct Layer {
     std::vector<Slot> slots; // Nonempty for a prebound flow.
     Id stretch;
     bool compact=false;
+    RowMetrics metrics{};
 };
 struct Plan {
     const Catalog* authority=nullptr;
@@ -68,5 +86,9 @@ struct Plan {
 Json parseDeclaration(const std::string&);
 std::string compile(const Catalog&,Access,const Json&,scene::Viewport minimum,Plan&,Json* diagnostic=nullptr);
 std::string expand(const Catalog&,const Prefab&,bool compact,Dock,Plan&);
+// For a collapsed native view. Reuse the installed editor and submit ports,
+// while leaving the decorative handle to the outer window's drag controller.
+inline constexpr int dragHandleWidth=32;
+std::vector<Item> compactInputRow(int width,int height,Item field,Item action);
 bool repairable(const std::string&);
 } // namespace canvas::native

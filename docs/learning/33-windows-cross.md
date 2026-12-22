@@ -27,7 +27,7 @@
 
 ### 在 Windows 使用 Orbit
 
-**直接浏览网页**。双击根目录的 **AIOS-Orbit.cmd**（x86-64）或 **AIOS-Orbit-ARM64.cmd**（ARM64）。等 Orbit 起始页出现，按 **Ctrl+L** 输入 `www.kernel.org` 并回车。也可输入搜索词。F2 收起，F1 恢复。确认关闭后再按 F1 会打开一个没有历史的新会话。浏览器保留单标签、用户手势下的同窗跳转、中文字体和媒体播放。网页只接受公共域名的 HTTPS 443。手动浏览不需要模型或密钥。
+**直接浏览网页**。双击根目录的 **AIOS-Orbit.cmd**（x86-64）或 **AIOS-Orbit-ARM64.cmd**（ARM64）。等 Orbit 起始页出现，按 **Ctrl+L** 输入 `www.kernel.org` 并回车。也可输入搜索词。F2 收起，F1 恢复。点 × 并确认后会结束会话，在原窗口左上角留下空地址框。拖左侧六个点移动它，输入网址再按 Enter 或点箭头打开新会话。F1 只负责恢复已收起的界面。浏览器保留单标签、用户手势下的同窗跳转、中文字体和媒体播放。网页只接受公共域名的 HTTPS 443。手动浏览不需要模型或密钥。
 
 **让 AI 打开网页**。已完成一键配置并构建 Orbit 时，双击 **AIOS.cmd** 或 **AIOS-DeepSeek.cmd** 使用与 Mac 日常机对应的 WA。等云端启用，按 / 后输入 `open www.kernel.org in orbit` 并回车。AI 入口先显示画布，收到请求后才会布置控件和导航。用户主动提问可能计费。未配置云端时 **AIOS.cmd** 继续启动基础离线画布。显式 `.\AIOS.cmd run --base --deepseek` 可继续在原基础盘上使用云端。
 
@@ -60,7 +60,12 @@
 
 W 和 C 都由独立 Orbit 客户端提供手动界面。WA、WB 和对应的本地模式 A、B 通过 Canvas 接入，A 可自由组合页面、导航控件和预制件，B 可安排预绑定组件和装饰。三种模式共用 Canvas 绘制与输入。仅 WA 可加 `--scene` 做单页外置控件实验。C、A、B 的浏览服务只能访问隔离的来宾测试站。W、WA、WB 通过来宾代理访问公网。使用 `--terminal` 时输入 `ai orbit status` 查看服务状态，自动密钥通道与调试或终端参数互斥。
 
-外置控件实验 `--scene` 默认使用 Mac 验收分辨率 1280×800。可单独指定 `--resolution`，最小窗口 72×48 VU 的内容需放入 1280×800 的共享表面。常规模式继续沿用已保存的分辨率。
+### 白板和 Orbit 的操作
+
+- 顶栏保留给系统。空白处没有快捷操作。点 Orbit 标题栏的方框铺满下方工作区，再点重叠方框还原。右下角可拖动调整大小，输入球留在底部中央。
+- 移入普通卡片或选中它，点角上的 × 关闭当前视图。已保存的数据保留。固定状态限制 AI 修改，用户仍可手动关闭。
+- Orbit 的减号或 F2 保留网页、输入和历史。用顶栏的 Orbit 或 F1 恢复。点 × 时可取消，单按回车不会确认。确认后清空原网页、页面输入和历史，原位置留下可拖动的空地址框。输入有效网址后才启动新会话，沿用原控件布局。尚未绑定布局时使用日常版。小地址框不接收搜索词。
+- 在已连接模型的 WA 或 WB 里，可试 `Use the daily preset in Orbit`、`Switch Orbit to compact`、`Use the reading preset in Orbit`。阅读版用 Enter 提交网址。AI 可选用 `app/orbit/NavigationBar@2.0.0` 的 `daily`、`compact` 或 `reading`，也可按模式组合独立控件。`--scene` 外置控件实验沿用所选分辨率，使用独立的绝对坐标契约。
 
 ### Orbit 构建与验证
 
@@ -168,7 +173,7 @@ memory_mib = 8192
 
 宽度范围为 800 到 3840 像素，高度为 600 到 2160 像素。图形启动和交互调试优先使用命令行参数，其次读取本机的 `out/cross/state/resolution.txt`，最后用 1280×800。串口模式忽略已保存的值。自动测试默认使用 1280×800，发行验证始终使用相同的基准。设置与两个对象盘分开存放，不随 Git 或 ZIP 分发。
 
-启动器用同一组宽高设置 VirtIO GPU 的 `xres`、`yres` 和 Linux 的 `video=宽x高-32`。来宾在 `src/display.cpp` 打开 `/dev/fb0`，用 `ioctl(FBIOGET_VSCREENINFO)` 获取实际像素尺寸。Canvas Protocol 在 `src/protocol_ui.cpp` 按宽度除以 160 和高度除以 100 的较小值换算 VU，等比居中。宽高比与 16∶10 不同会有边距。核对串口中的 `Protocol ready` 尺寸和 `build/logs` 中的截图。测试根据相同的换算点击输入球，并在光标之外检查输入框的出现与收起。
+启动器用同一组宽高设置 VirtIO GPU 的 `xres`、`yres` 和 Linux 的 `video=宽x高-32`。来宾在 `src/display.cpp` 打开 `/dev/fb0`，用 `ioctl(FBIOGET_VSCREENINFO)` 获取实际像素尺寸。Canvas Protocol 在 `src/protocol_ui.cpp` 按宽度除以 160 和高度除以 100 的较小值换算 VU，长边扩展至整个显示面，最后一个单元对齐像素边界。1920×1080 是 178×100 VU，去掉 6 VU 顶栏后可用 178×94。QEMU 宿主窗口缩放可能产生窗口外侧黑边，白板只使用来宾帧缓冲区内的像素。核对串口中的 `Protocol ready` 尺寸和 `build/logs` 中的截图。测试根据相同的换算点击输入球，并在光标之外检查输入框的出现与收起。
 
 ### 鼠标跟手与点击定位
 

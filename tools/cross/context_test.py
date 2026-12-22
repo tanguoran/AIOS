@@ -101,6 +101,11 @@ PREFAB_UI = {
     "navigate": ("Make the bar more spacious.", "The navigation request was rejected."),
     "normal": ("Switch to the normal navigation prefab.", "Applied the normal navigation bar."),
 }
+LIGHT_PREFAB = "app/orbit/NavigationBar@2.0.0"
+LIGHT_CASES = {"daily": "daily", "dense": "compact", "reading": "reading"}
+for variant_id, variant in LIGHT_CASES.items():
+    for suite in (ORBIT_UI, PREFAB_UI):
+        suite[variant_id] = (f"Use the light {variant} navigation preset.", f"Applied the {variant} preset.")
 REJECTED_LAYOUTS = {"reject", "bind", "navigate"}
 
 
@@ -123,6 +128,8 @@ def check_layout_schema(schema, prefab=False):
 
 
 def orbit_ui_plan(case, overlap=False):
+    if case in LIGHT_CASES:
+        return dict(version="0.3", ref=LIGHT_PREFAB, variant=LIGHT_CASES[case])
     if case in ("compact", "normal"):
         return dict(version="0.3", ref=NAV_PREFAB, variant=case)
     if case in PREFAB_UI:
@@ -199,14 +206,14 @@ class OrbitUIHandler(checks.ContextHandler):
         require(board["complete"] and board["frame_ready"] and board["revision"] == 0
                 and len(board["windows"]) == 1, "Unverified Orbit frame or unexpected canvas write")
         browser = board["windows"][0]
-        layout = current if current in ("none", "compact", "normal") else "custom"
+        layout = LIGHT_CASES.get(current, current if current in ("none", "compact", "normal") else "custom")
         require(browser["role"] == "browser" and browser["title"] == browser["layout_provider"] == "Orbit"
                 and browser["protected"]
                 and browser["bounds"] == test.orbit_bounds and browser["viewport_vu"] == [116, 66]
                 and browser.get("toolbar", "none") == layout and browser.get("controls_displayed", False) == (layout != "none")
                 and not ({"url", "draft", "history", "screenshot", "document", "page_text"} & browser.keys()),
                 "Wrong Orbit viewport, private browser state or stale toolbar")
-        require(browser.get("scene") == (orbit_ui_plan(current) if layout == "custom" else None),
+        require(browser.get("scene") == (orbit_ui_plan(current) if layout != "none" else None),
                 "Browser context lost committed geometry or style, or projected an uncommitted draft")
         require(browser.get("visibility") == ({"idle": True, "canBack": False} if current == "group" else None),
                 "Conditional state did not match the displayed scene or exposed private slot state")
@@ -1244,7 +1251,7 @@ def check_orbit_ui(console, monitor, fixture):
         run("ai status", f"last_requests={calls+2}", f"last_tools={calls}", f"last_applies={calls}",
             f"last_commits={int(case not in REJECTED_LAYOUTS)}", f"feedback_rounds={calls-1}", "local_receipt=0",
             "action=canvas_layout")
-        state(case if case in ("compact", "normal") else "custom")
+        state(LIGHT_CASES.get(case, case if case in ("compact", "normal") else "custom"))
         rgb = frame(monitor)
         if case == "custom":
             hint = sample(7, 3, 36, 3)
@@ -1281,6 +1288,13 @@ def check_orbit_ui(console, monitor, fixture):
                     and sample(6, 33, 6, 6).count(b"\xff\xff\xff") < 300
                     and sample(18, 34, 6, 6) == b"\xff"*(6*6*64*3),
                     "Missing conditional ellipse, group offset, text, line or overlaid control")
+        elif case in LIGHT_CASES:
+            height = {"daily": 58, "dense": 46, "reading": 38}[case]
+            def row(y):
+                i = ((17*8+y)*monitor.width+200)*3
+                return rgb[i:i+3*600]
+            require(row(0) != b"\xff"*1800 and row(height-1) != row(0)
+                    and row(height)==b"\xff"*1800, "Wrong responsive preset height")
         elif case in ("compact", "normal"):
             height = 6 if case == "compact" else 7
             require(sample(30, 0, 40) == bytes.fromhex("f4f7fb")*(40*64)
@@ -1453,7 +1467,7 @@ def check_edits(console, monitor, fixture):
     monitor.move(16, 16)
     scene = inspect_canvas(run)
     rgb = frame(monitor)
-    previous = pixels(rgb, EDIT_CARD)
+    selected_pixels = previous = pixels(rgb, EDIT_CARD)
     heading = pixels(rgb, [127, 23, 23, 5])
     require(scene["scene_rev"] == 2 and previous != blank, "Setup or drag failed")
 
@@ -1464,6 +1478,15 @@ def check_edits(console, monitor, fixture):
     run("ai layout list", f"{int(selected)}@{EDIT_CARD[0]},{EDIT_CARD[1]}(manual)")
     monitor.click(45*8, 40*8)
     run("ai context status", "selected=0")
+    previous = pixels(frame(monitor), EDIT_CARD)
+    # Selection adds the corner close control. Check the rest of the card
+    # byte-for-byte, then compare each subsequent state to its own baseline.
+    def content(p):
+        stride = EDIT_CARD[2]*8*3
+        return b"".join(p[y*stride:y*stride+(stride-32*3 if y<32 else stride)]
+                        for y in range(EDIT_CARD[3]*8))
+    require(previous != selected_pixels and content(previous) == content(selected_pixels),
+            "Selection did not show a close button or disturbed the note")
     fixture.edit_revision = scene["scene_rev"]
     run("ask " + REMOVE_IT, "Which window?", "AI done. tools=0")
     run("ai status", "last_requests=2", "last_tools=0", "last_commits=0")
@@ -1475,11 +1498,12 @@ def check_edits(console, monitor, fixture):
     monitor.click((EDIT_CARD[0]+4)*8, (EDIT_CARD[1]+4)*8)
     monitor.move(16, 16)  # Keep the software pointer outside the pixel sample.
     run("ai context status", "selected=" + selected.decode())
+    require(pixels(frame(monitor), EDIT_CARD)==selected_pixels, "The selected close control did not return")
     run("ask " + REMOVE_IT, "No change.", "AI done. tools=0")
     run("ai status", "last_requests=2", "last_tools=0", "last_commits=0")
     require(fixture.events == [REMOVE_IT, REMOVE_IT], "Unexpected selection request count")
     require(inspect_canvas(run)["scene_rev"] == scene["scene_rev"], "Dismissal ran without a model call")
-    require(pixels(frame(monitor), EDIT_CARD) == previous, "Selection changed the contents of the card")
+    require(content(pixels(frame(monitor), EDIT_CARD)) == content(previous), "Selection changed the contents of the card")
     monitor.click(136*8, 60*8)
 
     for i, question in enumerate(EDIT_QUESTIONS):

@@ -13,6 +13,17 @@ bool Session::start(bool publicWeb){
     return web.listen("/run/orbit/web.sock",1002);
 }
 
+void Session::clear(){
+    // Keep the authenticated listener, layout and the Core authorization
+    // callback. Core action serials belong to this boot, not to a WebView.
+    web.disconnect();
+    action=received=stateSeq=document=afterFrame=0;
+    documentReady=false;
+    state={};
+    browser.reset();
+    dirty=true;
+}
+
 void Session::command(const std::string& op,const std::string& url){
     dirty=true;
     auto fail=[&](const char* id){
@@ -27,8 +38,9 @@ void Session::command(const std::string& op,const std::string& url){
         }else if(!allowedAddress(url))return fail("policy");
     }
     if(attempt>=UINT32_MAX)return fail("denied");
-    auto next=++attempt;
-    if(authorize&&!authorize(unsigned(next),op))return fail("denied");
+    const auto serial=++attempt;
+    if(authorize&&!authorize(unsigned(serial),op))return fail("denied");
+    const auto next=action+1;
     if(!web.send(Json{{"id",next},{"op",op},{"url",url}}.dump()))return fail("process");
     action=next;
     std::fprintf(stderr,"Orbit submit id=%llu op=%s\n",(unsigned long long)next,op.c_str());

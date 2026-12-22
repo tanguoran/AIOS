@@ -108,11 +108,11 @@ def check_window(serial, state, bounds=None):
 
 def check_drag(monitor, serial):
     # Keep the fixture's original position for the remaining pixel checks.
-    origin, moved = [2, 12, 117, 72], [29, 18, 117, 72]
+    origin, moved, corner = [2, 12, 117, 72], [29, 18, 117, 72], [0, 6, 117, 72]
     start = serial.offset()
     check_window(serial, "visible", origin)
     check_unavailable(serial.command, "what is on whiteboard")
-    for src, dst in ((origin, moved), (moved, origin)):
+    for src, dst in ((origin, moved), (moved, corner), (corner, origin)):
         monitor.move(8 * (src[0] + 55), 8 * src[1] + 20)
         monitor.button(True)
         monitor.move(8 * (dst[0] + 55), 8 * dst[1] + 20)
@@ -189,16 +189,14 @@ def test(arch):
             trial.vm, trial.monitor = process, monitor
             check_drag(monitor, serial)
             trial.close()
-            check_window(serial, "closed")
+            check_window(serial, "collapsed", [2, 12, 42, 6])
             start = serial.offset()
-            monitor.key("f1")
+            orbit.submit_launcher(monitor, serial.path, start, "127.0.0.1:8777/")
             serial.wait("Orbit WPE started mode=C", start, timeout=90)
-            trial.wait(extra.blank, "reopened")
-            check_window(serial, "visible", [2, 12, 117, 72])
-            if b"Orbit submit" in serial.path.read_bytes()[start:]:
-                raise RuntimeError("Reopening Orbit replayed a navigation")
-            monitor.click(484, 492)
+            serial.wait("Orbit submit id=1 op=navigate", start)
             trial.wait(orbit.page_visible, "new-session", timeout=90)
+            orbit.check_fresh_visit(serial.path.read_bytes()[start:], "C")
+            check_window(serial, "visible", [2, 12, 117, 72])
             check_named_widgets(monitor, serial)
             trial.close(cancel=True)
             serial.command("ai status", "cloud=off key=missing")

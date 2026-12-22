@@ -109,20 +109,23 @@ def has_content(before, frame):
     return rows >= 22 and outer >= 10
 
 
-def visit(vm, monitor, host, action, previous, before):
-    orbit.chord(monitor, "ctrl", "l")
-    for char in f"https://{host}/":
-        if char == ":":
-            orbit.chord(monitor, "shift", "semicolon")
-        else:
-            monitor.key({"/":"slash", ".":"dot"}.get(char, char))
-    start = canvas.SERIAL.stat().st_size
-    monitor.key("ret")
+def visit(vm, monitor, host, action, previous, before, *, launcher_start=None):
+    if launcher_start is None:
+        orbit.chord(monitor, "ctrl", "l")
+        orbit.type_address(monitor, f"https://{host}/")
+        start = canvas.SERIAL.stat().st_size
+        monitor.key("ret")
+        name = f"{action:02}-{host}"
+    else:
+        start = launcher_start
+        orbit.submit_launcher(monitor, canvas.SERIAL, start, f"https://{host}/")
+        canvas.expect(vm, b"Orbit WPE started mode=W", start, timeout=30)
+        name = "05-reopened"
     canvas.expect(vm, f"Orbit submit id={action} op=navigate".encode(), start)
     document = wait_commit(vm, start, action, previous)
     deadline = time.monotonic()+12
     while True:
-        frame = monitor.snapshot(f"{action:02}-{host}", .5)
+        frame = monitor.snapshot(name, .5)
         if has_content(before, frame):
             break
         if time.monotonic() >= deadline:
@@ -140,7 +143,7 @@ def exercise(vm, monitor):
     verify_private(vm)
     monitor.move(1080, 520)
     monitor.key("f1")
-    frame = monitor.snapshot("00-start")
+    blank = frame = monitor.snapshot("00-start")
     if b"Orbit submit" in canvas.SERIAL.read_bytes():
         raise RuntimeError("Unexpected automatic navigation")
     document = 0
@@ -167,16 +170,14 @@ def exercise(vm, monitor):
     time.sleep(.45)
     monitor.click(744, 512)
     canvas.expect(vm, b"remaining=0 rss_kib=0 fds=0", start, timeout=25)
-    monitor.key("f1")
-    canvas.expect(vm, b"Orbit WPE started mode=W", start, timeout=30)
-    canvas.expect(vm, b"action=0 busy=0 back=0 forward=0 result=ok document=0", start)
-    monitor.snapshot("04-reopened", .6)
-    if b"Orbit submit" in canvas.SERIAL.read_bytes()[start:]:
-        raise RuntimeError("Closing or reopening replayed a navigation")
+    if not orbit.collapsed(monitor.snapshot("04-collapsed", .6)):
+        raise RuntimeError("Missing empty address field after closing Orbit")
+    visit(vm, monitor, "example.org", 1, 0, blank, launcher_start=start)
+    orbit.check_fresh_visit(canvas.SERIAL.read_bytes()[start:], "W")
     verify_private(vm)
     if any(token in canvas.SERIAL.read_bytes() for token in (b"example.org", b"kernel.org")):
         raise RuntimeError("Website identity appeared on the guest console")
-    print("PASS fresh blank session, no navigation replay or URL diagnostics", flush=True)
+    print("PASS fresh HTTPS session, no navigation replay or URL diagnostics", flush=True)
 
 
 if __name__ == "__main__":

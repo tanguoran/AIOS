@@ -41,6 +41,25 @@ Catalog describe(){
          {},portId(Part::Address),"Embedded address and submit only. Can combine with independent navigation buttons in free binding mode"},
         {document,portId(Part::Page),{},{},{},"Page surface for embedded composition"}
     };
+    // The preset declares existing ports and presentation tokens. Canvas
+    // resolves visibility, sizing, projected input regions and actual pixels.
+    const Slot back{portId(Part::Back),{},{"ink","round"}};
+    const Slot forward{portId(Part::Forward),{},{"ink","round"}};
+    const Slot reload{portId(Part::Reload),"idle",{"ink","round"}};
+    const Slot stop{portId(Part::Stop),"busy",{"rose","round"}};
+    const Slot address{portId(Part::Address),{},{"blue","round"}};
+    const Slot goButton{portId(Part::Go),{},{"blue","round","filled"}};
+    c.prefabs.push_back({"app/orbit/NavigationBar@2.0.0",portId(Part::Page),{},{},portId(Part::Address),
+        "Preferred responsive navigation. Full preset includes the page. Only embedded rows need a separate page",
+        {
+            {"daily","comfortable full controls",{42,12,8,6},"blue",
+             {back,forward,reload,stop,address,goButton}},
+            {"compact","denser full controls",{36,8,5,4},"neutral",
+             {back,forward,reload,stop,{portId(Part::Address),{},{"teal","soft"}},
+              {portId(Part::Go),{},{"teal","soft","filled"}}}},
+            {"reading","most space for reading, Enter to submit",{32,8,3,4},"amber",
+             {back,{portId(Part::Address),{},{"amber","round","filled"}},reload,stop}}
+        }});
     return c;
 }
 
@@ -79,18 +98,20 @@ std::string sceneParameters(char mode){
     }
     return params.dump();
 }
-std::string schema(char mode){
+std::string schema(char mode,canvas::scene::Viewport desktop){
     if (mode == 'S')
-        return R"(Compose an independent Canvas scene. The ui object has ONLY "version":"0.3" and "nodes": an array. Each node has exactly six keys: type, bind, x, y, w, h. Choose absolute integer VU boxes including all borders. Require x>=0, y>=6, x+w<=160, y+h<=100.
+        return R"(Compose an independent Canvas scene. The ui object has ONLY "version":"0.3" and "nodes": an array. Each node has exactly six keys: type, bind, x, y, w, h. Choose absolute integer VU boxes including all borders. Require x>=0, y>=6, x+w<=)"+std::to_string(desktop.width)+", y+h<="+std::to_string(desktop.height)+R"(.
 One surface with bind="tabA.page" (window including title, minimum 72x48). Optional text_input with bind="tabA.address" (minimum 30x5, Enter submits). Optional button nodes (minimum 5x5), each bound via bind to one of tabA.go, tabA.back, tabA.forward, tabA.reload, tabA.stop. tabA.go submits tabA.address and requires that input. Use each binding at most once.
-Place the controls anywhere OUTSIDE the surface with at least 1 VU gap to it. No overlaps. Keep controls clear of the input orb x=[77,83), y=[92,98). Check all sums. No extra fields, URLs, text or scripts.)";
+Place the controls anywhere OUTSIDE the surface with at least 1 VU gap to it. No overlaps. Keep controls clear of the input orb x=[)"+
+            std::to_string(desktop.width/2-3)+","+std::to_string(desktop.width/2+3)+"), y=["+
+            std::to_string(desktop.height-8)+","+std::to_string(desktop.height-2)+R"(). Check all sums. No extra fields, URLs, text or scripts.)";
 
     if(mode!='A'&&mode!='B')return {};
     return catalog().contract(mode=='B'?Access::Prefab:Access::Bind);
 }
 
 bool compileControls(char mode,const std::string& bytes,Controls& plan,std::string& error,
-                     canvas::scene::Viewport minimum,Json* diagnostic){
+                     canvas::scene::Viewport minimum,Json* diagnostic,canvas::scene::Viewport desktop){
     Controls next;
     error.clear();
     const auto reject=[&](const char* why){error=why;return false;};
@@ -104,7 +125,7 @@ bool compileControls(char mode,const std::string& bytes,Controls& plan,std::stri
     }else if(!decl.is_object())return reject("invalid_declaration");
     else if(mode=='S'){
         std::vector<canvas::scene::Node> nodes;
-        error=canvas::scene::compile(decl,{7,72,48},nodes);
+        error=canvas::scene::compile(decl,{7,72,48},nodes,desktop);
         if(!error.empty())return false;
         next.free=true;
         next.declaration=decl.dump();
@@ -122,14 +143,16 @@ bool compileControls(char mode,const std::string& bytes,Controls& plan,std::stri
         if(next.boxes[size_t(Part::Go)].w&&!next.boxes[size_t(Part::Address)].w)return reject("missing_input");
     }else if(mode!='A'&&mode!='B')return reject("invalid_mode");
     else{
-        if(!decl.contains("version")){
+        const bool legacy=!decl.contains("version");
+        if(legacy){
             if(mode!='B')return reject("invalid_scene");
-            if(decl.size()!=3||field(decl,"tab")!="tabA"||!decl.contains("ref"))return reject("private_prefab");
+            if(decl.size()!=3||field(decl,"tab")!="tabA"||field(decl,"ref")!=navigation)return reject("private_prefab");
             decl.erase("tab");
             decl["version"]="0.3";
         }
         error=canvas::native::compile(catalog(),mode=='A'?Access::Bind:Access::Prefab,decl,minimum,next.plan,diagnostic);
         if(!error.empty())return false;
+        if(legacy)next.plan.declaration.clear();
         next.custom=!next.plan.docked;
         next.prefab=next.plan.docked;
         next.compact=field(decl,"variant")=="compact";

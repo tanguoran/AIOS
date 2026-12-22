@@ -1,24 +1,69 @@
-// Run in a Linux build VM. No framebuffer, installed app or credentials needed.
+// Packed pixel tests run natively on Windows too. The socket, memfd and
+// process tests require Linux. No framebuffer, installed app or credentials.
 #ifndef AIOS_ORBIT_TEST
 #error Compile the transport and this test with -DAIOS_ORBIT_TEST.
 #endif
 
 #include "surface.hpp"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
+#ifdef __linux__
 #include <dirent.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <vector>
+#endif
 
 namespace {
 using namespace orbit;
 
+void packedPixels() {
+    SurfacePixels frame;
+    assert(!frame.data() && !frame.prepare(0,800) && !frame.prepare(3841,1) &&
+           !frame.prepare(1,2161) && !frame.prepare(-1,-1));
+    for (auto dims : {std::array<int,2>{1280,800}, {1920,1080}, {2560,1440},
+                      {3440,1440}, {3839,2159}, {3840,2160}, {800,600}}) {
+        const int w=dims[0],h=dims[1];
+        const size_t row=size_t(w)*4, stride=row+16;
+        // Cover padded lines and a last line with no padding, exactly as
+        // accepted from a borrowed WPE buffer. Use a nonaligned base.
+        const size_t bytes=stride*(h-1)+row;
+        std::vector<uint8_t> raw(bytes+1,0xab);
+        auto* p=raw.data()+1;
+        auto put=[&](int x,int y,uint32_t color){
+            std::memcpy(p+stride*y+4*x,&color,4);
+        };
+        for (int y=0;y<h;++y) {
+            put(0,y,0xff000000u+unsigned(y));
+            put(w-1,y,0xffabcdefu-unsigned(y));
+        }
+        put(w/2,h/2,0x80201008u);
+        put(w/2+1,h/2,0);
+        assert(!frame.copyArgb(nullptr,bytes,stride,w,h));
+        assert(!frame.copyArgb(p,bytes-1,stride,w,h));
+        assert(!frame.copyArgb(p,bytes,row-1,w,h));
+        assert(!frame.copyArgb(p,bytes,SIZE_MAX,w,h));
+        assert(frame.copyArgb(p,bytes,stride,w,h));
+        std::fill(raw.begin(),raw.end(),0);
+        const auto* pixels=frame.data();
+        for (int y=0;y<h;++y) {
+            assert(pixels[y*w]==0xff000000u+unsigned(y));
+            assert(pixels[(y+1)*w-1]==0xffabcdefu-unsigned(y));
+        }
+        assert(pixels[(h/2)*w+w/2]==0xff9f8f87u);
+        assert(pixels[(h/2)*w+w/2+1]==0xffffffffu);
+    }
+    frame.clear();
+    assert(!frame.data());
+}
+
+#ifdef __linux__
 int descriptorCount() {
     DIR* dir = opendir("/proc/self/fd");
     assert(dir);
@@ -26,6 +71,43 @@ int descriptorCount() {
     while (readdir(dir)) ++count;
     closedir(dir);
     return count;
+}
+
+void largeFrame(const char* path) {
+    Server server;
+    Client client;
+    constexpr int w=3840,h=2160;
+    assert(server.listen(path,geteuid()) && server.configure(w,h));
+    assert(client.connect(path,geteuid()) && server.poll() && client.poll());
+    assert(client.width()==w && client.height()==h);
+    std::vector<uint32_t> src(size_t(w)*h,0xffbada55u);
+    src.front()=0xff123456u;
+    src.back()=0xffabcdefu;
+    assert(client.submit(src.data(),w,h));
+    assert(server.poll() && server.ready() && server.width()==w && server.height()==h);
+    assert(std::memcmp(server.pixels(),src.data(),src.size()*4)==0);
+    server.presented();
+    assert(server.input({Input::Down,w-1,h-1}));
+    Input event;
+    assert(client.poll() && client.input(event) && event.x==w-1 && event.y==h-1);
+
+    // Reconfigure with both full-resolution frames still leased. The client
+    // must not trim a slot until its release, or reuse either old frame.
+    assert(client.submit(src.data(),w,h) && client.submit(src.data(),w,h));
+    assert(server.configure(801,603) && client.poll());
+    assert(!client.submit(src.data(),801,603) && !server.input({Input::Up,w-1,h-1}));
+    assert(server.poll() && !server.ready() && client.poll());
+    src[801*603-1]=0xff332211u;
+    assert(client.submit(src.data(),801,603) && server.poll() && server.ready());
+    assert(server.pixels()[801*603-1]==0xff332211u);
+    server.presented(1);
+    assert(!server.input({Input::Down,800,602}));
+    server.presented();
+    assert(server.input({Input::Down,800,602}) && client.poll() && client.input(event));
+    assert(event.x==800 && event.y==602);
+    assert(server.configure(w,h) && client.poll());
+    assert(client.submit(src.data(),w,h) && server.poll() && server.ready());
+    assert(std::memcmp(server.pixels(),src.data(),src.size()*4)==0);
 }
 
 void exchange(const char* path) {
@@ -39,6 +121,7 @@ void exchange(const char* path) {
     assert(client.connect(path, geteuid()));
     assert(server.poll() && !server.ready());
     assert(client.poll() && client.width() == w && client.height() == h);
+    const auto configured=client.configuration();
     assert(!server.poll() && !server.ready());
     assert(!server.input({Input::Down}));
     std::vector<uint32_t> src(w*h, 0x123456);
@@ -98,6 +181,7 @@ void exchange(const char* path) {
     assert(server.configure(90, 72) && server.configure(85, 68) && server.configure(w, h));
     assert(server.poll() && !server.ready() && server.frame() == 3);
     assert(client.poll() && !server.poll() && !server.ready());
+    assert(client.configuration()==configured+3 && client.width()==w && client.height()==h);
     assert(client.submit(src.data(), w, h) && server.poll() && server.ready());
     assert(server.frame() == 5);
     server.presented(3);
@@ -109,6 +193,30 @@ void exchange(const char* path) {
     assert(client.poll() && client.closing());
     client.disconnect();
     assert(server.poll() && !server.connected() && !server.pixels());
+}
+
+void freshSession(const char* path) {
+    Server listener;
+    assert(listener.listen(path,geteuid()) && listener.configure(640,480));
+    for(const std::string url:{"http://127.0.0.1:8777/buffers","https://example.org/"}) {
+        Client app;
+        assert(!listener.openAddress(url));
+        assert(app.connect(path,geteuid()) && listener.poll() && app.poll());
+        assert(!listener.frame() && !listener.pixels() && !listener.ready());
+        assert(!app.presented() && !app.submitted() && app.configuration()==1);
+        assert(app.width()==640 && app.height()==480);
+        std::string received;
+        assert(!app.receive(received));
+        assert(!listener.openAddress("http://example.org/"));
+        assert(!listener.openAddress("https://127.0.0.1/"));
+        assert(listener.openAddress(url) && !listener.openAddress(url));
+        assert(app.poll() && app.receive(received) && received==url && !app.receive(received));
+        std::vector<uint32_t> pixels(640*480,0x123456);
+        assert(app.submit(pixels.data(),640,480) && listener.poll() && listener.ready());
+        listener.closeRequest();
+        listener.disconnect();
+        assert(!app.poll() || app.closing());
+    }
 }
 
 void reject(const char* path) {
@@ -179,9 +287,13 @@ void acrossProcesses(const char* path) {
     assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     assert(host.poll() && !host.connected());
 }
+#endif
 }
 
 int main() {
+    packedPixels();
+    std::puts("App Surface packed ARGB, stride validation, alpha and native pixels through 3840x2160 passed");
+#ifdef __linux__
     char dir[] = "/tmp/orbit-test-XXXXXX";
     assert(mkdtemp(dir));
     const std::string path = std::string(dir)+"/app.sock";
@@ -198,9 +310,12 @@ int main() {
         assert(!host.poll() && !host.connected() && !invalid.poll());
     }
     reject(path.c_str());
+    freshSession(path.c_str());
+    largeFrame(path.c_str());
     acrossProcesses(path.c_str());
     assert(descriptorCount() == original);
     assert(rmdir(dir) == 0);
     std::puts("App Surface: 20 reconnects, reconfigure, frame leases, input, controls, "
               "identity rejection, damaged packet, cross-process wake and descriptor recovery passed");
+#endif
 }

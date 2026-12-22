@@ -161,6 +161,26 @@ void button(Raster& r, Rect box, const Item& item, const View& view) {
 
     const auto accent = palette(item.style.tone).accent;
     const bool filled = item.style.variant == "filled";
+    if (item.subtle && item.style.display=="icon" && item.icon!=Symbol::None) {
+        // Quiet actions sit directly on the row, while an explicitly filled
+        // action keeps its own accent. Keep focus visible in both cases.
+        const auto radius=item.style.radius(box);
+        RGB fg=active ? accent : quiet;
+        if (focus) r.box(box,signal,radius);
+        const int inset=focus ? std::max(2,int(std::lround(2*item.scale))) : 0;
+        if (filled || hover || focus) {
+            const auto fill=filled ? !active ? blend(paper,accent,63) :
+                press ? blend(accent,ink,58) : hover ? blend(accent,paper,22) : accent :
+                blend(paper,accent,press ? 51 : hover ? 27 : 12);
+            r.box({box.x+inset,box.y+inset,box.w-2*inset,box.h-2*inset},fill,std::max(0,radius-inset));
+            if (filled) fg=active ? paper : blend(dim,accent,72);
+            if (filled && focus)
+                r.rounded(box.x+box.w*.5,box.y+box.h*.5,box.w-2*inset,box.h-2*inset,
+                          std::max(0,radius-inset),0,{}, {paper,255},item.scale);
+        }
+        symbol(r,item.icon,box.cx(),box.cy()+int(press),fg,item.scale);
+        return;
+    }
     // Keep the declared tones distinguishable even when every action is disabled.
     const auto fill = !active ? blend(paper,accent,filled ? 82 : 38) :
         filled ? blend(accent,press ? 0 : paper,press ? 54 : hover ? 24 : 0) :
@@ -191,16 +211,19 @@ void input(Raster& r, Rect box, int origin, const Item& item, View& view) {
     const bool hover = item.enabled && view.hover == item.id;
     const bool warning = !item.warning.empty();
     const bool floating = item.skin == Skin::Floating;
-    const int size = floating ? 16 : box.h == 32 ? 14 : 15;
-    int left = box.x + 12, right = box.x + box.w - 12;
+    auto px=[&](int n){return int(std::lround(n*item.scale));};
+    const int size = floating ? 16 : item.subtle ? px(box.h<px(40)?14:15) : box.h == 32 ? 14 : 15;
+    int left = box.x + px(12), right = box.x + box.w - px(12);
     if (item.skin == Skin::Styled) {
         const auto accent = palette(item.style.tone).accent;
-        const auto edge = warning ? amber : editing || hover ? accent : blend(accent,paper,88);
-        const auto fill = warning || item.style.variant == "outline" ? paper : blend(paper,accent,26);
+        const auto edge = warning ? amber : editing ? accent : item.subtle ?
+            blend(paper,accent,hover ? 127 : 49) : hover ? accent : blend(accent,paper,88);
+        const auto fill = warning || item.style.variant == "outline" ? paper :
+            blend(paper,accent,item.subtle ? 9 : 26);
         styledBox(r,box,item.style,fill,edge,editing);
-        if (item.icon != Symbol::None && box.w >= 288) {
-            symbol(r,item.icon,left+10,box.cy(),warning ? amber : accent);
-            left += 30;
+        if (item.icon != Symbol::None && box.w >= px(288)) {
+            symbol(r,item.icon,left+px(10),box.cy(),warning ? amber : accent,item.scale);
+            left += px(30);
         }
     } else if (floating) {
         const RGB edge = warning ? amber : editing ? signal : hover ? 0x93b1f3 : 0xc2d2e8;
@@ -215,18 +238,18 @@ void input(Raster& r, Rect box, int origin, const Item& item, View& view) {
                   {warning ? amber : editing ? signal : border,255},editing ? 2 : 1);
     }
     if (warning) {
-        const auto& text = item.brief.empty() || measure(r,item.warning)+104 <= right-left ?
+        const auto& text = item.brief.empty() || measure(r,item.warning,px(12))+px(104) <= right-left ?
                            item.warning : item.brief;
-        r.text(text,right,box.cy(),12,amber,2,true);
-        right -= measure(r,text)+10;
+        r.text(text,right,box.cy(),px(12),amber,2,true);
+        right -= measure(r,text,px(12))+px(10);
     } else if (!editing && !item.status.empty()) {
-        r.text(item.status,right,box.cy(),12,signal,2,true);
-        right -= std::max(72,measure(r,item.status)+10);
-    } else if (!editing && !item.shortcut.empty() && box.w >= (floating ? 360 : 300)) {
-        const int width = std::max(52,measure(r,item.shortcut,12,false)+12);
-        r.box({right-width+2,box.cy()-10,width,20},0xf1f5fa,5);
-        r.text(item.shortcut,right-width/2+2,box.cy(),12,dim,1);
-        right -= width+6;
+        r.text(item.status,right,box.cy(),px(12),signal,2,true);
+        right -= std::max(px(72),measure(r,item.status,px(12))+px(10));
+    } else if (!editing && !item.shortcut.empty() && box.w >= px(floating ? 360 : 300)) {
+        const int width = std::max(px(52),measure(r,item.shortcut,px(12),false)+px(12));
+        r.box({right-width+2,box.cy()-px(10),width,px(20)},0xf1f5fa,px(5));
+        r.text(item.shortcut,right-width/2+2,box.cy(),px(12),dim,1);
+        right -= width+px(6);
     }
 
     const auto clip = r.clip;
@@ -237,18 +260,18 @@ void input(Raster& r, Rect box, int origin, const Item& item, View& view) {
         measure(r,editor.draft,size,false,&editor.stops);
         caret += editor.stops[std::min(editor.caret,editor.draft.size())];
         anchor += editor.stops[std::min(editor.anchor,editor.draft.size())];
-        if (editing) offset = std::max(0,caret-right+2);
+        if (editing) offset = std::max(0,caret-right+px(2));
         for (auto& stop : editor.stops) stop += left-origin-offset;
         if (editing && caret != anchor)
-            r.box({std::min(caret,anchor)-offset,box.cy()-11,std::abs(caret-anchor),22},0xc7dbff,2);
+            r.box({std::min(caret,anchor)-offset,box.cy()-px(11),std::abs(caret-anchor),px(22)},0xc7dbff,2);
         r.text(editor.draft,left-offset,box.cy(),size,item.enabled ? ink : dim);
     }
     if (it == view.editors.end() || it->second.draft.empty()) {
-        const auto& hint = right-left < 192 && !item.narrowHint.empty() ? item.narrowHint :
-            (floating || right-left < 336) && !item.shortHint.empty() ? item.shortHint : item.hint;
+        const auto& hint = right-left < px(192) && !item.narrowHint.empty() ? item.narrowHint :
+            (floating || right-left < px(336)) && !item.shortHint.empty() ? item.shortHint : item.hint;
         r.text(hint,left+2,box.cy(),size,dim);
     }
-    if (editing) r.box({caret-offset,box.cy()-10,2,20},signal,1);
+    if (editing) r.box({caret-offset,box.cy()-px(10),px(2),px(20)},signal,1);
     r.clip = clip;
 }
 
@@ -335,6 +358,14 @@ void decorate(Raster& r, Rect box, const Item& item) {
     switch (item.role) {
     case Role::Panel:
         if (classic) r.box(box,0xf4f7fb);
+        else if (item.subtle && item.style.shape=="round") {
+            r.rounded(box.cx(),box.cy(),box.w-1,box.h-1,box.h/2.,0,
+                      {blend(paper,accent,6),255},{blend(paper,accent,32),255},1);
+        }
+        else if (item.subtle) {
+            r.box(box,blend(paper,accent,9));
+            r.box({box.x,box.y+box.h-1,box.w,1},blend(paper,accent,36));
+        }
         else styledBox(r,box,item.style,filled ? accent : blend(paper,accent,14),
                        filled ? blend(accent,paper,40) : accent);
         break;
@@ -360,7 +391,7 @@ void paint(Raster& r, Rect bounds, View& view, bool external) {
     const auto screen = intersect(previous,{0,0,r.W,r.H});
     const auto clip = external ? screen : intersect(screen,bounds);
     r.clip = clip;
-    if (!external) r.box(bounds,palette(view.background).background);
+    if (!external && !view.transparent) r.box(bounds,palette(view.background).background);
     for (const auto& item : view.items) {
         if (external != (item.skin == Skin::Floating)) continue;
         const auto& local = item.box;

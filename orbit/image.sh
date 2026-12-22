@@ -10,7 +10,7 @@ if ! test -s export/web.img || [[ project/orbit/disk.sh -nt export/web.img || pr
     bash project/orbit/disk.sh
 fi
 make -j6 -f project/orbit/Build.mk
-g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -DAIOS_ORBIT_TEST -Iproject/orbit \
+g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -DAIOS_ORBIT_TEST -Iproject/src -Iproject/orbit \
     project/orbit/{surface,test-surface}.cpp -o test-surface
 ./test-surface
 cp linux-6.18.7/arch/arm64/boot/Image export/

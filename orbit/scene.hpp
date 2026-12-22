@@ -7,10 +7,11 @@
 // Canvas 0.3 experiment: one flat scene in absolute VU. Geometry is independent
 // of the provider. A separate adapter must resolve every binding before commit.
 namespace canvas::scene {
-inline std::string compile(const nlohmann::json& decl, Limits limits, std::vector<Node>& result) {
+inline std::string compile(const nlohmann::json& decl, Limits limits, std::vector<Node>& result,
+                           Viewport desktop={160,100}) {
     namespace ws = workspace;
     constexpr int r = ws::orbRadius;
-    constexpr Rect orb{ws::orbX-r, ws::orbY-r, 2*r, 2*r};
+    const Rect orb{desktop.width/2-r, desktop.height-5-r, 2*r, 2*r};
     if (!decl.is_object() || decl.size() != 2 || !decl.contains("version") ||
         decl.at("version") != "0.3") return "invalid_scene";
     const auto nodes = decl.find("nodes");
@@ -30,10 +31,10 @@ inline std::string compile(const nlohmann::json& decl, Limits limits, std::vecto
         const int minW = surface ? limits.surfaceWidth : kind == Kind::TextInput ? 30 : 5;
         const int minH = surface ? limits.surfaceHeight : 5;
         Rect box{};
-        if (!integer(item, "x", 0, ws::width, box.x) ||
-            !integer(item, "y", ws::top, ws::bottom, box.y) ||
-            !integer(item, "w", minW, ws::width-box.x, box.w) ||
-            !integer(item, "h", minH, ws::bottom-box.y, box.h)) return "invalid_geometry";
+        if (!integer(item, "x", 0, desktop.width, box.x) ||
+            !integer(item, "y", ws::top, desktop.height, box.y) ||
+            !integer(item, "w", minW, desktop.width-box.x, box.w) ||
+            !integer(item, "h", minH, desktop.height-box.y, box.h)) return "invalid_geometry";
         if (!surface && intersects(box, orb)) return "input_obscured";
         for (const auto& prev : next) {
             const int gap = surface || prev.kind == Kind::Surface ? 1 : 0;

@@ -95,6 +95,60 @@ void checkWorkspaceEdges() {
     CHECK(s.view.revision == 3 && s.view.get(id)->bounds.y == 86);
 }
 
+void checkExpandedWorkspace(cp::Box area) {
+    Workbench s(area);
+    const auto mode=ai::Presentation::Compose;
+    const auto limits="x=0.."+std::to_string(area.w-1)+" y=6.."+std::to_string(area.h-1);
+    const auto orb="("+std::to_string(area.w/2)+","+std::to_string(area.h-5)+")";
+    for(const auto& prompt:{ai::systemPrompt(mode,area),ai::adaptivePrompt({},area)}){
+        CHECK(prompt.find(limits)!=std::string::npos && prompt.find(orb)!=std::string::npos);
+    }
+    Json draft,op;
+    for(const auto& tool:ai::tools(mode,area)){
+        const auto& fn=tool.at("function");
+        const auto& schema=fn.at("parameters").at("properties");
+        if(fn.at("name")=="canvas_inspect")draft=schema.at("draft");
+        if(fn.at("name")=="canvas_apply")op=schema.at("ops").at("items").at("properties");
+    }
+    CHECK(op.at("x").at("maximum")==area.w-1 && op.at("y").at("maximum")==area.h-1);
+    for(const auto& spec:{draft,op.at("node"),op.at("set")}){
+        const auto& props=spec.at("properties");
+        CHECK(props.at("x").at("maximum")==area.w-1 && props.at("y").at("maximum")==area.h-1);
+        CHECK(props.at("w").at("maximum")==area.w && props.at("h").at("maximum")==area.h-6);
+    }
+    const Json workspace={{"x",0},{"y",6},{"w",area.w},{"h",area.h-6}};
+    CHECK(read(s,"canvas_discover").at("workspace")==workspace);
+    CHECK(read(s,"canvas_inspect").at("workspace")==workspace);
+    auto full=note();
+    full.update(workspace);
+    // Draft parsing must use the same extents as apply. Keep the proposed
+    // dimensions intact so this checks parsing independently of typography.
+    ai::Assistance a;
+    a.measure=[](cp::Node&,int,int){return std::string{};};
+    auto inspect=ai::execute(s,"canvas_inspect",{{"draft",full}},"",mode,&a);
+    CHECK(inspect.at("draft_fit").at("measured_vu")==Json::array({area.w,area.h-6}));
+    CHECK(!inspect.at("draft_fit").at("fits").get<bool>() && s.view.revision==0);
+    auto result=batch(s,create(full));
+    CHECK(result.at("status")=="committed");
+    auto id=result.at("created").at("note").get<cp::Id>();
+    CHECK(batch(s,patch(id,{{"h",area.h-5}})).at("status")=="rejected");
+    CHECK(batch(s,patch(id,{{"w",area.w+1}})).at("status")=="rejected");
+    CHECK(batch(s,patch(id,{{"w",16},{"h",14}})).at("status")=="committed");
+    Json move={{"kind","move"},{"target",id},{"x",area.w-16},{"y",area.h-14}};
+    CHECK(batch(s,move).at("status")=="committed");
+    CHECK(s.view.get(id)->bounds.x==area.w-16 && s.view.get(id)->bounds.y==area.h-14);
+    CHECK(batch(s,patch(id,{{"x",area.w-15}})).at("status")=="rejected");
+    move["y"]=area.h-13;
+    CHECK(batch(s,move).at("status")=="rejected");
+    move["y"]=5;
+    CHECK(batch(s,move).at("status")=="rejected");
+    CHECK(s.view.revision==3);
+    auto before=versions(s);
+    before["ops"]=Json::array({removeOp(id)});
+    CHECK(s.runtime.resize({0,0,area.w+1,area.h+1}));
+    CHECK(run(s,before).at("error")=="stale_viewport" && s.view.get(id));
+}
+
 void checkDrawing() {
     Workbench s;
     auto out = batch(s, {create(note())});
@@ -315,6 +369,8 @@ void checkLimits() {
 int main() {
     checkCatalog();
     checkWorkspaceEdges();
+    checkExpandedWorkspace({0,0,233,100});
+    checkExpandedWorkspace({0,0,160,143});
     checkDrawing();
     checkAuthority();
     checkPresets();

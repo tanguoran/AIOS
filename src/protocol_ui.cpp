@@ -1,3 +1,4 @@
+#include "board_controls.hpp"
 #include "protocol_ui.hpp"
 #include "workspace.hpp"
 #ifdef AIOS_ORBIT
@@ -17,7 +18,10 @@ constexpr RGB white=0xffffff, edge=0xe2e9f2, green=0x118073;
 namespace work=canvas::workspace;
 constexpr int gridX=work::gridX, gridY=0, pitch=work::gridStep;
 constexpr int legacyTop=12, legacyBottom=86;
-bool snapAxis(int& start,int delta,double unit,int origin,int low,int high) {
+bool snapAxis(int& start,int delta,double unit,int origin,int low,int high,bool edge) {
+    if(low>high)return false;
+    if(edge&&start+delta/unit<=low){start=low;return true;}
+    if(edge&&start+delta/unit>=high){start=high;return true;}
     const int first=int(std::ceil(double(low-origin)/pitch));
     const int last=int(std::floor(double(high-origin)/pitch));
     if(first>last)return false;
@@ -158,8 +162,7 @@ string timeString(int minute) {
     std::snprintf(s,sizeof s,"%02d:%02d",minute/60,minute%60);
     return s;
 }
-UI::UI(int w,int h):Raster(w,h),unit(std::min(w/160.,h/100.)),
-    left((w-px(160))/2),top((h-px(100))/2){
+UI::UI(int w,int h):Raster(w,h),model(work::extent(w,h)),unit(work::scale(w,h)),left(0),top(0){
     for(int y=0;y<h;y++)for(int x=0;x<w;x++){
         float a=float(x)/w, b=float(y)/h;
         pixels[y*w+x]=blend(blend(0xe8effd,0xf3f6fc,int(a*245)),
@@ -178,9 +181,9 @@ void UI::previewDrag(Id owner,int dxPixels,int dyPixels) {
     if(n==roots.end()||!n->visible||n->pinned||unit<=0)return;
     auto target=n->bounds;
     const int right=model.runtime.discover().area.w;
-    if(snapAxis(target.x,dxPixels,unit,gridX,0,right-target.w) &&
+    if(snapAxis(target.x,dxPixels,unit,gridX,0,right-target.w,cloud) &&
        snapAxis(target.y,dyPixels,unit,gridY,cloud?work::top:legacyTop,
-                (cloud?work::bottom:legacyBottom)-target.h))
+                (cloud?model.runtime.discover().area.h:legacyBottom)-target.h,cloud))
         drag={owner,target};
 }
 int UI::px(double vu) const {return int(std::round(vu*unit));}
@@ -204,6 +207,9 @@ int UI::textLines(const string& s,double sizeVU,int widthVU,bool bold) const {
 }
 Rect UI::physical(cp::Box b) const {
     auto r=cp::project(b,unit);
+    const auto area=model.runtime.discover().area;
+    if(b.w>0&&b.x+b.w==area.w)r.w=W-r.x;
+    if(b.h>0&&b.y+b.h==area.h)r.h=H-r.y;
     return {r.x+left,r.y+top,r.w,r.h};
 }
 #ifdef AIOS_ORBIT
@@ -243,7 +249,26 @@ void UI::add(Rect r,string action,Id owner,Id target,int radius) {
     }
 }
 
-cp::Box UI::answerPreview(){return {86,work::orbY-3,32,6};}
+cp::Box UI::answerPreview() const {
+    const auto area=model.runtime.discover().area;
+    const cp::Box preferred{area.w/2+6,area.h-8,32,6};
+    // Reserve and paint the same slot. The in-flight answer must not cover
+    // a manually placed card and revoke its reference on the next model call.
+    for(int gap=6;area.w/2+gap+preferred.w<=area.w;++gap){
+        for(int x:{area.w/2+gap,area.w/2-gap-preferred.w}){
+            if(x<0)continue;
+            auto slot=preferred;
+            slot.x=x;
+            const auto& roots=model.view.root.children;
+            if(std::none_of(roots.begin(),roots.end(),[&](const auto& root){
+                auto b=root.bounds;
+                return root.visible&&b.x<slot.x+slot.w&&slot.x<b.x+b.w&&
+                       b.y<slot.y+slot.h&&slot.y<b.y+b.h;
+            }))return slot;
+        }
+    }
+    return preferred;
+}
 
 int UI::timeSample(const string& source) const {
     if(!trialSource||source!=trialSource)return secondsOfDay;
@@ -665,10 +690,13 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
     }else if(n.type=="rule")box({x,y,r.w,std::max(1,px(.12))},edge);
     for(const auto& child:n.children)element(child,owner,dxVU,dyVU);
     clip=previous;
+    if(topLevel&&!checks)BoardControls::draw(*this,n,r);
 }
 
 void UI::toolbar() {
-    const auto bar=physical({0,0,work::width,work::top});
+    const auto area=model.runtime.discover().area;
+    const int extra=area.w-work::width;
+    const auto bar=physical({0,0,area.w,work::top});
     const int cy=bar.cy();
     auto X=[&](double x){return left+px(x);};
     box(bar,0xfafcff);
@@ -707,25 +735,25 @@ void UI::toolbar() {
     const bool assist=!working&&(model.quiet||model.dismissed);
     const bool offer=!typing&&!reading&&!drag.owner&&panel==Panel::None&&(layout||assist);
     if(offer){
-        if(layout)action(75,17,"预览布局   G","layout",true);
-        else action(75,17,"允许辅助绘图","resume-visuals",true);
+        if(layout)action(75+extra,17,"预览布局   G","layout",true);
+        else action(75+extra,17,"允许辅助绘图","resume-visuals",true);
     }
     if(drag.owner)
-        statusText(50,42,"网格吸附   "+to_string(drag.target.x)+", "+to_string(drag.target.y)+
+        statusText(50,42+extra,"网格吸附   "+to_string(drag.target.x)+", "+to_string(drag.target.y)+
                    " VU   ·   Esc 取消",blue);
     else if(!working&&!offer&&model.notice.empty()&&selectedView&&model.view.get(selectedView))
-        statusText(50,42,"已选中窗口",blue);
-    else statusText(50,offer?24:42,model.notice,ink);
+        statusText(50,42+extra,"已选中窗口",blue);
+    else statusText(50,(offer?24:42)+extra,model.notice,ink);
     if(enabled&&!working&&!typing&&panel==Panel::None)
-        action(93,13,"上下文   K","context",false);
-    statusText(106,18,enabled?modelName:date,dim);
-    divider(125);
-    box({X(127),cy-px(.48),px(.96),px(.96)},offlineCanvas?dim:connected?green:0xdb9139,px(.48));
-    label(offlineCanvas?"离线模式":connected?"网络已连接":"等待网络",X(129),cy,1.7,dim);
-    label(enabled?"云端开启":"云端关闭",X(139),cy,1.7,enabled?blue:dim);
-    divider(147);
+        action(93+extra,13,"上下文   K","context",false);
+    statusText(106+extra,18,enabled?modelName:date,dim);
+    divider(125+extra);
+    box({X(127+extra),cy-px(.48),px(.96),px(.96)},offlineCanvas?dim:connected?green:0xdb9139,px(.48));
+    label(offlineCanvas?"离线模式":connected?"网络已连接":"等待网络",X(129+extra),cy,1.7,dim);
+    label(enabled?"云端开启":"云端关闭",X(139+extra),cy,1.7,enabled?blue:dim);
+    divider(147+extra);
     for(int i=0;i<2;++i){
-        const auto r=physical({148+i*6,0,6,work::top});
+        const auto r=physical({148+extra+i*6,0,6,work::top});
         const string name=i?"power":"help";
         const bool hover=r.contains(mx,my);
         if(hover)box({r.x+px(.6),r.y+px(.6),r.w-2*px(.6),r.h-2*px(.6)},pale,px(2.4));
@@ -784,8 +812,11 @@ void UI::controls() {
 }
 
 void UI::cloudControls() {
-    auto X=[&](double v){return left+px(v);};
-    auto Y=[&](double v){return top+px(v);};
+    const auto area=model.runtime.discover().area;
+    const int dx=area.w/2-work::orbX,dy=area.h-work::bottom;
+    auto dock=[&](cp::Box b){b.x+=dx;b.y+=dy;return physical(b);};
+    auto X=[&](double v){return left+px(v+dx);};
+    auto Y=[&](double v){return top+px(v+dy);};
     auto star=[&](double x,double y,double size,RGB color){
         int r=std::max(1,px(size));
         for(int i=-r;i<=r;++i){
@@ -795,7 +826,7 @@ void UI::cloudControls() {
         }
     };
     auto button=[&](cp::Box b,string action,string title,bool primary=false,string glyph=""){
-        Rect r=physical(b);
+        Rect r=dock(b);
         bool hover=r.contains(mx,my);
         box(r,primary?(hover?0x254cce:blue):(hover?0xdce8ff:white),px(2.4));
         if(!glyph.empty())icon(glyph,r.x+px(3.3),r.cy(),blue);
@@ -816,7 +847,7 @@ void UI::cloudControls() {
         if(g!=type.end())extent+=g->second.advance*(2.02/(48.*64.));
     }
     int width=typing?std::clamp(int(std::ceil(extent+15)),30,76):8;
-    const auto bar=physical({work::orbX-width/2,work::orbY-4,width,8});
+    const auto bar=dock({work::orbX-width/2,work::orbY-4,width,8});
     const int cx=typing?bar.x+bar.w-px(4):X(work::orbX);
     const int r=px(work::orbRadius);
     Rect orb{cx-r,cy-r,r*2,r*2};
@@ -847,8 +878,8 @@ void UI::cloudControls() {
         line(cx,cy-px(1.2),cx,cy+px(1.2),white,px(.32));
         for(int sign:{-1,1})line(cx,cy-px(1.2),cx+sign*px(1.1),cy,white,px(.32));
     }else{
-        star((cx-left)/unit-.14,work::orbY+.12,1.65,white);
-        star((cx-left)/unit+1.07,work::orbY-1.01,.58,white);
+        star((cx-left)/unit-dx-.14,work::orbY+.12,1.65,white);
+        star((cx-left)/unit-dx+1.07,work::orbY-1.01,.58,white);
     }
     if(typing||panel!=Panel::None)return;
     if(!reading){
@@ -856,11 +887,11 @@ void UI::cloudControls() {
             auto rows=wrap(answer.empty()?"正在回答…":answer,25,1.74);
             Rect preview=physical(answerPreview());
             box(preview,white,px(3),226);
-            label((working?rows.back():rows.front())+(rows.size()>1?"…":""),X(88),cy,1.74,dim);
+            label((working?rows.back():rows.front())+(rows.size()>1?"…":""),preview.x+px(2),preview.cy(),1.74,dim);
             add(preview,"read",0,0,px(3));
         }
         if(hovering&&!working&&answer.empty()){
-            Rect hint=physical({73,work::orbY-9,14,5});
+            Rect hint=dock({73,work::orbY-9,14,5});
             box(hint,ink,px(2.5));
             label("提问   /",hint.cx(),hint.cy(),1.75,white,1);
         }
@@ -872,12 +903,12 @@ void UI::cloudControls() {
     page=std::clamp(page,0,pages-1);
     int lines=std::min(count,int(rows.size())-page*count);
     int start=86-16-lines*4;
-    auto sheet=physical({42,start,76,86-start});
+    auto sheet=dock({42,start,76,86-start});
     surface(sheet);
     add(sheet,"sheet");
     label(localReceipt?"状态":working?"正在回答":"回答",X(46),Y(start+5),2.26,ink,0,true);
     label(localReceipt?"系统回执":enabled?"云端模型"+answerNotice:"模型未连接",X(54),Y(start+5),1.8,muted);
-    Rect close=physical({110,start+2,6,6});
+    Rect close=dock({110,start+2,6,6});
     icon("dismiss",close.cx(),close.cy(),dim);
     add(close,"close-chat");
     for(int i=0;i<lines;++i)
@@ -905,33 +936,37 @@ void UI::overlay() {
     }
     hits.clear();
     box({0,0,W,H},0x0c1f40,113);
-    Rect pane=physical({50,29,60,42});
+    const auto desktop=model.runtime.discover().area;
+    const int dx=(desktop.w-work::width)/2,dy=(desktop.h-work::bottom)/2;
+    const int panelX=px(dx),panelY=px(dy);
+    auto popup=[&](cp::Box b){b.x+=dx;b.y+=dy;return physical(b);};
+    Rect pane=popup({50,29,60,42});
     surface(pane);
-    auto title=[&](string t){label(t,W/2,top+px(35),2.9,ink,1,true);};
+    auto title=[&](string t){label(t,W/2,panelY+px(35),2.9,ink,1,true);};
     auto button=[&](cp::Box area,string t,string a,bool primary) {
-        auto r=physical(area);
+        auto r=popup(area);
         box(r,primary?blue:pale,px(1.6));
         label(t,r.cx(),r.cy(),2,primary?white:ink,1,true);
         add(r,a);
     };
-    auto sub=[&](string t,int y){label(t,W/2,top+px(y),2.1,dim,1);};
+    auto sub=[&](string t,int y){label(t,W/2,panelY+px(y),2.1,dim,1);};
 #ifdef AIOS_ORBIT
     if(panel==Panel::OrbitClose){
-        title("Close Orbit?");
-        sub("This ends the private browsing session.",44);
-        sub("Unsaved page input will be lost.",50);
+        title("End this Orbit session?");
+        sub("Only the empty address bar will remain.",44);
+        sub("History and unsaved input will be lost.",50);
         button({55,61,24,6},"Cancel","cancel",true);
-        button({81,61,24,6},"Close Orbit","orbit/close",false);
+        button({81,61,24,6},"End session","orbit/close",false);
         return;
     }
 #endif
     if(panel==Panel::Context||panel==Panel::Layout){
         const bool privacy=panel==Panel::Context;
-        surface(physical({32,19,96,62}));
+        surface(popup({32,19,96,62}));
         auto lineAt=[&](const string& text,int y,RGB color=dim){
-            label(text,W/2,top+px(y),1.84,color,1);
+            label(text,W/2,panelY+px(y),1.84,color,1);
         };
-        label(privacy?"本机授权   ·   上下文":"本机确认   ·   布局",W/2,top+px(25),2.65,ink,1,true);
+        label(privacy?"本机授权   ·   上下文":"本机确认   ·   布局",W/2,panelY+px(25),2.65,ink,1,true);
         if(privacy){
             auto field=[&](const string& name){
                 auto at=contextInfo.find(" "+name+"=");
@@ -958,12 +993,12 @@ void UI::overlay() {
             if(layoutPending){
                 // Trusted local silhouettes only. Never redraw private contents.
                 auto miniature=[&](int x,bool after){
-                    label(after?"调整后":"当前",left+px(x+20),top+px(30),1.8,ink,1,true);
-                    box(physical({x,33,40,19}),pale,px(.6));
-                    constexpr double scale=std::min(40./work::width,18.5/work::height);
+                    label(after?"调整后":"当前",panelX+px(x+20),panelY+px(30),1.8,ink,1,true);
+                    box(popup({x,33,40,19}),pale,px(.6));
+                    const double scale=std::min(40./desktop.w,18.5/(desktop.h-work::top));
                     auto tile=[&](cp::Box b,RGB color){
-                        box({left+px(x+20+(b.x-work::width*.5)*scale),
-                             top+px(33.25+(b.y-work::top)*scale),
+                        box({panelX+px(x+20+(b.x-desktop.w*.5)*scale),
+                             panelY+px(33.25+(b.y-work::top)*scale),
                              std::max(1,px(b.w*scale)-1),std::max(1,px(b.h*scale)-1)},color,px(.3));
                     };
                     for(const auto& n:model.view.root.children)if(n.visible){
@@ -1030,7 +1065,7 @@ void UI::guides(Rect r) {
     const int stroke=std::max(1,px(.14));
     for(int x=gridX;x<model.runtime.discover().area.w;x+=pitch)
         box({left+px(x)-px(.7),r.y-stroke/2,px(1.4),stroke},blue,0,144);
-    for(int y=cloud?work::top:legacyTop;y<=(cloud?work::bottom:legacyBottom);y+=pitch)
+    for(int y=cloud?work::top:legacyTop;y<=(cloud?model.runtime.discover().area.h:legacyBottom);y+=pitch)
         box({r.x-stroke/2,top+px(y)-px(.7),stroke,px(1.4)},blue,0,144);
 }
 void UI::draw() {

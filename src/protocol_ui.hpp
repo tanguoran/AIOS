@@ -31,7 +31,7 @@ struct Hit {
 };
 struct UI : canvas::Raster {
     explicit UI(int width,int height);
-    static cp::Box answerPreview();
+    cp::Box answerPreview() const;
 #ifdef AIOS_ORBIT
     orbit::Host* appHost=nullptr; // Live UI only. Trial renderers have no connection.
     std::vector<cp::Box> externalAreas() const;

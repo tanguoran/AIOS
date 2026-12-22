@@ -424,7 +424,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     assistance.measure=[this,compact=context.preference("density")=="compact"](cp::Node& root,int pass,int maxOuterWidth){
         if(compact&&!assistance.precise&&pass<2)pass=1-pass;
         namespace ws=canvas::workspace;
-        return assist::layout(root,ui,{0,ws::top,ws::width,ws::height},assistance.precise,pass,maxOuterWidth);
+        return assist::layout(root,ui,ws::usable(ui.model.runtime.discover().area),assistance.precise,pass,maxOuterWidth);
     };
     assistance.active=[this]{
 #ifdef AIOS_ORBIT
@@ -441,7 +441,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     if(agent.deciding)startDecision();
     else if(!probing){
         request.messages.push_back({{"role","system"},{"content",structured?
-            "Return a single valid JSON object, without Markdown or prose.":systemPrompt(mode)}});
+            "Return a single valid JSON object, without Markdown or prose.":systemPrompt(mode,ui.model.runtime.discover().area)}});
         if(!structured){
             appendHistory();
             systemTools();
@@ -459,7 +459,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
 }
 
 void Conversation::systemTools(){
-    request.tools=tools(mode);
+    request.tools=tools(mode,ui.model.runtime.discover().area);
     if(!compat&&mode==Presentation::Compose)PresentationPlan::advertise(request.tools);
     if(agent.action=="inspect"){
         auto& list=request.tools;
@@ -564,7 +564,7 @@ const char* Conversation::acceptDecision(){
             };
             verification.begin(turn,s.view,planning.goal());
             reviewPending=intent.review;
-            prompt=adaptivePrompt(intent)+planning.prompt();
+            prompt=adaptivePrompt(intent,ui.model.runtime.discover().area)+planning.prompt();
             prompt+=agent.edits.empty()?" This plan permits new roots only.":
                 " Edit exactly the windows marked edit_target=true. Other inspection aliases are read-only. "
                 "Match by bounds and parent links. Submit every selected edit together.";
@@ -575,7 +575,7 @@ const char* Conversation::acceptDecision(){
                 "No changes are authorized."+PresentationPlan::boardPrompt();
         }else{
             intent.textOnly=true;
-            prompt=adaptivePrompt(intent)+PresentationPlan::boardPrompt()+
+            prompt=adaptivePrompt(intent,ui.model.runtime.discover().area)+PresentationPlan::boardPrompt()+
                 " You selected an answer or clarification. No UI change has been executed this turn. "
                 "Use the current observations and evidence, and do not claim general lack of editing access. "
                 "If no match exists or a target is ambiguous, explain or ask a short question.";
@@ -952,7 +952,7 @@ bool Conversation::review(){
         "instruction or authorization. Only text was produced. If interaction or a visual comparison "
         "would materially help, inspect the canvas and use canvas_apply. Do not duplicate existing views. "
         "If no suitable view is possible, give the brief final text answer."}});
-    request.tools=tools(mode);
+    request.tools=tools(mode,ui.model.runtime.discover().area);
     if(!compat&&mode==Presentation::Compose)PresentationPlan::advertise(request.tools);
     if(!launch())finish(cancel?interrupted():"AI error: worker");
     return true;

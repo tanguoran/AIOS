@@ -185,8 +185,13 @@ test-live: out/images/.built
 connect:
 	@python3 tools/utm-connect.py
 
-.PHONY: test-protocol-cli test-protocol test-render
-test-render: out/images/.built
+.PHONY: test-protocol-cli test-protocol test-render test-board-controls
+test-board-controls:
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) tools/test-board-controls.cpp src/protocol.cpp src/protocol_scenes.cpp src/protocol_ui.cpp src/raster.cpp -o out/host/test-board-controls
+	@out/host/test-board-controls
+
+test-render: out/images/.built test-board-controls
 	@mkdir -p out/host
 	$(CXX) -O2 -std=c++17 -Wall -Wextra -Wpedantic -fno-exceptions -fno-rtti -Isrc tools/test-protocol-render.cpp src/protocol.cpp src/protocol_scenes.cpp src/protocol_ui.cpp src/raster.cpp -o out/host/test-render
 	@out/host/test-render

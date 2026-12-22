@@ -14,6 +14,8 @@
 
 双击 [AIOS-Display.cmd](AIOS-Display.cmd) 选择分辨率或输入自定义宽高。默认 1280×800，下次启动生效。也可用 `.\AIOS.cmd resolution 1920x1080` 保存，或用 `.\AIOS.cmd run aarch64 --resolution 2560x1440` 只改本次启动。
 
+[全屏白板与 Orbit 操作](docs/learning/36-workspace.md)　点标题栏的方框可铺满系统顶栏下方。减号保留网页，点 × 确认会清空临时会话，原位留下可拖动的空地址框。普通卡片悬停或选中后可点 ×。对模型说 `Use the reading preset in Orbit` 可以切换阅读版，也有[日常](docs/learning/evidence/36-daily.png)和[紧凑](docs/learning/evidence/36-compact.png)版。
+
 ## 在 Mac 开启 AI
 
 **双击根目录的 [ai.command](ai.command) 即可。** 脚本会打开 UTM，启动唯一的日常虚拟机 **AIOS**，等来宾就绪后自动开启 AI。看到顶栏的「网络已连接」和「云端开启」就可以用输入球提问。已经开启时再次双击会保留画布和会话。终端入口始终为 `./ai.command`。
@@ -61,7 +63,7 @@ python3 -B tools/utm-orbit.py WA --scene --media console 'ai off'
 
 在常规 WA 或 WB 中，输入 `change the layout` 可以只调整 Orbit 的地址栏和按钮。工具栏尚未安装时也能用。WA 可指定 `Move the Orbit toolbar to the bottom`，WB 可选紧凑或普通样式。控件重排保留浏览会话、窗口外框和白板上的其他对象。若模型需要澄清，界面会显示模型的追问。
 
-**常规 AIOS Orbit Web A 目前能选导航栏的四个方向、按钮子集与顺序。AIOS Orbit Web B 让 AI 挑选预绑定的导航栏变体。** 两者都使用真实 WPE，W 保留独立手动浏览。A/B 启动时先等一次浏览请求。[目标 A 模式](docs/canvas-a-refactor.md)允许自由布置图元、控件和内容表面，独立实验已实现外置控件，通用入口仍待迁移。以下命令在 Mac 的项目根目录执行。按实际使用的模式选一组，真实推理可能计费。
+**常规 WA 可在窗口内自由组合页面、图元、控件和预制件，WB 可组合预绑定组件与装饰。** 两者都使用真实 WPE，W 保留独立手动浏览。三种模式通过[共享 Canvas](docs/learning/35-native-canvas.md)显示。独立实验还支持窗口外控件。以下命令在 Mac 的项目根目录执行。按实际使用的模式选一组，真实推理可能计费。
 
 如果虚拟机已在运行，直接连接并提问。中文通过第一串口输入，UTM 窗口里也可以点底部小球输入英文。焦点在网页内时先按 Ctrl+Esc 交还画布。
 
@@ -79,7 +81,7 @@ python3 -B tools/utm-orbit.py WB console 'ask 帮我打开 Debian 官网，浏�
 python3 -B tools/utm-orbit.py WB console 'ai off'
 ```
 
-`ai off` 清理推理凭据与历史。已安装的控件可以继续使用。A/B 目前仅支持 F2 收起和 F1 恢复，收起后网页仍可联网。结束临时浏览会话用 `python3 -B tools/utm-orbit.py WA console poweroff`，B 换成 WB。
+`ai off` 清理推理凭据与历史。已安装的控件可以继续使用。F2 收起，F1 恢复，收起后网页仍可联网。确认关闭后旧会话结束，输入新网址才会启动下一次会话。
 
 首次打包或更新只对**已关机**的对应实例执行以下命令。打开包后在 UTM 启动该来宾。
 
@@ -101,7 +103,7 @@ open -a UTM "$PWD/out/AIOS-OrbitWebB.utm"
 | 跟随链接、滚动 | 直接在网页上点击、使用滚轮 |
 | 后退、前进、刷新、停止加载 | 顶部按钮，或 Alt+左、Alt+右、Ctrl+R、Esc |
 | 收起、恢复 | F2、F1。Mac 可配合 fn 键。收起仍保留页面，会话可继续联网 |
-| 清空本次浏览状态 | 点 Orbit 右上角 ×，确认关闭后按 F1 开新会话 |
+| 清空本次浏览状态 | 点 Orbit 右上角 ×，确认后只保留空地址框。输入网址后按 Enter 或点箭头开启新会话 |
 | 把键盘交还画布 | Ctrl+Esc |
 
 地址栏接受英文键盘输入，中文网页可以正常阅读。裸域名补全为 HTTPS，搜索词按回车后发给 DuckDuckGo。标题栏标注已提交网页的域名。W 只访问公网域名的 HTTPS 443，使用 IPv4。局域网、纯 HTTP、下载和多标签暂不支持。音频输出请使用上面的 Media 包。实验版适合查资料，暂勿用于账号登录、支付或敏感数据。
@@ -124,7 +126,7 @@ make utm-orbit ORBIT_MODE=C
 open -a UTM "$PWD/out/AIOS-OrbitC.utm"
 ```
 
-在 UTM 启动 **AIOS Orbit C**。点击 **Open local site**，试用 **Explore buffers**、**Advance frame**、输入框和左上角后退。F2 收起，F1 恢复。关闭后再按 F1 开启空白新会话。Ctrl+L 编辑地址，Ctrl+Esc 把焦点交回画布。测试页只在浏览服务内部的 `http://127.0.0.1:8777/`，允许 `/buffers`、`/slow`、`/redirect`、`/missing`。A、B、C 均只使用本地站点。C 不需要模型。
+在 UTM 启动 **AIOS Orbit C**。点击 **Open local site**，试用 **Explore buffers**、**Advance frame**、输入框和左上角后退。F2 收起，F1 恢复。确认关闭后，在小地址框输入 `127.0.0.1:8777/` 并回车开启新会话。Ctrl+L 编辑地址，Ctrl+Esc 把焦点交回画布。测试页只在浏览服务内部的 `http://127.0.0.1:8777/`，允许 `/buffers`、`/slow`、`/redirect`、`/missing`。A、B、C 均只使用本地站点。C 不需要模型。
 
 B 让模型选预绑定导航栏，A 让模型选择原生控件、业务动作与排列。以下以 A 为例，替换成 B 时同时替换包名和模式字母。先启动新虚拟机，待网络就绪后再连接。真实推理会使用项目运行期凭据，可能计费。
 

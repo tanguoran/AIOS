@@ -87,6 +87,47 @@ def chord(monitor, modifier, key):
             monitor.key(key)
 
 
+def type_address(monitor, text):
+    for char in text:
+        if char == ":":
+            chord(monitor, "shift", "semicolon")
+        else:
+            monitor.key({"/": "slash", ".": "dot"}.get(char, char))
+
+
+def collapsed(frame):
+    # At the initial 1280x800 position the compact strip is [2,12,42,6] VU.
+    # Check both the empty field and disabled submit control after teardown.
+    return (crop(frame, (64, 110, 224, 20)).count(bytes.fromhex("ffffff")) > 2800 and
+            crop(frame, (310, 102, 36, 36)).count(bytes.fromhex("c8d6f5")) > 500 and
+            not page_visible(frame))
+
+
+def submit_launcher(monitor, transcript, start, address, *, click=False):
+    # Restoring the strip and typing are local. Neither may start a WebView.
+    monitor.key("f1")
+    monitor.click(130, 120)
+    type_address(monitor, address)
+    records = transcript.read_bytes()[start:]
+    if b"Orbit WPE started" in records or b"Orbit submit" in records:
+        raise RuntimeError("Closing, restoring or typing started a browser session")
+    if click:
+        monitor.click(328, 120)
+    else:
+        monitor.key("ret")
+
+
+def check_fresh_visit(records, mode):
+    boot = f"Orbit WPE started mode={mode}".encode()
+    blank = b"action=0 busy=0 back=0 forward=0 result=ok document=0"
+    visit = b"Orbit submit id=1 op=navigate"
+    # The old renderer may report its final history while closing.
+    fresh = records.partition(boot)[2]
+    if (records.count(boot) != 1 or records.count(b"Orbit submit") != 1 or
+            blank not in fresh or visit not in fresh or b" back=1 " in fresh):
+        raise RuntimeError("Expected one fresh WebKit session and exactly one explicit visit")
+
+
 def exercise(vm, monitor, *, first_page_timeout=25):
     def offset():
         return canvas.SERIAL.stat().st_size

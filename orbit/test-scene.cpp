@@ -96,7 +96,67 @@ void localViewport() {
         prefab["variant"]=variant;
         assert(compileControls('A',prefab.dump(),plan,error));
         assert(plan.prefab && !plan.custom && !plan.free && plan.compact==(prefab["variant"]=="compact"));
+        assert(Json::parse(plan.declaration)==prefab);
         assert(placeControls(plan,700,480,false)[Part::Address].w>=180);
+    }
+}
+
+void navigationVariants() {
+    constexpr auto ref="app/orbit/NavigationBar@2.0.0";
+    Controls plan;
+    std::string error;
+    assert(compileControls('C',"",plan,error) && plan.declaration.empty());
+    assert(compileControls('B',R"({"tab":"tabA","ref":"app/orbit/NavigationBar@1.0.0","variant":"compact"})",
+                           plan,error) && plan.declaration.empty());
+    assert(!compileControls('B',R"({"tab":"tabA","ref":"app/orbit/NavigationBar@2.0.0","variant":"compact"})",
+                            plan,error));
+    for(char mode : {'A','B'}){
+        const auto schema=Json::parse(sceneParameters(mode))["properties"];
+        const auto& refs=schema["ref"]["enum"];
+        assert(std::find(refs.begin(),refs.end(),ref)!=refs.end());
+        if(mode=='B')assert(schema.dump().find("tabA.")==std::string::npos);
+        for(auto [w,h]:{std::pair{700,480},std::pair{928,528},std::pair{1237,723},std::pair{1856,1056}}){
+            int height=0;
+            for(const std::string variant : {"daily","compact","reading"}){
+                const Json doc={{"version","0.3"},{"ref",ref},{"variant",variant}};
+                assert(compileControls(mode,doc.dump(),plan,error));
+                assert(plan.prefab && Json::parse(plan.declaration)==doc);
+                const auto idle=placeControls(plan,w,h,false), busy=placeControls(plan,w,h,true);
+                const auto page=idle[Part::Page];
+                assert(page.h>height && page.h+page.y==h && page.w==w);
+                height=page.h;
+                assert(!idle[Part::Stop].w && !busy[Part::Reload].w);
+                assert(idle[Part::Reload].x==busy[Part::Stop].x && idle[Part::Reload].w==busy[Part::Stop].w);
+                assert(idle[Part::Address].w>=180 && idle[Part::Address].x==busy[Part::Address].x);
+                assert(bool(idle[Part::Go].w)==(variant!="reading"));
+                assert(bool(idle[Part::Forward].w)==(variant!="reading"));
+                for(auto part : plan.order){
+                    auto r=(part==Part::Stop?busy:idle)[part];
+                    assert(r.w>=32 && r.h>=(w==1856?64:32));
+                    assert(r.x>=0 && r.x+r.w<=w && r.y>=0 && r.y+r.h<=page.y);
+                    assert((part==Part::Stop?busy:idle).hit(r.cx(),r.cy())==part);
+                }
+                auto bad=doc;
+                bad["variant"]="normal"; // Only the older definition offers normal.
+                assert(!compileControls(mode,bad.dump(),plan,error) && error=="invalid_variant");
+                bad=doc;
+                bad["style"]={{"tone","rose"}};
+                assert(!compileControls(mode,bad.dump(),plan,error) && plan.declaration==doc.dump());
+            }
+        }
+        auto embedded=Json::parse(R"({"version":"0.3","width":700,"height":480,"nodes":[
+            {"type":"prefab","ref":"app/orbit/Page@1.0.0","x":0,"y":0,"w":700,"h":422},
+            {"type":"prefab","ref":"app/orbit/NavigationBar@2.0.0","x":0,"y":422,"w":700,"h":58}
+        ]})");
+        assert(compileControls(mode,embedded.dump(),plan,error));
+        const auto row=placeControls(plan,700,480,false);
+        assert(row[Part::Address].y>=422 && row[Part::Address].h==42);
+        embedded["nodes"][1]["h"]=57;
+        assert(!compileControls(mode,embedded.dump(),plan,error) && error=="control_too_small");
+        embedded["nodes"][1]["variant"]="reading";
+        assert(compileControls(mode,embedded.dump(),plan,error));
+        embedded["nodes"][1]["bind"]="tabA.page";
+        assert(!compileControls(mode,embedded.dump(),plan,error) && error=="private_prefab");
     }
 }
 
@@ -181,7 +241,7 @@ void invalidLocalViewport() {
     reject(std::string(versioned).insert(1,R"("events":{},)"));
     reject(std::string(versioned).insert(1,R"("variant":"normal",)"));
     auto prefab=Json::parse(versioned);
-    prefab["ref"]="app/orbit/NavigationBar@2.0.0";
+    prefab["ref"]="app/orbit/NavigationBar@3.0.0";
     reject(prefab.dump());
 }
 
@@ -302,6 +362,7 @@ void invalid() {
 int main() {
     independentViewport();
     localViewport();
+    navigationVariants();
     invalidLocalViewport();
     valid();
     invalid();

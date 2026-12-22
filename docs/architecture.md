@@ -1,5 +1,7 @@
 # 系统架构
 
+Windows 的[全屏工作区和窗口生命周期](learning/36-workspace.md)已接入共享 Canvas。[当前进程图](agent-architecture.md)标出窗口关闭、浏览会话重建和模型上下文的边界。时钟和日历共享时间服务处于设计阶段。
+
 [当前 Agent 架构、进程关系与故障定位](agent-architecture.md) 展示 Windows 正式会话的实际调用顺序、检索和校验边界。下文的分层也包含尚未实现的长期设计。
 
 Windows 上 x86-64 日常来宾优先使用 WHPX，ARM64 及调试模式使用 TCG。画布可合并同批草稿编辑后的重绘，Orbit 在事件转发后根据控件变化或新表面决定是否重绘。见[输入响应和硬件加速](learning/33-windows-cross.md#输入响应和硬件加速)。
@@ -10,11 +12,11 @@ Windows 上 x86-64 日常来宾优先使用 WHPX，ARM64 及调试模式使用 T
 
 **开发目标。** [Windows 原生 QEMU](learning/33-windows-cross.md) 增加 x86-64 q35 和 ARM64 virt 两套 L0/L1 配置，L2 以上沿用 AIOS 的 C++ 服务和原生画布。两种虚拟硬件使用相同的 VirtIO 接口与独立 ext4 卷。串口命名、内核封装和编译目标由构建、启动工具选择。Mac 上的 Buildroot 与 UTM 保留原工程链路。
 
-**QEMU 显示。** [双架构启动器](../tools/cross/vm.py) 在启动时将同一分辨率传给虚拟显卡和内核。显示层从 fbdev 读取实际帧尺寸，画布将 160 × 100 VU 的逻辑区域等比居中。屏幕像素数变化不改变协议坐标和持久对象。Windows GTK 窗口可负责绘制指针，来宾仍按已成功显示的画面处理绝对坐标、命中和手势。
+**QEMU 显示。** [双架构启动器](../tools/cross/vm.py) 在启动时将同一分辨率传给虚拟显卡和内核。显示层从 fbdev 读取实际帧尺寸，以 160 × 100 VU 为缩放基准，按宽高比扩大长边，投影覆盖完整帧缓冲。协议目录提供实际范围，持久对象独立于分辨率。Windows GTK 窗口可负责绘制指针，来宾仍按已成功显示的画面处理绝对坐标、命中和手势。
 
 **Orbit 媒体路径。** 网页媒体由受限的 WPE 与 GStreamer 解码，视频沿用 App Surface 帧，音频从来宾 ALSA 输出到虚拟 HDA。网页播放不需要模型参与。浏览卷和输出声卡只属于 Orbit 实验，普通 AIOS 镜像不依赖媒体栈。见[实现与实测](learning/31-orbit-media.md)。
 
-**工作区和系统层。** Cloud、Canvas 0.2 和 Orbit 共用[工作区定义](../src/workspace.hpp)。L6 先绘制场景及应用表面，再绘制顶部 6 VU 工具栏和半透明输入球，最后是模态确认与指针。工作区为 160 × 94 VU。L5 可获知浮球位置，布局器对同等代价的候选优先避免遮住关键内容。输入球属于系统，不从根布局中扣除底边。点开输入不会改变表面配置或重载网页。[实测与内核路径](learning/29-canvas-overlay.md)。
+**工作区和系统层。** Cloud、Canvas 0.2 和 Orbit 共用[工作区定义](../src/workspace.hpp)。L6 先绘制场景及应用表面，再绘制顶部 6 VU 工具栏和半透明输入球，最后是模态确认与指针。工作区为桌面全宽和桌面高度减 6 VU。L5 可获知浮球位置，布局器对同等代价的候选优先避免遮住关键内容。输入球属于系统，不从根布局中扣除底边。点开输入不会改变表面配置或重载网页。[实测与内核路径](learning/29-canvas-overlay.md)。
 
 当前可运行基线为 v0.0.6。参见[愿景](vision.md)、[0.2 运行契约](canvas-0.2-runtime.md)、[第三方软件开发框架](application-framework.md)、[0.2 完整设计](canvas-protocol-0.2.md)、[上下文与跨后端设计](context-engine.md)与[进度](progress.md)。
 
@@ -83,7 +85,7 @@ PL011 ↔ ttyAMA0 ↔ Shell ↔ /run/aios.sock ↔ Core
 | --- | --- | --- |
 | [Runtime](../src/protocol.cpp) | 单会话场景树、稳定 ID、视口和修订、轮次与请求收据 | 发现目录，检查当前快照，校验批次后整体提交。保护固定和正在操作的视图 |
 | [工作台](../src/protocol_scenes.cpp) | Cloud 的时钟、比较卡与选择状态。相机样例和推演值供历史工作台使用 | Cloud 的模型通过受限工具提交视图，离线支持有限时钟规则。主动图解避开已有内容，尊重已关闭和仅文字状态 |
-| [绘制与输入](../src/protocol_ui.cpp) | 本机主题、命中区域、焦点、拖动预览和确认弹层 | 160 × 100 VU 画布投影到显示区域。选中和推演更新本地绑定。卡片与窗口拖动预览对齐 3 VU 背景网格，松手提交落点 |
+| [绘制与输入](../src/protocol_ui.cpp) | 本机主题、命中区域、焦点、拖动预览和确认弹层 | 实际桌面按同一倍率投影到显示区域。选中和推演更新本地绑定。卡片与窗口拖动预览对齐 3 VU 背景网格，松手提交落点 |
 | [Core 闹钟](learning/12-clock-core.md) | 专用 Store，独立于通用对象键。真实输入确认由受信运行时处理 | Core 检查进程身份及预期修订号，提交后由运行时再次读回。清屏不会写入该对象 |
 
 [宿主 JSON 工具](learning/protocol-cli.md) 复用 C++ 运行时源码，在独立场景中验证请求。与来宾共享的是协议语义，双方没有网络或数据连接。详见[图形与问答实验](learning/13-protocol-workbench.md)。

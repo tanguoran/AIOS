@@ -1,4 +1,5 @@
 #include "browser.hpp"
+#include "quickbar.hpp"
 #include "site.hpp"
 
 namespace orbit {
@@ -10,7 +11,7 @@ bool visibleAddress(const std::string& url) {
 // Never silently turn a rejected URL, local path or userinfo into a search.
 // Only a user's explicit submit reaches this function. No key is sent as a
 // suggestion, and the runtime independently checks each navigation.
-const char* webDestinationIssue(std::string& text) {
+const char* webDestinationIssue(std::string& text,bool allowSearch=true) {
     const auto start = text.find_first_not_of(' ');
     if (start == std::string::npos) return "invalid_url";
     text = text.substr(start, text.find_last_not_of(' ') - start + 1);
@@ -36,6 +37,7 @@ const char* webDestinationIssue(std::string& text) {
         if (suffix.empty() || suffix.front() != '/') suffix.insert(0,"/");
         text = "https://" + host + suffix;
     } else {
+        if(!allowSearch)return "invalid_url";
         static constexpr char hex[] = "0123456789ABCDEF";
         std::string query = "https://html.duckduckgo.com/html/?q=";
         for (unsigned char c : text) {
@@ -84,6 +86,69 @@ Notice describe(const std::string& code) {
 } // namespace
 
 namespace native=canvas::native;
+void QuickBar::draw(canvas::Raster& raster,canvas::Rect bounds){
+    if(!ui_)ui_=std::make_unique<native::Instance>();
+    if(width_!=bounds.w||height_!=bounds.h){
+        width_=bounds.w;
+        height_=bounds.h;
+        auto& view=ui_->view;
+        view.transparent=true;
+        view.typeToFocus=portId(Part::Address);
+        view.shortcuts={{38,2,view.typeToFocus}};
+        auto field=catalog().port(portId(Part::Address))->item;
+        field.hint=field.shortHint="Enter a web address";
+        field.narrowHint="Address";
+        ui_->installExternal(native::compactInputRow(width_,height_,std::move(field),
+                                                    catalog().port(portId(Part::Go))->item));
+        refresh();
+    }
+    ui_->draw(raster,bounds);
+}
+void QuickBar::refresh(){
+    auto& view=ui_->view;
+    if(view.items.empty())return;
+    const auto& draft=view.editors.at(portId(Part::Address));
+    for(auto& item:view.items){
+        if(item.id==portId(Part::Go))
+            item.enabled=!draft.draft.empty()&&!draft.overflow&&draft.revision!=draft.submitted;
+        if(item.id!=portId(Part::Address))continue;
+        item.warning.clear();
+        item.brief.clear();
+        if(draft.overflow||!error_.empty()){
+            auto notice=describe(draft.overflow?"too_long":error_);
+            item.warning=notice.title;
+            item.brief=notice.brief;
+        }
+    }
+}
+bool QuickBar::input(const Input& event,bool online,std::string& committed){
+    committed.clear();
+    if(!ui_||ui_->view.items.empty())return false;
+    auto& view=ui_->view;
+    auto& edit=view.editors.at(portId(Part::Address));
+    const auto revision=edit.revision;
+    bool submit=false;
+    ui_->interaction.activate=[&](const auto&){submit=true;};
+    const bool dirty=ui_->input(event);
+    ui_->interaction.activate={};
+    if(revision!=edit.revision)error_.clear();
+    if(submit&&!edit.draft.empty()&&!edit.overflow&&edit.submitted!=edit.revision){
+        auto url=edit.draft;
+        if(online){
+            if(auto issue=webDestinationIssue(url,false))error_=issue;
+        }else{
+            if(url.rfind("127.0.0.1:",0)==0)url="http://"+url;
+            if(url==origin)url+="/";
+            if(!allowedAddress(url))error_="policy";
+        }
+        if(error_.empty()){
+            edit.submitted=edit.revision;
+            committed=std::move(url);
+        }else ui_->interaction.focus(view,portId(Part::Address));
+    }
+    if(dirty)refresh();
+    return dirty;
+}
 Browser::Browser(){
     ui_.resized=[this](const auto&,int w,int h){if(pageSize)pageSize(w,h);};
     auto& input=ui_.interaction;
@@ -156,6 +221,7 @@ void Browser::restoreAddress(){
 }
 void Browser::state(const State& next){
     if(!ready())return;
+    if(!next.url.empty()||next.busy||!next.error.empty())fresh_=false;
     const bool committed=next.url!=state_.url;
     const bool busyChanged=next.busy!=state_.busy;
     state_=next;
@@ -180,6 +246,7 @@ void Browser::frame(const uint32_t* pixels,int w,int h){
     if(!ready())return;
     const bool before=hasFrame();
     ui_.frame(portId(Part::Page),pixels,w,h);
+    if(hasFrame())fresh_=false;
     if(before!=hasFrame()){
         ui_.observe(flags());
         refresh();
@@ -276,11 +343,32 @@ void Browser::replaceDraft(const std::string& value){
     editError_.clear();
 }
 void Browser::submit(const std::string& url){
+    fresh_=false;
     editor().submitted=editor().revision;
     stopRequested_=false;
     editError_.clear();
     ui_.interaction.focus(ui_.view,{});
     command("navigate",url);
+}
+void Browser::reset(){
+    ui_.interaction.cancel(ui_.view);
+    if(state_.busy)ui_.view.shortcuts.pop_back();
+    state_={};
+    stopRequested_=false;
+    fresh_=true;
+    ui_.frame(portId(Part::Page),nullptr,0,0);
+    ui_.view.editors.clear();
+    restoreAddress();
+    ui_.observe(flags());
+    refresh();
+}
+bool Browser::userVisit(const std::string& url){
+    if(!ready()||!command||!fresh_||hasFrame()||editor().edited||
+       !(publicWeb_?publicAddress(url):allowedAddress(url)))return false;
+    replaceDraft(url);
+    submit(url);
+    refresh();
+    return true;
 }
 void Browser::navigatePublic(const std::string& url){
     if(!publicWeb_||(mode_!='A'&&mode_!='B')||!command||!publicAddress(url))return;

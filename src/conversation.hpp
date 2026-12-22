@@ -36,6 +36,7 @@ public:
     // Use when the UI rejects a question before handing it to command().
     void discardPermission(){share=false;context.discard();}
     void point(cp::Id owner);
+    void userClosed(cp::Id owner);
     cp::Id selectedView()const{return selection;}
 #ifdef AIOS_ORBIT
     void surfaceChanged();
