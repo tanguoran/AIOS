@@ -136,9 +136,11 @@ test-planning:
 	@mkdir -p out/host
 	$(CXX) $(AI_CXXFLAGS) tools/test-context.cpp -o out/host/test-context
 	$(CXX) $(AI_CXXFLAGS) tools/test-planning.cpp -o out/host/test-planning
+	$(CXX) $(AI_CXXFLAGS) tools/test-agent.cpp -o out/host/test-agent
 	$(CXX) $(AI_CXXFLAGS) src/protocol.cpp src/protocol_scenes.cpp src/protocol_ui.cpp src/raster.cpp tools/test-result.cpp -o out/host/test-result
 	@out/host/test-context
 	@out/host/test-planning
+	@out/host/test-agent
 	@out/host/test-result
 
 test-context-guest: out/images/.built

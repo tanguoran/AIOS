@@ -17,7 +17,7 @@ struct Bridge {
     uint64_t interaction=0, pending=0;
     uint64_t drawn=0, shown=0, pendingDocument=0;
     bool online=false, planning=false, opening=false;
-    bool controlsOnly=false;
+    bool prepared=false, controlsOnly=false;
     bool scene=false;
     double scale=0;
     SceneView view;
@@ -45,10 +45,21 @@ struct Bridge {
     }
 };
 Bridge& bridge(){static Bridge b;return b;}
+bool currentWindow(const Bridge& b){
+    return b.active&&b.visible&&b.tab.web.connected()&&b.w>=512&&b.h>=320&&
+           b.pending==b.interaction&&b.pendingDocument==b.tab.document;
+}
+bool canPlan(const Bridge& b){
+    return b.prepared&&!b.planning&&!b.grant&&currentWindow(b)&&bridgeDiscover();
+}
 }
 bool bridgeTick(){
     auto& b=bridge();
-    return b.active&&b.tab.pump();
+    if(!b.active)return false;
+    const bool connected=b.tab.web.connected();
+    const bool changed=b.tab.pump();
+    if(connected!=b.tab.web.connected())++b.interaction;
+    return changed;
 }
 bool bridgeReady(){
     auto& b=bridge();
@@ -132,13 +143,10 @@ void discardOrbit(){
     if(b.grant)canvas::CoreClient{}.webAccess(b.mode,"revoke "+std::to_string(b.grant),"revoked");
     b.grant=0;
     b.intent={};
+    b.prepared=false;
     b.planning=false;
     b.opening=false;
     b.controlsOnly=false;
-}
-bool layoutRequested(){
-    const auto& b=bridge();
-    return b.intent.layoutTopic&&b.intent.target==WebIntent::None&&(!b.scene||!b.intent.layout);
 }
 char layoutMode(){
     const auto& b=bridge();
@@ -153,37 +161,39 @@ bool layoutPresented(){
 std::string prepareOrbit(std::string& user){
     discardOrbit();
     auto& b=bridge();
-    if(b.mode!='A'&&b.mode!='B'){
-        // Keep private clients out of discovery and binding altogether.
-        WebIntent readOnly;
-        auto prompt=user;
-        if(readOnly.prepare(prompt,false).empty()&&readOnly.layoutTopic){
-            b.intent.layoutTopic=true;
-            user=std::move(prompt);
-        }
-        return {};
-    }
-    auto issue=b.intent.prepare(user,b.online);
-    if(!issue.empty()){b.intent={};return issue;}
-    if(!layoutRequested()&&b.intent.relevant&&(!b.active||!b.tab.web.connected()||!b.visible)){
-        b.intent={};
-        return "Orbit unavailable. Restore with F1 and try again.";
-    }
-    return {};
-}
-std::string bindingContract(const std::string&,bool* controlsOnly){
-    auto& b=bridge();
-    const bool layout=layoutRequested();
-    if(controlsOnly)*controlsOnly=layout;
-    if(layout&&(!b.intent.layout||!layoutMode()))return {};
-    if(b.controlsOnly||b.planning)return {};
-    if(!b.active||!b.visible||!b.tab.web.connected())return {};
-    if(!b.intent.needsBinding(b.tab.browser.ready())||!bridgeDiscover())return {};
+    // Redact even for a private, hidden or disconnected browser. Freeze the
+    // window before the first model round, not after it chooses a capability.
     b.pending=b.interaction;
     b.pendingDocument=b.tab.document;
+    const auto issue=b.intent.prepare(user,b.online&&currentWindow(b));
+    if(!issue.empty())return issue;
+    // The external-controls experiment also uses the JSON planner for
+    // layout alone. Without an explicit target, keep that path UI-only.
+    if(b.scene&&b.intent.target==WebIntent::Homepage)b.intent.target=WebIntent::None;
+    b.prepared=currentWindow(b);
+    return {};
+}
+std::string availableNavigation(){
+    const auto& b=bridge();
+    if(!canPlan(b))return {};
+    if(!b.online)return b.tab.browser.ready()?"":"setup";
+    if(b.intent.target==WebIntent::Literal)return "literal";
+    if(b.scene)return "setup";
+    if(b.intent.target==WebIntent::Homepage)return "homepage";
+    return {};
+}
+bool offerLayout(){
+    return layoutMode()&&canPlan(bridge());
+}
+std::string bindingContract(bool controlsOnly,const std::string& hostname){
+    auto& b=bridge();
+    if(controlsOnly ? !offerLayout() : availableNavigation().empty())return {};
+    if(controlsOnly ? !hostname.empty() : !b.intent.bindHostname(hostname))return {};
+    b.prepared=false;
     b.planning=true;
-    if(layout&&controlsOnly){
-        b.controlsOnly=true;
+    b.controlsOnly=controlsOnly;
+    if(controlsOnly){
+        b.intent={};
         return std::string("Only arrange the Orbit address bar and buttons inside the existing browser window. ")+
             "No navigation, page access, outer window changes or other canvas edits. "
             "Current toolbar bound="+(b.tab.browser.ready()?"true":"false")+
@@ -193,12 +203,6 @@ std::string bindingContract(const std::string&,bool* controlsOnly){
             "If the request is unclear or unsupported, ask for clarification instead. "+schema(b.mode);
     }
     if(b.online){
-        if(b.intent.target!=WebIntent::None){
-            if(b.turn==UINT32_MAX||!canvas::CoreClient{}.webAccess(b.mode,"reserve "+std::to_string(++b.turn),"reserved")){
-                b.intent.target=WebIntent::None;
-                b.intent.address.clear();
-            }else b.grant=b.turn;
-        }
         if(b.scene)
             return b.intent.contract('S',b.tab.browser.ready())+
                 " These are independent Canvas nodes. No legacy toolbar or layout template. "
@@ -217,8 +221,7 @@ namespace {
 bool consumePlan(Bridge& b,bool controlsOnly){
     if(!b.planning||b.controlsOnly!=controlsOnly)return false;
     b.planning=false;
-    return b.active&&b.visible&&b.tab.web.connected()&&b.pending==b.interaction&&
-        b.pendingDocument==b.tab.document&&b.w>=512&&b.h>=320;
+    return currentWindow(b)&&bridgeDiscover();
 }
 std::string applyControls(Bridge& b,const std::string& json){
     Controls plan;
@@ -267,7 +270,7 @@ std::string applyControls(Bridge& b,const std::string& json){
 std::string installLayout(const std::string& args){
     auto& b=bridge();
     if(!consumePlan(b,true))return "stale";
-    if(!layoutMode()||!layoutRequested()||!b.intent.layout||b.grant||!bridgeDiscover())return "denied";
+    if(!layoutMode()||b.grant)return "denied";
     return applyControls(b,args);
 }
 std::string installBinding(const std::string& json,bool& navigated){
@@ -276,10 +279,16 @@ std::string installBinding(const std::string& json,bool& navigated){
     if(!consumePlan(b,false))return "stale";
     if(!b.online)return applyControls(b,json);
     WebIntent::Plan plan;
-    auto error=b.intent.validate(json,b.tab.browser.ready(),plan);
+    auto error=b.intent.validate(json,b.tab.browser.ready(),plan,b.scene);
     if(!error.empty())return error;
-    if(!plan.url.empty()&&!b.grant)return "denied";
     if(plan.url.empty()&&b.intent.target==WebIntent::Literal)return "target_not_selected";
+    // Discovery and layout-only plans never obtain navigation permission.
+    // The grant is local to this validated, single-use plan.
+    if(!plan.url.empty()){
+        if(b.turn==UINT32_MAX||!canvas::CoreClient{}.webAccess(b.mode,"reserve "+std::to_string(++b.turn),"reserved"))
+            return "denied";
+        b.grant=b.turn;
+    }
     if(!plan.ui.empty()){
         error=applyControls(b,plan.ui);
         if(!error.empty())return error;

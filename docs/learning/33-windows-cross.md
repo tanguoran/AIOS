@@ -79,9 +79,11 @@ Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密�
 
 确认顶栏显示「云端开启」，拖动 Orbit 标题栏后松手，点输入球，输入 `what is on whiteboard` 或 `Where is Orbit?`。按 F2 收起后再问，按 F1 恢复后再问。也可以在调试串口输入 `ask 白板上有什么？`。每次提交都会请求模型，重复提问也可能计费。仅拖动、收起、恢复或刷新画面不会触发模型请求。
 
+每一题先请求模型作出决策。需要更多信息时，模型可用 `retrieve` 检索已显示的控件类型与数量、工具用法、获准的任务回执。用 `ai status` 查看 `action`、`decisions`、`retrievals`、`docs` 和 `corrected`。查看 `last_commits` 判断是否写入，`last_requests` 包含决策、执行和收尾。只读检查可以有工具调用并保持零写入。
+
 默认无需按 K。普通问答每轮请求都从最近成功显示的帧生成 `board.windows`，列出窗口的公开静态标题、类型、位置、尺寸，以及选中、手动摆放、固定和遮挡等状态。坐标原点在白板左上角，单位为 VU。A/B 和 WA/WB 中，Core 允许发现的 Orbit 外框独立计入清单，即使尚未加载网页或安装工具栏。C/W 自主窗口保持私有。清单不包含网址、网页、截图、输入草稿、卡片正文或动态数值。专用浏览器布局请求使用窗口几何，不带其他窗口的标题。
 
-默认自适应会话中，模型用 `canvas_inspect` 取得当前帧可编辑节点的临时编号。未固定的原生 AI 窗口可以跨任务编辑。拖动后 `position_locked` 保留摆放位置，`editable` 表示仍可原地修改文字、样式或图形。串口调试命令 `ai canvas inspect` 不带本轮授权，手动摆放的窗口仍会列在 `occupied` 中。画面尚未写出、窗口私有或摘要超过预算时，清单标记为不完整。只有画面已核实、清单完整且没有可见窗口时，模型才有依据说白板为空。
+默认自适应会话中，模型先用窗口引用选定编辑范围，再用 `canvas_inspect` 取得当前帧节点的临时编号。只有带 `edit_target` 的窗口能在该次提交中改动。未固定的原生 AI 窗口可以跨任务编辑。拖动后 `position_locked` 保留摆放位置，`editable` 表示仍可原地修改文字、样式或图形。串口调试命令 `ai canvas inspect` 不带本轮授权，手动摆放的窗口仍会列在 `occupied` 中。画面尚未写出、窗口私有或摘要超过预算时，清单标记为不完整。只有画面已核实、清单完整且没有可见窗口时，模型才有依据说白板为空。
 
 把一张只写着 hi 的小卡片拖到底部，再输入 `change hi to yo`，检查原卡片的文字和位置。如果卡片仍写着 hi，可输入 `remove that hi`。也可以先点选卡片，看到顶栏显示「已选中窗口」后，点输入球说 `remove this one`。点击白板空白处或切到 Orbit 会取消之前的选择。点名文字时，来宾只发送它与当前问题的匹配序号，不抄送整张卡片的正文。
 
@@ -105,7 +107,7 @@ Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密�
 
 正常关机后用 `AIOS.cmd` 启动新镜像。确认云端开启，在 Orbit 旁边留一些空间，向小球输入 `show me a clock`。观察时间是否持续变化。要看指针，可以明确说 `show me an analog clock`。当前时间源采用东京时间（JST）。模型决定外观和排版，来宾负责按秒更新，走时无需反复请求模型。
 
-在调试串口用 `ai status` 查看上一题。新建成功时应有 `last_commits=1`、`presentation=shown` 和 `evidence=verified`。相同问题复用已有结果时可以看到 `presentation=reused`。用 `ai canvas inspect` 对照 `scene_rev` 和 `display_revision`。再问一题或关闭云端会更新或清除这些诊断。
+在调试串口用 `ai status` 查看上一题。新建成功时应有 `last_commits=1`、`presentation=shown` 和 `evidence=verified`。重复同一问题时，模型会根据当前白板重新判断是否需要操作。用 `ai canvas inspect` 对照 `scene_rev` 和 `display_revision`。再问一题或关闭云端会更新或清除这些诊断。
 
 | 观察 | 判断 |
 | --- | --- |

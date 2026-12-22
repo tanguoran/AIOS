@@ -3,6 +3,7 @@
 #include "ai_tools.hpp"
 #include "assist_layout.hpp"
 #include "layout_planner.hpp"
+#include "presentation_plan.hpp"
 
 #include <cassert>
 #include <cstdio>
@@ -11,45 +12,6 @@ namespace {
 using ai::Json;
 using ai::Presentation;
 using namespace ai::assist::sizing;
-
-void checkIntent() {
-    demo::Workbench s;
-    const auto fact=ai::intent(s,"What is a byte?");
-    assert(!fact.review && !fact.textOnly && !fact.precise);
-    using demo::TimeDisplay;
-    for(const char* q:{"show me a clock","show me two clocks","画两个时钟","Please show the current time!","请显示一个时钟。",
-                       "Show me a clock, please.","Show a live clock on the whiteboard","在白板上画个时钟"})
-        assert(ai::intent(s,q).time==TimeDisplay::Live);
-    assert(ai::intent(s,"Show me an analog clock").time==TimeDisplay::Analog);
-    assert(ai::intent(s,"Show me an analog clock on the canvas").time==TimeDisplay::Analog);
-    assert(ai::intent(s,"画个指针钟").time==TimeDisplay::Analog);
-    assert(ai::intent(s,"Display a digital clock").time==TimeDisplay::Digital);
-    for(const char* q:{"What time is it?", "Show me the time in Berlin","Show me a timer",
-                       "Do not show a clock","Explain the word clock","只用文字说说时钟","remove Clock"})
-        assert(ai::intent(s,q).time==TimeDisplay::None);
-    assert(!ai::intent(s,"请帮我逐项核对这三个物品").effect);
-    assert(ai::intent(s,"我想转动它看看会怎样").effect);
-    assert(!ai::intent(s,"只用文字，先别揭晓").effect);
-    assert(!ai::intent(s,"常见 Linux 的 C 指针有多大？").review);
-    for(const char* q:{"Compare pipes and shared memory", "能让我逐项核对吗？", "我想调一下角度"})
-        assert(ai::intent(s,q).review);
-    const auto precise=ai::intent(s,"Keep the original dimensions");
-    assert(precise.precise && precise.review && !precise.textOnly);
-    for(const char* q:{"Text only, compare the options", "只用文字说说区别", "只听，按原尺寸"}) {
-        const auto denied=ai::intent(s,q);
-        assert(denied.textOnly && !denied.precise && !denied.review);
-        assert(ai::adaptivePrompt(denied).find("canvas_apply")==string::npos);
-    }
-    s.quiet=true;
-    assert(ai::intent(s,"compare two files").textOnly);
-    s.quiet=false;
-    s.dismissed=true;
-    assert(ai::intent(s,"show me the time").textOnly);
-    s.dismissed=false;
-    s.runtime.suppress(true);
-    assert(ai::intent(s,"使用整个工作区").textOnly);
-    std::puts("PASS intent cues, explicit sizing and local refusal precedence");
-}
 
 void checkContract() {
     const auto mode=Presentation::Compose;
@@ -79,12 +41,20 @@ void checkContract() {
             assert(std::find(required.begin(),required.end(),key)!=required.end());
     }
     assert(found);
+    ai::Intent text;
+    text.textOnly=true;
+    assert(ai::adaptivePrompt(text).find("canvas_apply")==string::npos);
     for(bool precise:{false,true}) {
-        ai::Intent plan;
-        plan.precise=precise;
-        const auto prompt=ai::adaptivePrompt(plan);
+        ai::Intent intent;
+        ai::PresentationPlan plan;
+        assert(ai::PresentationPlan::fromDecision({{"action","canvas"},{"relation","update"},
+            {"sizing",precise?"exact":"fit"}},intent,7,plan));
+        const auto prompt=ai::adaptivePrompt(intent)+plan.prompt();
         assert(prompt.find("canvas_inspect")<prompt.find("canvas_apply"));
         assert(prompt.find("canvas_apply")!=string::npos);
+        assert(prompt.find("kind=patch")!=string::npos&&prompt.find("position_locked")!=string::npos);
+        assert((prompt.find("Exact sizing selected")!=string::npos)==precise);
+        assert((prompt.find("automatic packing")!=string::npos)!=precise);
         assert(prompt.find("explorer")==string::npos && prompt.find("clock card")==string::npos);
     }
     demo::Workbench s;
@@ -192,9 +162,6 @@ void checkNarrowLayout(demo::UI& ui) {
 }
 
 void checkContent(demo::UI& ui){
-    using demo::TimeDisplay;
-    ai::ResultGoal goal;
-    goal.time=TimeDisplay::Live;
     cp::Request req;
     req.request=1;req.version="0.2";
     auto& op=req.ops.emplace_back();
@@ -204,33 +171,31 @@ void checkContent(demo::UI& ui){
     cp::Node text;
     text.type="text";text.box={2,2,28,5};text.text="Clock test";
     root.children={text};
-    auto proof=[&](){
+    auto proof=[&](const char* target){
+        ai::PresentationPlan plan;
+        ai::Intent intent;
+        assert(ai::PresentationPlan::fromDecision({{"action","canvas"},{"goal",target}},intent,0,plan));
         auto candidate=ui.model.runtime;
         assert(candidate.apply(req).status=="committed");
         const auto id=candidate.inspect().root.children.front().id;
-        return ui.proof(candidate,{id},false,{id},{},goal);
+        return ui.proof(candidate,{id},intent.effect,{id},{},plan.goal());
     };
-    assert(proof()=="missing_live_time");
+    assert(proof("live_time")=="missing_live_time");
     root.children.front().text="12:34:56";
-    assert(proof()=="missing_live_time");
-    goal={};
-    assert(proof().empty()); // Static labels are still legal when requested.
-    goal.graphic=true;
-    assert(proof()=="graphic");
-    goal={};goal.control=true;
-    assert(proof()=="control");
-    goal={};goal.time=TimeDisplay::Live;
+    assert(proof("live_time")=="missing_live_time");
+    assert(proof("default").empty()); // Static labels are still legal when requested.
+    assert(proof("graphic")=="graphic");
+    assert(proof("control")=="control");
     text.text.clear();text.bindings["text"]="timeA.hms";
     text.box.y=10;
     root.state["off"]={true,0,0};
     text.bindings["visible"]="off";
     root.children.push_back(text);
-    assert(proof()=="missing_live_time");
+    assert(proof("live_time")=="missing_live_time");
     root.children.back().bindings.erase("visible");
     ui.secondsOfDay=86399;
-    assert(proof().empty()&&ui.secondsOfDay==86399);
-    goal.time=TimeDisplay::Analog;
-    assert(proof()=="missing_hands");
+    assert(proof("live_time").empty()&&ui.secondsOfDay==86399);
+    assert(proof("analog_clock")=="missing_hands");
     cp::Node g;
     g.type="graphic";g.box={2,7,22,22};
     cp::Mark hand;
@@ -242,28 +207,36 @@ void checkContent(demo::UI& ui){
     g.bindings["mark/H/rotation"]="timeA.hour";
     g.bindings["mark/M/rotation"]="timeA.second";
     root.children.back()=g;
-    assert(proof()=="missing_hands");
+    assert(proof("analog_clock")=="missing_hands");
     auto& face=root.children.back();
     face.bindings["mark/M/rotation"]="timeA.minute";
     ui.secondsOfDay=0; // Hands may fully overlap at the actual sample.
-    assert(proof().empty());
+    assert(proof("analog_clock").empty());
     face.marks.front().py-=2;
-    assert(proof()=="missing_hands");
+    assert(proof("analog_clock")=="missing_hands");
     face.marks.front().py+=2;
     face.marks.front().rotation=90;
-    assert(proof()=="missing_hands");
+    assert(proof("analog_clock")=="missing_hands");
     face.marks.front().rotation=0;
-    goal.time=TimeDisplay::Digital;
-    assert(proof()=="missing_live_time");
-    goal.time=TimeDisplay::Live;
-    assert(proof().empty());
+    assert(proof("digital_clock")=="missing_live_time");
+    assert(proof("live_time").empty());
     face.marks.front().opacity=0;
-    assert(proof()=="missing_live_time");
+    assert(proof("live_time")=="missing_live_time");
     face.marks.front().opacity=1;
     cp::Mark mask;
     mask.type="rect";mask.fill="ink";mask.w=mask.h=22;
     face.marks.push_back(mask);
-    assert(proof()=="missing_live_time");
+    assert(proof("live_time")=="missing_live_time");
+    // A working switch passes the control contract. The effect contract
+    // also requires visible feedback outside the switch itself.
+    cp::Node toggle;
+    toggle.type="switch";toggle.text="Show";toggle.box={2,10,26,6};
+    toggle.eventTarget="off";toggle.eventMap="value";toggle.bindings["value"]="off";
+    root.children.back()=toggle;
+    assert(proof("control").empty());
+    assert(proof("effect")=="missing_effect");
+    root.children.front().bindings["visible"]="off";
+    assert(proof("effect").empty());
     assert(!ui.secondsOfDay&&ui.model.view.root.children.empty());
 }
 
@@ -801,7 +774,6 @@ void checkRemeasure(){
 } // namespace
 
 int main(int argc,char** argv) {
-    checkIntent();
     checkContract();
     checkPlacement();
     checkRootBatch();

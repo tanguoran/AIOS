@@ -176,20 +176,15 @@ bool Conversation::boardReady()const{
     return ui.panel==demo::Panel::None&&!ui.model.runtime.captured()&&currentFrame(ui);
 }
 
-bool Conversation::beginQuestion(long long now,string* presentationCues){
+bool Conversation::beginQuestion(long long now){
     const auto& s=ui.model;
     context.sync(s.aiRoots);
     dismissal={};
-    bool group=false;
     namedWindows.clear();
     namedNodes.clear();
     BoardMentions names(current);
     if(!compat&&!request.jsonMode){
         if(!boardReady())return false;
-        // Freeze the scope before projecting the bounded window list. Only
-        // the model can consume this grant, and only for the complete set.
-        const auto removal=boardRemoval(current);
-        group=removal.quantity!=BoardRemoval::One;
         const auto items=boardItems(ui);
         for(const auto& item:items)if(includes(s.aiRoots,item.root.id)){
             const auto& visible=ui.frame().views.at(item.root.id);
@@ -202,19 +197,8 @@ bool Conversation::beginQuestion(long long now,string* presentationCues){
                 if(text&&!text->internal&&text->prefab.empty()&&text->type=="text"&&
                    text->data.empty()&&!text->bindings.count("text"))names.add(text->id,text->text);
             }
-            if(removal.selected){
-                // Only a deliberate pointer selection can resolve "this".
-                // A task inferred from conversation history has no authority.
-                if(!selection||item.root.id!=selection)continue;
-            }else if(!removal.matches(item.heading||item.singleText?item.caption:string{},item.summary.role()))continue;
-            ++dismissal.matched;
-            if(item.root.pinned){++dismissal.pinned;continue;}
-            dismissal.offer(turn,item.root);
         }
-        // Do not let a title such as "Diagram" manufacture a drawing
-        // requirement when the user only asked about the existing window.
-        auto masked=names.resolve();
-        if(presentationCues&&!names.order.empty())*presentationCues=std::move(masked);
+        names.resolve();
         namedNodes=std::move(names.order);
         for(const auto& item:items)if(includes(s.aiRoots,item.root.id)){
             const auto id=item.root.id;
@@ -227,34 +211,11 @@ bool Conversation::beginQuestion(long long now,string* presentationCues){
                 if(!label.second&&namedNodes.count(label.first))
                     namedWindows.emplace(id,namedNodes.at(label.first));
         }
-        // A description in the user's language need not occur in any
-        // title. The model can identify a window by meaning, but may not
-        // broaden an exact, plural, quoted, subcontent or pointer request.
-        dismissal.alreadyClosed=!dismissal.matched&&!removal.name.empty()&&!group&&
-            dismissedRevision==s.view.revision&&dismissedSubject==removal.name;
-        if(!dismissal.matched&&!dismissal.alreadyClosed&&removal.canDescribe()&&namedNodes.empty()){
-            for(const auto& item:items){
-                const auto& root=item.root;
-                if(!includes(s.aiRoots,root.id)||root.pinned||!root.prefab.empty()||
-                   root.children.empty()||!item.publicTitle(cfg.key))continue;
-                // Do not break a tie between identical titles by order.
-                if(std::any_of(items.begin(),items.end(),[&](const auto& other){
-                    return other.root.id!=root.id&&other.heading&&other.caption==item.caption;
-                }))continue;
-                dismissal.offer(turn,root);
-            }
-            dismissal.chooseOne=!dismissal.targets.empty();
-        }
-        dismissal.requested=group||removal.selected||dismissal.matched>0||dismissal.chooseOne||dismissal.alreadyClosed;
-        dismissal.ambiguous=dismissal.matched&&!removal.accepts(dismissal.matched);
-        if(removal.selected&&!dismissal.matched)dismissal.ambiguous=true;
-        if(dismissal.ambiguous||dismissal.targets.size()>s.runtime.discover().maxOps||
-           dismissal.references().dump().size()>ContextEngine::budget/2) dismissal.targets.clear();
     }
-    return context.begin(current,turn,now,0,namedWindows,group||dismissal.chooseOne||dismissal.alreadyClosed);
+    return context.begin(current,turn,now,0,namedWindows);
 }
 
-Json Conversation::boardState()const{
+Json Conversation::boardState(){
     const bool ready=boardReady();
     Json state={{"frame_ready",ready},{"complete",ready},{"windows",Json::array()}};
     if(!ready)return state;
@@ -265,17 +226,8 @@ Json Conversation::boardState()const{
     if(!dismissal.removed.empty()){
         state["dismissal"]=dismissalVerified()?"verified":"unconfirmed";
         state["dismissed_count"]=dismissal.removed.size();
-        if(dismissal.pinned)state["skipped_pinned"]=dismissal.pinned;
-    }else if(dismissal.requested){
-        if(dismissal.alreadyClosed){
-            state["dismiss_scope"]={{"already_closed",true}};
-        }else if(dismissal.chooseOne){
-            if(!dismissal.targets.empty())state["dismiss_scope"]={{"mode","choose_one"}};
-        }else{
-            state["dismiss_scope"]={{"matched",dismissal.matched},{"pinned",dismissal.pinned},
-                                    {"ambiguous",dismissal.ambiguous}};
-            if(!dismissal.targets.empty())state["dismiss_targets"]=dismissal.references();
-        }
+    }else if(!dismissal.targets.empty()){
+        state["dismiss_targets"]=dismissal.references();
     }
 #ifdef AIOS_ORBIT
     if(ui.appHost){
@@ -304,7 +256,7 @@ Json Conversation::boardState()const{
         if(item.publicTitle(cfg.key))view["title"]=item.caption;
         auto match=namedWindows.find(root.id);
         if(match!=namedWindows.end())view["mention"]=match->second;
-        const bool focused=root.id==selection&&root.id==context.anchor();
+        const bool focused=root.id==selection;
         if(focused)view["selected"]=true;
         if(s.runtime.manual(root.id)){
             view["manual"]=true;
@@ -314,8 +266,12 @@ Json Conversation::boardState()const{
             view["pinned"]=true;
             view["protected"]=true;
         }
-        if(includes(s.aiRoots,root.id))view["editable"]=includes(assistance.layout.editable,root.id);
+        if(includes(s.aiRoots,root.id))view["editable"]=!s.quiet&&!s.dismissed&&!s.runtime.suppressed()&&
+            includes(assistance.layout.editable,root.id);
         if(!item.clear)view["obscured"]=true;
+        if(agent.deciding&&agent.canvas&&item.clear&&includes(assistance.layout.editable,root.id))
+            view["ref"]=agent.offer(turn,root);
+        if(agent.edits.count(root.id)&&agent.edits.at(root.id).matches(root))view["edit_target"]=true;
         auto grant=std::find_if(dismissal.targets.begin(),dismissal.targets.end(),
             [&](const auto& entry){return entry.second.matches(root);});
         if(grant!=dismissal.targets.end()&&!root.pinned){
@@ -357,12 +313,10 @@ Json Conversation::dismissViews(const Json& calls){
         const auto shown=views.find(grant.root);
         if(!root||!grant.matches(*root)||root->pinned||shown==views.end()||
            !shown->second.placed||!shown->second.id.matches(*root)||
-           (dismissal.chooseOne&&!shown->second.clear))return rejected;
+           !shown->second.clear||!includes(s.aiRoots,root->id)||!root->prefab.empty())return rejected;
         ids.push_back(grant.root);
     }
     if(!s.removeViews(ids))return rejected;
-    dismissedSubject=boardRemoval(current).name;
-    dismissedRevision=s.view.revision;
     dismissal.removed=std::move(ids);
     layouts={};
     ++attentionEpoch;
@@ -386,8 +340,6 @@ string Conversation::contextCommand(const string& cmd,long long now){
     bool withdraw=cmd=="share off"||cmd=="revoke"||cmd=="pause"||cmd=="cancel";
     if(withdraw){
         stop();
-        dismissedSubject.clear();
-        dismissedRevision=0;
         share=granted=false;
         selection=0;
         ++attentionEpoch;
@@ -571,37 +523,66 @@ Json Conversation::snapshot(bool full){
     return data;
 }
 
+void Conversation::buildKnowledge(const Json& projection,long long now){
+    AgentKnowledge index;
+    index.capabilities(agent.canvas,!agent.candidates.empty(),agent.layout,agent.navigation);
+    if(projection.contains("board")&&boardReady()){
+        const auto& board=projection.at("board");
+        const auto& frame=ui.frame();
+        size_t ordinal=0;
+        for(const auto& row:board.at("windows")){
+            ++ordinal;
+            // Only projected data and counts of actual displayed native
+            // node types. No bodies, identifiers, values, links or bindings.
+            Json details={{"role",row.at("role")},{"bounds",row.at("bounds")}};
+            for(auto key:{"title","mention","manual","editable","selected"})
+                if(row.contains(key))details[key]=row.at(key);
+            if(row.contains("ref")){
+                auto found=agent.candidates.find(row.at("ref").get<string>());
+                if(found!=agent.candidates.end()){
+                    const auto& view=frame.views.at(found->second.root);
+                    std::map<string,size_t> counts;
+                    for(auto id:view.rendered){
+                        const auto* n=ui.model.view.get(id);
+                        if(n&&!n->internal&&n->visible&&n->prefab.empty())++counts[n->type];
+                    }
+                    details["rendered"]=counts;
+                }
+            }
+            index.add("board.window."+std::to_string(ordinal),frame.revision,
+                      "Rendered window structure 窗口结构 "+details.dump());
+        }
+    }
+    size_t i=0;
+    for(const auto& event:context.receipts(now))
+        index.add("task.receipt."+std::to_string(++i),event.at("task_revision").get<Id>(),event.dump());
+    agent.knowledge=index.search(agent.queries);
+}
+
 bool Conversation::prepareRequest(long long now){
     auto& s=ui.model;
     context.sync(s.aiRoots);
     if(!context.covered()||!context.allowMessages(request.messages,now))return false;
     if(compat)return true;
-    bool visual=mode==Presentation::Compose&&!request.jsonMode&&!dismissal.requested;
+    if(agent.deciding){
+        agent.candidates.clear();
+        agent.canvas=!s.quiet&&!s.dismissed&&!s.runtime.suppressed()&&context.canvasAllowed()&&boardReady();
+        agent.maxBatch=s.runtime.discover().maxOps;
 #ifdef AIOS_ORBIT
-    if(orbitLayout)visual=false;
+        const bool browser=agent.canvas&&!granted&&!recovery.verify;
+        agent.navigation=browser?orbit::availableNavigation():string{};
+        agent.layout=browser&&orbit::offerLayout();
 #endif
-    if(visual||dismissal.requested)planLayout();
-    if(dismissal.chooseOne&&!dismissal.targets.empty()){
-        // A composer can cover a candidate at submission. Filter only
-        // after launch has waited for the new frame, never widen a grant.
-        const auto& views=ui.frame().views;
-        for(auto it=dismissal.targets.begin();it!=dismissal.targets.end();){
-            auto frame=views.find(it->second.root);
-            if(frame==views.end()||!frame->second.clear)it=dismissal.targets.erase(it);
-            else ++it;
-        }
-        if(dismissal.targets.empty())request.tools=Json::array();
-        else if(!request.tools.empty())request.tools=Json::array({dismissal.tool()});
     }
-    if(context.shared()&&!request.jsonMode)context.observeNetwork(rounds+1,now,ui.connected);
-    const char* phase=!rounds?"initial":recovery.hasFinalReceipt(request)?"final":
+    const bool visual=agent.deciding?agent.canvas:mode==Presentation::Compose&&!request.jsonMode&&!dismissal.requested;
+    if(visual||dismissal.requested||agent.deciding)planLayout();
+    if(context.shared()&&(!request.jsonMode||agent.deciding))context.observeNetwork(rounds+1,now,ui.connected);
+    const char* phase=agent.deciding?"decision":rounds==agent.rounds?"initial":recovery.hasFinalReceipt(request)?"final":
         recovery.resumed?"recovery":reviewed&&!calls?"review":"tool";
     Json board;
     if(!context.restricted()){
-        if(!request.jsonMode)board=boardState();
+        if(!request.jsonMode||agent.deciding)board=boardState();
 #ifdef AIOS_ORBIT
-        // The browser planner needs current geometry, never names from a
-        // different window that could be mistaken for a navigation target.
         if(orbitPlan||orbitLayout){
             if(orbitPlan)board=boardState();
             for(auto& window:board["windows"])
@@ -610,20 +591,10 @@ bool Conversation::prepareRequest(long long now){
 #endif
     }
     auto projection=context.prepare(snapshot(visual&&context.shared()),phase,now,visual,board);
-    // Never offer a choice over a cropped or unverified list. In particular
-    // an enum in the tool schema must not outlive its displayed candidates.
-    if(dismissal.chooseOne&&!dismissal.targets.empty()&&
-       (!projection.contains("board")||!dismissal.allPresented(projection.at("board")))){
-        dismissal.targets.clear();
-        request.tools=Json::array();
-        if(projection.contains("board")){
-            auto& visible=projection["board"];
-            visible.erase("dismiss_scope");
-            for(auto& row:visible["windows"]){
-                row.erase("dismissible");
-                row.erase("dismiss_ref");
-            }
-        }
+    if(agent.deciding){
+        agent.bind(projection);
+        if(!agent.queries.empty()&&agent.repair.empty())buildKnowledge(projection,now);
+        request.messages[0]["content"]=agent.prompt();
     }
     // One trusted, typed block per POST. Preserve any recovery instruction that
     // was appended after the previous block, without re-adding the user prompt.
@@ -633,6 +604,16 @@ bool Conversation::prepareRequest(long long now){
     if(at!=string::npos){
         auto end=system.find('\n',at+tag.size());
         system.erase(at,end==string::npos?string::npos:end-at);
+    }
+    // Retrieved facts are observations from planning. Do not keep that
+    // snapshot alongside fresh tool results or a later committed scene.
+    if(!agent.deciding&&rounds>agent.rounds){
+        constexpr std::string_view evidence="\n[AIOS knowledge] ";
+        auto pos=system.find(evidence);
+        if(pos!=string::npos){
+            auto end=system.find('\n',pos+evidence.size());
+            system.erase(pos,end==string::npos?string::npos:end-pos);
+        }
     }
     system+=string(tag)+projection.dump();
     return context.covered();
@@ -664,6 +645,7 @@ void Conversation::retireContext(long long now){
         if(root)previousInput=ui.model.interactionSerial;
     }else if(cancel)dropPreview();
     context.finish(now);
+    agent={};
     dismissal={};
     namedWindows.clear();
     namedNodes.clear();

@@ -1176,91 +1176,49 @@ string systemPrompt(Presentation mode) {
     return prompt;
 }
 
-Intent intent(const Workbench& s,string q){
-    for(char& c:q)if(c>='A'&&c<='Z')c+='a'-'A';
-    const auto has=[&](std::initializer_list<const char*> cues){
-        for(auto cue:cues)if(q.find(cue)!=string::npos)return true;
-        return false;
-    };
-    Intent p;
-    const auto prior=presentation(s,q);
-    p.textOnly=s.quiet||s.dismissed||s.runtime.suppressed()||prior==Presentation::TextOnly||
-        has({"只听","别弹","只告诉我","只回答","不要打开","别打开","不用显示","只读给我听",
-             "just answer","no pictures","no graphics","only tell me","just the answer"});
-    if(p.textOnly)return p;
-    p.time=demo::requestedTimeDisplay(q);
-    // A manipulation intended to demonstrate an effect needs visible output
-    // beyond the control itself. Recording a choice is useful on its own.
-    p.effect=has({"揭晓","揭开答案","亲手试","动手试",
-                  "try it myself","reveal the answer","see the effect"})||
-             (has({"我想","想自己","试试","我来","让我","let me"})&&
-              has({"怎么变","如何变","会怎样","转动","旋转","what happens","rotate"}));
-    // Only explicit user intent can opt out of automatic placement.
-    p.precise=has({"按原尺寸","精确定位","铺满工作区","使用整个工作区","exact coordinates",
-                   "full workspace","original dimensions","expand to fill"});
-    // A cue reserves one review if the response contains only text. It never
-    // allocates a particular view, grants permission or fabricates an action.
-    p.review=prior==Presentation::PreferView||prior==Presentation::Clock||p.precise||p.effect||
-        has({"试试","试一下","切换","转动","核对","逐个","依次","逐项","一件件","一项项",
-             "自己调","我来调","我想调","能不能调","一直看","随时看","一直盯","变化",
-             "哪一步","哪一段","哪个更","为什么会","怎么变","如果把","能不能把",
-             "try it","let me","experiment","practice","adjust","track ","keep an eye",
-             "which one","how would","what happens","one by one","explore","check off"});
-    return p;
-}
-
 string adaptivePrompt(const Intent& p){
     if(p.textOnly)return "Answer briefly in the user's language. Text only. No drawing or external actions.";
     string prompt=
-        "You are AIOS, a personal assistant sharing a live whiteboard. Respond in the user's language. "
-        "Choose a helpful medium by intent, not UI keywords. For a simple fact just answer. "
-        "If the user can understand faster by seeing relationships, comparing data, practicing, "
-        "trying changes or checking items, proactively put the useful result on the canvas NOW "
-        "without asking whether to draw. For hands-on tasks give real local controls tied to the effect. "
-        "Include only items the user asked for. Skip extra advice and unrequested controls. "
-        "Inspect before drawing. Update a relevant existing view instead of duplicating it. Respect refusal, "
-        "protected space and evidence. Label examples and assumptions in the view. Never invent measurements, "
-        "claim persistence, share private data, request code, URLs, shell commands or unrelated access. "
-        "Only describe a change after committed. Conclude in one short sentence, never describe tool calls. "
-        "If the user wants to guess first, do not spoil the answer in prose or in initially visible content. "
-        "For drawing, use canvas_inspect then canvas_apply with base_rev=scene_rev, viewport_rev, catalog_rev and ops. "
-        "Use canvas_discover for available types or prefab references when needed. No presets. "
-        "Submit one COMPLETE transaction including state, controls and bindings. "
-        "Name a window with a short, public type title heading. Keep private content in body text. "
-        "Never submit just a title. Use create with ONLY kind and node (no parent or id), "
-        "or patch target ID with set. For edits match board bounds to canvas_inspect.ai_nodes, then use "
-        "the exact text or graphic node ID. Manual placement protects position and still allows listed "
-        "content patches. Use kind=patch and set with text or style for literal text. For bound text "
-        "preserve its source, edit only style or the separate title. Text styles include heading, strong, "
-        "note, value and subtle. Put all requested patches together in ops, keep the window bounds. "
-        "For multiple independent new windows put one create per window "
-        "in a single canvas_apply ops array, up to 8 ops and 24 nodes total. No mixed edits or "
-        "separate calls for a batch. Omit placement for automatic packing. Keep related parts in one window. "
-        "Prefer a column of short text, graphic or control nodes with an optional row for peer controls. "
-        "window/group support arbitrary relative positions. Use type title, text, label, rule, "
-        "graphic, button, switch, slider, row, column, group or prefab. Local definitions use name and tree, "
-        "then prefab ref local/Name with fixed positive w,h. " + argumentBudget() + " No Markdown or emoji in controls. "
-        "Containers have no text or style. Put all state on an ancestor container. Use short ASCII keys. "
+        "You are AIOS. Carry out the selected whiteboard task and answer briefly in the user's language. "
+        "Respect the current user request and tool permissions. Label estimates and examples. "
+        "Never disclose private content, request scripts or commands, or claim an unverified result. "
+        "For a change, first call canvas_inspect. Call canvas_apply with base_rev=scene_rev, viewport_rev, "
+        "catalog_rev and ops from the current context. canvas_discover provides types and prefab references. "
+        "Submit one complete transaction with all required content, controls and bindings. "
+        "Use create with kind and node for a new window. Include a short public title when useful. "
+        "Keep private details out of headings. A title alone is incomplete. "
+        "For existing content use kind=patch with target and set. Patch a literal text node's text or style, "
+        "or replace the marks of a graphic. For bound text keep the source and patch only the style or "
+        "a separate title. Text styles include heading, strong, note, value and subtle. "
+        "Combine all requested edits in one ops array and preserve outer bounds. "
+        "For several new windows use one create per window in one ops array. Keep edits and creations "
+        "separate. Limits are 8 ops and 24 nodes total. No presets. "
+        "Available containers are window and group with relative positions, and column and row for flow. "
+        "Use title, text, label, rule, graphic, button, switch, slider or prefab children. "
+        "Local definitions use name and tree, then prefab ref local/Name with fixed positive w,h. "
+        +argumentBudget()+" Use plain labels without Markdown or emoji. "
+        "Containers have no text or style. Put state on an ancestor container. "
         "Use style only on text nodes or primary buttons. Use short one-line control labels. ";
     if(p.effect)prompt+=
-        "The user wants to experiment. A control by itself is incomplete. Include the actual subject "
-        "and a visible effect bound to the control in the same tree. No placeholders or partial previews. "
-        "Use the full local w,h range in VU, not normalized coordinates. For an illustration prefer a small "
-        "graphic with a few simple marks. For a reveal use a visible binding on the hidden result. ";
+        "Show the actual subject and bind its visible response to the control in the same tree. "
+        "A control changing only its own appearance fails verification. For a reveal, bind the result's "
+        "visibility to local state and keep the answer hidden initially. ";
     prompt+=workspaceHint();
     prompt+=p.precise?
-        "Keep the user's exact layout. Use integer VU for all boxes. ":
+        "Exact sizing selected. Supply integer x,y,w,h in VU and keep all boxes inside their parent. "
+        "Omit placement. Coordinates remain subject to workspace, permission and collision checks. ":
         "The runtime sizes the root, labels and controls by content and places them. Omit their x,y,w,h in flow. "
         "If inspect returns no options, omit placement and let the runtime find space. "
         "Each available option has one feasible outer w,h in VU, including padding. Never combine slots. "
-        "An optional placement string is a slot ref. Prefer a no-confirmation fit. Never move another root. "
+        "An optional placement string is a slot ref. Omit placement for automatic packing. "
         "Keep related items together. Use short labels in plain ASCII or common simplified Chinese. "
         "Use shape marks for dots, arrows and icons. Avoid emoji, symbol glyphs and duplicate state text. "
         "Use at most " + std::to_string(maxHeight) + " VU of total height including padding and gaps. Prefer one short title. "
         "For each graphic supply positive integer design w,h, typically 20..40 wide and 10..20 high. "
         "Use short labels outside a graphic if they would collide. Never use state claims as fixed switch labels. ";
     return prompt+
-        "graphic has ordered marks. Each has type and local fractional coordinates: line x1 y1 x2 y2 stroke width, "
+        "Use the graphic's full width and height in local VU. Fractional VU are allowed for marks. "
+        "Ordered mark types and fields include line x1 y1 x2 y2 stroke width, "
         "point x y r fill, circle cx cy r stroke width fill, rect x y w h fill radius, "
         "text x y text size(about 2) align(left/center/right) fill. Use only ink muted paper accent red green "
         "blue orange white black none. No hex colors. No paths or polygons. Never use fill for lines. "
@@ -1270,8 +1228,8 @@ string adaptivePrompt(const Intent& p){
         "Container state maps simple ASCII names to initial booleans or numbers. All events are local. "
         "Each switch needs text, bindings:{value:'state.NAME'}, events:{changeRequested:{route:'local',target:'NAME',map:'value'}}. "
         "Each slider needs text,min,max,step, same value binding but numeric and event commitRequested. "
-        "Each button needs text and events:{activate:{route:'local',target:'NAME',map:'reset'}}; "
-        "map toggle is also available for booleans. Control targets omit the state. prefix. "
+        "Each button needs text and events:{activate:{route:'local',target:'NAME',map:'reset'}}. "
+        "Boolean actions also accept map toggle. Control targets omit the state. prefix. "
         "On other nodes bind visible to state.NAME or text to timeA.hms for JST. "
         "Marks may have a unique key and pivot:[x,y]. Put bindings ON THE GRAPHIC, "
         "e.g. 'mark/KEY/visible':'state.NAME' or 'mark/KEY/rotation':'state.NAME' (degrees clockwise). "
