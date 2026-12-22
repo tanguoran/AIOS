@@ -91,6 +91,8 @@ Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密�
 
 要关闭标题为 MEMO 的单个窗口，输入 `remove memo` 或 `移除 MEMO`。有多个同名窗口时可以明确说 `remove all memos`。试用批处理时，可以输入 `show me two clocks`，拖动其中一个，再输入 `remove all clocks` 或 `移除所有时钟`。模型通过 `canvas_dismiss` 一次关闭符合条件的原生 AI 窗口。手动拖过的窗口也可以关闭。固定窗口和 Orbit 会保留。关闭会丢弃未保存的窗口内容，已保存的对象保留。
 
+如果白板上有一张标题为“青椒肉丝”的菜谱和一张 Memo，可以直接输入 `remove the recipe`，无需点选或按 K。模型根据公开标题跨语言选择一个窗口。多个菜谱难以区分时，可点选目标后输入 `remove this one`。在源码仓库运行 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/context_test.py all --recipe-only`，使用本机模拟服务检查七个开关、键盘输入、只关闭目标以及拒绝过期和多余引用。
+
 在串口用 `ai status` 查看结果。两个时钟一同关闭后应有 `last_commits=1 dismissed_count=2 dismissal=verified` 这三项。系统先复核整批目标，再检查新帧、场景和命中区。模型只返回文字、漏掉目标、使用过期引用或混入未授权目标时，窗口保持原样。
 
 模型可以在同一个 `canvas_apply` 内新建多个独立窗口，最多 8 项操作，受 24 个公开节点和画布剩余面积限制。新窗口按顺序避让，整批试绘失败就保留原画面。一次批量新建不能夹带对旧窗口的操作。在源码仓库执行 `tools/cross/context_test.py all --dismiss-only` 可单独验证批量关闭与新建，使用下文的便携 Python 和临时测试环境。
