@@ -17,7 +17,7 @@ void checkIntent() {
     const auto fact=ai::intent(s,"What is a byte?");
     assert(!fact.review && !fact.textOnly && !fact.precise);
     using demo::TimeDisplay;
-    for(const char* q:{"show me a clock","Please show the current time!","请显示一个时钟。",
+    for(const char* q:{"show me a clock","show me two clocks","画两个时钟","Please show the current time!","请显示一个时钟。",
                        "Show me a clock, please.","Show a live clock on the whiteboard","在白板上画个时钟"})
         assert(ai::intent(s,q).time==TimeDisplay::Live);
     assert(ai::intent(s,"Show me an analog clock").time==TimeDisplay::Analog);
@@ -129,7 +129,7 @@ void checkNarrowLayout(demo::UI& ui) {
                  "stroke":"ink","width":0.5,"pivot":[12,8]},
                 {"type":"text","x":24,"y":8,"size":2,"text":"12 ms"}],
              "bindings":{"mark/spin/rotation":"timeA.second"}}]})");
-    auto check=[&](cp::Box obstacle,int expectedWidth){
+    auto check=[&](cp::Box obstacle,int expectedWidth,size_t copies=1){
         demo::Workbench s;
         ai::Assistance a;
         a.layout.exclusions={obstacle};
@@ -143,13 +143,25 @@ void checkNarrowLayout(demo::UI& ui) {
         };
         a.proof=[&](const auto& candidate,const auto& roots,const auto& adapted){
             ++proofs;
-            return ui.proof(candidate,roots,false,adapted);
+            assert(roots.size()==copies&&s.view.root.children.empty());
+            ai::ResultGoal goal;
+            if(copies>1)goal.time=demo::TimeDisplay::Live;
+            return ui.proof(candidate,roots,false,adapted,{},goal);
         };
         auto inspect=ai::execute(s,"canvas_inspect",Json::object(),{},Presentation::Compose,&a);
         assert(!inspect.contains("options")&&!inspect.contains("occupied"));
-        const Json op={{"kind","create"},{"node",node}};
+        Json op={{"kind","create"},{"node",node}};
+        if(copies>1)op["node"]["children"].push_back({{"type","text"},{"bindings",{{"text","timeA.hms"}}}});
         const Json request={{"base_rev",s.view.revision},{"viewport_rev",s.view.viewport},
-                            {"catalog_rev",s.catalogRev},{"ops",Json::array({op})}};
+                            {"catalog_rev",s.catalogRev},{"ops",Json(copies,op)}};
+        if(copies>1){
+            auto broken=request;
+            broken["ops"].back()["node"]["children"].back()={{"type","text"},{"text","12:34:56"}};
+            const auto rejected=ai::execute(s,"canvas_apply",broken,{},Presentation::Compose,&a);
+            assert(rejected.at("issue")=="missing_live_time"&&proofs==2);
+            assert(!s.runtime.revision()&&!s.view.revision&&!a.created&&s.aiRoots.empty());
+            proofs=0;
+        }
         const auto result=ai::execute(s,"canvas_apply",request,{},Presentation::Compose,&a);
         if(!expectedWidth){
             assert(result.at("issue")=="continuous_space"&&!proofs&&!s.view.revision);
@@ -157,8 +169,13 @@ void checkNarrowLayout(demo::UI& ui) {
         }
         assert(result.at("status")=="committed"&&result.at("layout_pass")==0);
         assert(!result.contains("bounds")&&a.shiftedRoots.empty()&&proofs==1);
+        assert(s.view.revision==1&&a.created==copies&&a.confirmedRoots==s.aiRoots);
+        for(const auto& item:s.view.root.children){
+            assert(onGrid(item.bounds)&&!close(item.bounds,obstacle)&&item.bounds.w==expectedWidth);
+            for(const auto& other:s.view.root.children)
+                if(item.id!=other.id)assert(!close(item.bounds,other.bounds));
+        }
         const auto& root=s.view.root.children.at(0);
-        assert(onGrid(root.bounds)&&!close(root.bounds,obstacle)&&root.bounds.w==expectedWidth);
         assert((limited>0)==(expectedWidth<44));
         const auto& graphic=root.children.at(1);
         const auto& line=graphic.marks.at(0);
@@ -168,6 +185,7 @@ void checkNarrowLayout(demo::UI& ui) {
         assert(graphic.bindings.at("mark/spin/rotation")=="timeA.second");
     };
     check({2,12,117,72},38); // Right gap after the surface and grid alignment.
+    check({2,12,117,72},38,2); // Both roots must fit and pass live pixel checks.
     check({42,6,118,94},38); // A left gap is equally usable.
     check({2,12,117,54},44); // Enough room underneath for the original design.
     check({2,12,137,72},0);  // Leave a very thin strip unused.
@@ -388,11 +406,14 @@ struct Fixture {
         a.measure=[](cp::Node& n,int,int){n.box={0,0,40,30};return std::string{};};
         a.proof=[](const auto&,const auto&,const auto&){return std::string{};};
     }
-    Json apply(Json op=Json{{"kind","create"},{"node",{{"type","text"},{"text","test"}}}}){
+    Json batch(const Json& ops){
         ai::execute(s,"canvas_inspect",Json::object(),{},Presentation::Compose,&a);
         const Json req={{"base_rev",s.view.revision},{"viewport_rev",s.view.viewport},
-                        {"catalog_rev",s.catalogRev},{"ops",Json::array({op})}};
+                        {"catalog_rev",s.catalogRev},{"ops",ops}};
         return ai::execute(s,"canvas_apply",req,{},Presentation::Compose,&a);
+    }
+    Json apply(Json op=Json{{"kind","create"},{"node",{{"type","text"},{"text","test"}}}}){
+        return batch(Json::array({op}));
     }
     void movable(){
         a.layout.direct=true;
@@ -453,6 +474,85 @@ void checkPlacement(){
     assert(t.s.runtime.markManual(t.anchor));
     assert(!Planner(t.s,t.a).find(40,30));
     std::puts("PASS union area, feasible private slots, stationary A and conditional B");
+}
+
+void checkRootBatch(){
+    using namespace ai::layout;
+    Json ops=Json::array();
+    for(int i=0;i<8;++i)
+        ops.push_back({{"kind","create"},{"node",{{"type","text"},{"name","part"+std::to_string(i)},{"text","body"}}}});
+    auto call=[](Json op,int revision=0){
+        Json args={{"base_rev",revision},{"viewport_rev",1},{"catalog_rev",1},{"ops",Json::array({op})}};
+        return Json{{"function",{{"name","canvas_apply"},{"arguments",args.dump()}}}};
+    };
+    auto parallel=Json::array();
+    for(const auto& op:ops)parallel.push_back(call(op));
+    assert(ai::combineCreations(parallel).at("ops")==ops);
+    parallel.push_back(call(ops[0]));
+    assert(ai::combineCreations(parallel).is_null());
+    assert(ai::combineCreations(Json::array({call(ops[0]),call(ops[1],1)})).is_null());
+    assert(ai::combineCreations(Json::array({call(ops[0]),call({{"kind","remove"},{"target",1}})})).is_null());
+    auto small=[](cp::Node& n,int,int){
+        n.box={0,0,12,8};
+        return n.text=="bad"?std::string("text_overflow"):std::string{};
+    };
+    Fixture t;
+    t.a.measure=small;
+    const auto old=t.s.view;
+    const auto oldRoots=t.s.aiRoots;
+    const auto next=t.s.next;
+    const auto receipt=t.batch(ops);
+    assert(receipt.at("status")=="committed"&&receipt.at("created_roots")==8&&receipt.at("created").size()==8);
+    assert(t.s.next==next+1&&t.s.view.revision==old.revision+1&&!t.history.preview);
+    assert(t.a.created==8&&t.a.confirmedRoots.size()==8&&t.history.confirmedRoots==t.a.confirmedRoots);
+    assert(t.a.shiftedRoots.empty()&&Planner(t.s,t.a).nodes==24);
+    for(auto id:oldRoots)assert(same(t.s.view.get(id)->bounds,old.get(id)->bounds));
+    for(auto id:t.a.confirmedRoots){
+        const auto b=t.s.view.get(id)->bounds;
+        assert(onGrid(b));
+        for(const auto& other:t.s.view.root.children)if(other.id!=id)assert(!close(b,other.bounds));
+    }
+    auto guarded=t.s;
+    auto history=t.history;
+    assert(guarded.runtime.markManual(t.a.confirmedRoots.back()));
+    assert(ai::undoLayout(guarded,history)=="protected"&&guarded.aiRoots==t.s.aiRoots);
+    assert(guarded.runtime.revision()==t.s.view.revision);
+    assert(t.apply().at("status")=="suppressed"); // No second creation in the same turn.
+    assert(ai::undoLayout(t.s,t.history).empty()&&t.s.view.revision==old.revision+2);
+    assert(t.history.removed&&t.s.aiRoots==oldRoots&&t.s.adaptedRoots==oldRoots);
+    assert(ai::undoLayout(t.s,t.history)=="nothing_to_undo");
+
+    Fixture limits;
+    limits.a.measure=small;
+    auto excessive=ops;
+    excessive.push_back(ops.front());
+    assert(limits.batch(excessive).at("error")=="invalid_request");
+    ops.back()["node"]={{"type","column"},{"children",Json::array({{{"type","text"},{"text","child"}}})}};
+    assert(limits.batch(ops).at("issue")=="node_limit");
+    assert(!limits.history.undo&&limits.s.view.revision==old.revision);
+
+    const Json pair=Json::array({ops[0],ops[1]});
+    Fixture blocked;
+    blocked.movable();
+    blocked.a.layout.previewable={blocked.anchor};
+    assert(blocked.batch(pair).at("issue")=="continuous_space"); // No shifts, even if authorized.
+    assert(!blocked.history.preview&&!blocked.history.undo&&blocked.s.view.revision==old.revision);
+    Fixture area;
+    area.a.measure=[](cp::Node& n,int,int){n.box={0,0,32,20};return std::string{};};
+    assert(area.batch(pair).at("issue")=="area_limit"&&!area.history.undo);
+
+    Fixture fail;
+    fail.a.measure=small;
+    auto mixed=pair;
+    fail.a.layout.editable={fail.anchor};
+    const auto child=fail.s.view.get(fail.anchor)->children.front().id;
+    mixed.push_back({{"kind","patch"},{"target",child},{"set",{{"text","changed"}}}});
+    assert(fail.batch(mixed).at("status")=="suppressed"&&fail.s.view.get(child)->text=="test");
+    auto broken=pair;
+    broken.front()["node"]["text"]="bad";
+    assert(fail.batch(broken).at("issue")=="text_overflow");
+    assert(!fail.history.undo&&!fail.a.created&&fail.s.runtime.revision()==old.revision);
+    std::puts("PASS atomic multi-root creation, private placement, limits, rollback and grouped undo");
 }
 
 void checkTransactions(){
@@ -562,6 +662,7 @@ int main(int argc,char** argv) {
     checkIntent();
     checkContract();
     checkPlacement();
+    checkRootBatch();
     checkTransactions();
     checkConfirmation();
     checkRemeasure();

@@ -24,7 +24,9 @@ MCP 规定宿主怎样通过客户端与服务器协作。典型客户端用 `to
 4. 工作线程通过 libcurl 发起 `POST /chat/completions`。按流拼接参数，检查结束原因与完整性后才交回主线程。[dispatchCalls](../../src/conversation.cpp) 检查授权、修订和别名，调用 [execute](../../src/ai_tools.cpp)。本机回执与工具调用 ID 配对。发生断流时沿用[学习记录 24](24-stream-recovery.md)的防重放约束。
 5. L6 在副本试排及试绘，成功后才提交场景。主循环 `Session::paint → Display::present → UI::recordFrame`。写帧失败时撤回临时命中表，取消拖动，等待 250 ms 后重试。下一次 `tick` 可核对结果。时钟推进和控件事件仍在本地运行。
 
-用户输入 `remove memo` 时，来宾核对标题和已显示的实例。只有目标唯一、获准且未固定时，模型才可调用一次 `canvas_dismiss`。来宾移除该视图，保留原对象，再核对场景、新帧和命中区。下一次模型 POST 根据 `board.dismissal` 回答。`verified` 表示已确认，`unconfirmed` 或没有新帧时不能宣称已移除。
+用户输入 `remove memo` 时，来宾核对标题和已显示的实例。单数必须唯一匹配。`remove all clocks` 可以跨任务匹配多个时钟。[BoardDismissal](../../src/board_dismissal.hpp) 把本轮引用限定在未固定的匹配窗口。模型可在一次 `canvas_dismiss` 的 `targets` 数组中传回完整集合，或在同一响应中分成多条工具调用。验证通过后只提交一次，保留原对象，再核对场景、新帧和命中区。下一次模型 POST 根据 `board.dismissal` 回答。`verified` 表示已确认，`unconfirmed` 或没有新帧时不能宣称已移除。
+
+批量创建优先使用一个 `canvas_apply.ops` 数组。[combineCreations](../../src/ai_tools.cpp) 也能合并同一响应中的多个纯新建调用，要求除 `ops` 外的参数一致。每个新根按顺序预留空间，整组共用节点和面积预算。所有新根通过试绘后才发布。每个调用 ID 收到同一笔提交的回执。任务记录每一个新根，后续不能只凭最后一个窗口仍在就宣称整组可复用。
 
 ## 3　C1 里保存什么
 

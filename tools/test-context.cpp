@@ -466,6 +466,20 @@ int main() {
         assert(e.select(44)&&e.begin("continue this one",2,8));
         assert(e.task()==task&&e.owns(44)&&!e.shared());
     }
+    {
+        ContextEngine e;
+        assert(e.begin("show two clocks",1,1));
+        auto task=e.task();
+        e.record("committed",1,1,2,12,4,{11,12});
+        e.record("shown",1,1,3,12,4,{11,12});
+        assert(e.owns(11)&&e.owns(12)&&!e.repeatRoot());
+        e.finish(4);
+        assert(e.select(11)&&e.begin("make this bigger",2,5));
+        assert(e.task()==task&&e.owns(11)&&e.owns(12));
+        e.finish(6);
+        assert(e.select(12)&&e.begin("remove all clocks",3,7,0,{{11,1},{12,1}},true));
+        assert(e.task()!=task&&!e.ambiguous()&&!e.anchor()&&!e.owns(11)&&!e.owns(12));
+    }
     permissions();
     historyAndRecovery();
     referencesAndVersions();

@@ -85,7 +85,11 @@ Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密�
 
 按 K 可查看接收方，额外共享下一题或当前任务的相关布局和任务摘要。「撤销共享」会中止当前生成、清除相关历史、停发白板清单并禁用画布工具。已发送的信息无法收回。串口 `ai context default` 可恢复默认策略。
 
-要移除标题为 MEMO 的原生窗口，输入 `remove memo` 或 `移除 MEMO`。来宾只为本轮唯一匹配、未固定的原生 AI 窗口提供 `canvas_dismiss`。模型只返回文字时窗口保持原样。模型调用工具后，系统复核目标和输入版本，提交后再检查新帧、场景和命中区。模型根据结果回答。移除会丢弃未保存的窗口内容，已保存的对象保留。浏览器仍由自己的控件管理。
+要关闭标题为 MEMO 的单个窗口，输入 `remove memo` 或 `移除 MEMO`。有多个同名窗口时可以明确说 `remove all memos`。试用批处理时，可以输入 `show me two clocks`，拖动其中一个，再输入 `remove all clocks` 或 `移除所有时钟`。模型通过 `canvas_dismiss` 一次关闭符合条件的原生 AI 窗口。手动拖过的窗口也可以关闭。固定窗口和 Orbit 会保留。关闭会丢弃未保存的窗口内容，已保存的对象保留。
+
+在串口用 `ai status` 查看结果。两个时钟一同关闭后应有 `last_commits=1 dismissed_count=2 dismissal=verified` 这三项。系统先复核整批目标，再检查新帧、场景和命中区。模型只返回文字、漏掉目标、使用过期引用或混入未授权目标时，窗口保持原样。
+
+模型可以在同一个 `canvas_apply` 内新建多个独立窗口，最多 8 项操作，受 24 个公开节点和画布剩余面积限制。新窗口按顺序避让，整批试绘失败就保留原画面。一次批量新建不能夹带对旧窗口的操作。在源码仓库执行 `tools/cross/context_test.py all --dismiss-only` 可单独验证批量关闭与新建，使用下文的便携 Python 和临时测试环境。
 
 调试时用 `ai orbit status`、`ai canvas inspect` 核对外框。用 `ai context status`、`ai layout list` 核对选择和手动保护。用 `ai status` 查看上轮请求数。运行 `.\AIOS.cmd orbit-test all` 验证离线窗口交互、未连接提示和零模型请求。上一节的 `input_latency.py` 还会在 1920×1080 下检查拖动后内容尺寸和地址栏输入。
 

@@ -105,6 +105,13 @@ struct Planner {
     }
 
     int remaining()const{return std::max(0,capacity-used);}
+    // A successful stationary placement becomes an immovable obstacle for
+    // the remaining roots of this private trial. The scene stays untouched.
+    void reserve(Box b){
+        blocked.push_back({0,b});
+        used+=b.w*b.h;
+        free-=b.w*b.h;
+    }
     bool inside(Box b)const{return b.x>=0&&b.y>=top&&b.x+b.w<=right&&b.y+b.h<=end;}
     bool legalSize(Box b)const{
         return b.w>=8&&b.h>=4&&b.w<=maxWidth&&b.h<=maxHeight&&b.w*b.h<=maxFootprint;
@@ -247,6 +254,15 @@ struct Planner {
             }
         }
         return height;
+    }
+
+    int narrowerWidth(Box b)const{
+        if(!legalSize(b))return 0;
+        const auto heights=stationaryHeights();
+        int width=b.w-1;
+        while(width>=8&&heights[width]<b.h)--width;
+        // Avoid squeezing a wide composition into a sliver.
+        return width>=8&&width*2>=b.w?width:0;
     }
 
     std::vector<Placement> options()const{

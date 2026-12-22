@@ -1,5 +1,7 @@
 #include "presentation_plan.hpp"
 #include "board_query.hpp"
+#include "board_dismissal.hpp"
+#include "turn_recovery.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -25,7 +27,9 @@ int main(){
     for(auto text:{"remove memo"," REMOVE  MeMo ","please remove the memo widget from the whiteboard.",
                    "close Team Notes","delete memo card","移除 MEMO","请把白板上的 MEMO 卡片移除",
                    "把 Team Notes 从画布上删掉","帮我关闭 MEMO 窗口。"}){
-        BoardMentions names(boardRemoval(text));
+        auto rule=boardRemoval(text);
+        assert(rule.accepts(1)&&!rule.accepts(2));
+        BoardMentions names(rule.name);
         names.add(7,"MEMO");
         names.add(8,"Team Notes");
         assert(names.resolve()=="\1"&&names.order.size()==1);
@@ -33,13 +37,55 @@ int main(){
     for(auto text:{"do not remove memo","remove Memos","remove MemoPro","remove all widgets","remove it",
                    "remove memo and Clock","delete memo from disk","how to remove memo","remove memo?",
                    "remove Orbit","不要删除 MEMO","移除 MEMO 里的时钟","能否删掉 MEMO？","把 memo 和 clock 移除"}){
-        BoardMentions names(boardRemoval(text));
+        BoardMentions names(boardRemoval(text).name);
         names.add(7,"MEMO");
         names.add(8,"Clock");
         names.add(9,"Orbit");
         names.add(10,"all widgets");
         names.add(11,"memo and Clock");
         assert(names.resolve()!="\1");
+    }
+    for(auto text:{"remove all clocks","remove the clocks","close every clock window",
+                   "please remove all clock widgets from the whiteboard.","dismiss clocks",
+                   "移除所有时钟","请把白板上的时钟都移除","删除全部的时钟组件","关掉所有钟表"}){
+        auto group=boardRemoval(text);
+        assert(group.matches("JST Clock","clock")&&group.matches("Clock","clock"));
+        assert(!group.matches("Memo","content")&&!group.matches("Clockwork","content"));
+        assert(!group.accepts(0)&&group.accepts(1)&&group.accepts(2)&&group.accepts(3));
+    }
+    for(auto text:{"remove both clocks","close the two clocks","把这两个时钟都关掉"}){
+        auto pair=boardRemoval(text);
+        assert(pair.matches("JST Clock","clock")&&!pair.accepts(1)&&pair.accepts(2)&&!pair.accepts(3));
+    }
+    assert(boardRemoval("remove all memos").matches("MEMO","content"));
+    assert(boardRemoval("remove all reports").matches("Report","content"));
+    assert(!boardRemoval("remove clock").accepts(2));
+    for(auto text:{"do not remove all clocks","remove all clocks except JST Clock",
+                   "remove all clocks and Orbit","remove all clocks?","不要移除所有时钟","移除所有时钟和卡片"})
+        assert(!boardRemoval(text).matches("Clock","clock"));
+    BoardDismissal grant;
+    grant.targets["d5_1"]={11,1,3};
+    auto empty=Json::array({Json::object()});
+    assert(grant.accepts(empty));
+    grant.targets["d5_2"]={12,1,3};
+    assert(!grant.accepts(empty));
+    assert(grant.accepts(Json::parse(R"([{"targets":["d5_2","d5_1"]}])")));
+    assert(grant.accepts(Json::parse(R"([{"targets":["d5_1"]},{"targets":["d5_2"]}])")));
+    for(auto args:{R"([])",R"([{"targets":["d5_1"]}])",R"([{"targets":["d5_1","d5_1"]}])",
+                   R"([{"targets":["d5_1"]},{"targets":["d5_1","d5_2"]}])",
+                   R"([{"targets":["d5_1"]},{"targets":["d4_2"]}])",
+                   R"([{"targets":[11,12]}])",R"([{"targets":["d5_1","d5_2"],"extra":true}])",
+                   R"([{"targets":["d5_1"]},{}])",R"([null])",R"([{"targets":"all"}])"})
+        assert(!grant.accepts(Json::parse(args)));
+    for(auto name:{"canvas_dismiss","canvas_apply","system_time"}){
+        Request request;
+        request.tools=Json::array({{{"function",{{"name",name}}}}});
+        auto parallel=Json::array({request.tools.at(0),request.tools.at(0)});
+        TurnRecovery recovery;
+        recovery.resumed=true;
+        assert(recovery.allows(request,parallel)==(std::string(name)!="system_time"));
+        recovery.receipt(name,"rejected");
+        assert(!recovery.allows(request,parallel));
     }
     Intent intent;
     intent.time=demo::TimeDisplay::Live;

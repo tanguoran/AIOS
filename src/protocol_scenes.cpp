@@ -2,6 +2,7 @@
 #include "text.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <set>
 #include <string_view>
 
 namespace demo {
@@ -304,19 +305,35 @@ bool Workbench::close(const string& name) {
     dismissed=true;runtime.suppress(true);selected={};return true;
 }
 bool Workbench::removeView(Id id) {
-    // A local user may dismiss one displayed AI root, including a manually
-    // placed one. Never clear the workspace or change the assistant policy.
-    if(!id||!frameReady||presentedRevision!=view.revision||presentedInteraction!=interactionSerial||
-       runtime.captured()||runtime.revision()!=view.revision||runtime.discover().viewport!=view.viewport||
-       std::find(aiRoots.begin(),aiRoots.end(),id)==aiRoots.end())return false;
+    return removeViews({id});
+}
+bool Workbench::removeViews(const std::vector<Id>& ids) {
+    // Check the whole selection against one displayed scene. Never split
+    // a dismissal into batches or substitute a workspace clear.
+    const auto& catalog=runtime.discover();
+    if(ids.empty()||ids.size()>catalog.maxOps||!frameReady||presentedRevision!=view.revision||
+       presentedInteraction!=interactionSerial||runtime.captured()||runtime.currentTurn()!=turn||
+       runtime.revision()!=view.revision||catalog.viewport!=view.viewport)return false;
     const auto& roots=view.root.children;
-    auto root=std::find_if(roots.begin(),roots.end(),[id](const Node& n){return n.id==id;});
-    if(root==roots.end()||!root->visible||root->internal||root->pinned)return false;
-    auto visible=root->bindings.find("visible");
-    if(visible!=root->bindings.end()&&!localValue(visible->second))return false;
-    if(!submit({target("remove",id)})||view.get(id))return false;
-    for(auto ids:{&aiRoots,&adaptedRoots})
-        ids->erase(std::remove(ids->begin(),ids->end(),id),ids->end());
+    std::set<Id> targets;
+    std::vector<Op> ops;
+    ops.reserve(ids.size());
+    for(Id id:ids){
+        if(!id||!targets.insert(id).second||
+           std::find(aiRoots.begin(),aiRoots.end(),id)==aiRoots.end())return false;
+        auto root=std::find_if(roots.begin(),roots.end(),[id](const Node& n){return n.id==id;});
+        if(root==roots.end()||!root->visible||root->internal||root->pinned)return false;
+        auto visible=root->bindings.find("visible");
+        if(visible!=root->bindings.end()&&!localValue(visible->second))return false;
+        ops.push_back(target("remove",id));
+    }
+    // A user may dismiss manually placed views. Runtime commits all removals
+    // together and releases manual-placement state only on success.
+    if(!submit(std::move(ops)))return false;
+    for(Id id:targets)if(view.get(id))return false;
+    for(auto cache:{&aiRoots,&adaptedRoots})
+        cache->erase(std::remove_if(cache->begin(),cache->end(),
+            [&](Id id){return targets.count(id);}),cache->end());
     ++interactionSerial;
     return true;
 }
@@ -375,7 +392,10 @@ static TimeDisplay timeRequest(string question,bool compatibility) {
     if(!compatibility)take("在白板上");
     if(take("显示")||take("展示")||take("画出")||take("打开")||(!compatibility&&take("画"))){
         take("一下");
-        if(!take("一个")&&!compatibility)take("个");
+        if(!take("一个")&&!compatibility&&!take("个")){
+            for(auto count:{"两","二","三","四","五","六","七","八","2","3","4","5","6","7","8"})
+                if(take(string(count)+"个"))break;
+        }
         take("东京");
         if(text=="时间"||text=="时钟"||text=="当前时间")return TimeDisplay::Live;
         if(!compatibility){
@@ -389,7 +409,12 @@ static TimeDisplay timeRequest(string question,bool compatibility) {
        (compatibility||!take("draw ")))return TimeDisplay::None;
     take("me ");
     if(!take("the ")&&!take("a ")&&!compatibility)take("an ");
-    if(!compatibility)take("live ");
+    if(!compatibility){
+        for(auto count:{"two ","three ","four ","five ","six ","seven ","eight ","2 ","3 ","4 ","5 ","6 ","7 ","8 "})
+            if(take(count))break;
+        take("live ");
+        if(text.size()>=6&&text.substr(text.size()-6)=="clocks")text.remove_suffix(1);
+    }
     if(!take("current "))take("tokyo ");
     if(text=="time"||text=="clock"||text=="time on the canvas"||text=="clock on the canvas")
         return TimeDisplay::Live;

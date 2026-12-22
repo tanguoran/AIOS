@@ -49,6 +49,7 @@ std::string finishLayout(demo::Workbench&,LayoutHistory&,bool accept);
 std::string undoLayout(demo::Workbench&,LayoutHistory&);
 Json tools(Presentation mode=Presentation::Automatic);
 Json parseArguments(const std::string& bytes, size_t limit=maxToolArguments);
+Json combineCreations(const Json& calls);
 Presentation presentation(const demo::Workbench&, std::string question);
 struct Intent {
     bool textOnly=false, review=false, precise=false, effect=false;
