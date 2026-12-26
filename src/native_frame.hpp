@@ -1,6 +1,7 @@
 #pragma once
 
 #include "raster.hpp"
+#include "surface_group.hpp"
 
 namespace canvas::native {
 // The compositor supplies trusted captions, pointer position and the same
@@ -59,14 +60,7 @@ public:
             ui.text(placeholder,box.cx(),box.cy(),u(2),dim,1);
             return;
         }
-        const auto clip = clipped(box);
-        if (width<1 || height<1 || clip.w<1 || clip.h<1) return;
-        for (int y=clip.y; y<clip.y+clip.h; ++y) {
-            const auto* from = pixels + (size_t(y-box.y)*height/box.h)*width;
-            auto* to = ui.pixels.data()+size_t(y)*ui.W+clip.x;
-            if (width==box.w) std::copy_n(from+(clip.x-box.x),clip.w,to);
-            else for (int x=0; x<clip.w; ++x) to[x] = from[size_t(clip.x+x-box.x)*width/box.w];
-        }
+        surface::blit(ui,box,ui.clip,pixels,width,height);
     }
 
     // Give the owner the available label width so it can preserve important

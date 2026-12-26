@@ -44,6 +44,8 @@ Host::Layout Host::layout(const demo::UI& ui) const {
     Layout result;
     result.vu = bounds;
     result.visible = visible;
+    result.maximized = maximized;
+    result.reopen = canReopen;
     result.restore = ui.physical({36,0,14,workspace::top});
     const auto w = result.window = ui.physical(bounds);
     if(launcher){
@@ -62,10 +64,86 @@ Host::Layout Host::layout(const demo::UI& ui) const {
     return result;
 }
 Host::Window Host::window() const {
-    if (placing() || !written.vu.w || written.visible != visible || !sameBox(written.vu, bounds))
+    if (placing() || closing || (launcher && !submitted.empty()) || !written.vu.w || written.visible != visible ||
+        written.compact != launcher.has_value() || written.maximized != maximized ||
+        written.reopen != canReopen || !sameBox(written.vu, bounds))
         return {"pending"};
-    if (!written.visible) return {canReopen ? "closed" : "hidden"};
-    return {launcher?"collapsed":"visible", written.vu};
+    const auto state = visible ? (launcher ? "collapsed" : "visible") : (canReopen ? "closed" : "hidden");
+    return {state, visible ? written.vu : cp::Box{}, maximized && !launcher, bool(launcher), windowEpoch};
+}
+std::vector<std::string> Host::windowActions() const {
+    const auto state = window().state;
+    if (capture != Capture::None || state == "pending") return {};
+    if (state == "closed") return {"restore"};
+    if (state == "hidden") return {"restore", "close"};
+    if (state == "collapsed") return {"move", "minimize", "close"};
+    std::vector<std::string> actions{"close", "minimize", maximized ? "restore" : "maximize"};
+    // The experimental external-widget scene owns its page rectangle as
+    // part of the control declaration. Its title bar has no drag/resize.
+    if (!written.scene) {
+        if (!maximized) actions.emplace_back("move");
+        actions.emplace_back("resize");
+    }
+    return actions;
+}
+cp::Box Host::minimumSize(const demo::UI& ui) const {
+    if (launcher) return {0,0,bounds.w,bounds.h};
+    const auto area = available(ui);
+    return {0,0,std::min(area.w,int(std::ceil(700/ui.unit))+1),
+                std::min(area.h,int(std::ceil(480/ui.unit))+6)};
+}
+void Host::finishPlacement(const demo::UI& ui, cp::Box previous) {
+    if (sameBox(previous,bounds)) return;
+    placementChanged = true;
+    // At fractional scales a translation alone can change the physical
+    // size by one pixel. Both clients ignore unchanged dimensions.
+    if (!launcher) configure(ui);
+}
+std::string Host::manageWindow(demo::UI& ui, const std::string& action, cp::Box target) {
+    if (ui.panel != demo::Panel::None || ui.typing || ui.reading) return "unavailable";
+    const auto allowed = windowActions();
+    if (std::find(allowed.begin(),allowed.end(),action) == allowed.end()) return "unavailable";
+    if (action == "close" && !launcher) {
+        // Both the title bar and a verified window call end the session,
+        // even when minimized. Keep the frame pending until tick() has
+        // detached the old client and published the empty launcher.
+        cancel();
+        ui.focus.clear();
+        closing = true;
+        closeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+        if (client.connected()) client.closeRequest();
+        submitted.clear();
+    } else if (action == "minimize" || action == "close") {
+        show(false);
+    } else if (action == "restore" && !visible) {
+        show(true);
+        if (!visible) return "unavailable";
+    } else {
+        const auto previous = bounds;
+        if (action == "move" || action == "resize") {
+            const auto area = available(ui);
+            const auto minimum = minimumSize(ui);
+            if (target.x < area.x || target.y < area.y || target.w < 1 || target.h < 1 ||
+                target.x > area.x+area.w-target.w || target.y > area.y+area.h-target.h ||
+                (action == "move" && (target.w != bounds.w || target.h != bounds.h)) ||
+                (action == "resize" && (target.w < minimum.w || target.h < minimum.h)))
+                return "invalid_bounds";
+            bounds = target;
+            if (!launcher && !sameBox(previous,bounds)) maximized = false;
+        } else {
+            const bool full = action == "maximize";
+            if (written.scene) {
+                if (!bridgeFit(full)) return "unavailable";
+                bounds = bridgeWindow();
+            } else if (full) {
+                normal = bounds;
+                bounds = available(ui);
+            } else bounds = normal;
+            maximized = full;
+        }
+        finishPlacement(ui,previous);
+    }
+    return "committed";
 }
 bool Host::takePlacementChange() { return std::exchange(placementChanged, false); }
 void Host::configure(const demo::UI& ui) {
@@ -93,6 +171,10 @@ void Host::start(demo::UI& ui) {
     if (!started) std::perror("surface: listen");
     ui.appHost = this;
     configure(ui);
+#ifdef AIOS_CARDS
+    // The isolated ten-card test starts with the browser in the system bar.
+    show(false);
+#endif
 }
 int Host::fd() const {
     int bridge = bridgeFd();
@@ -109,7 +191,6 @@ bool Host::tick(demo::UI& ui) {
     if (!embedded && attached && !client.connected()) {
         cancel();
         written.ready = false;
-        if (ui.panel == demo::Panel::OrbitClose) ui.panel = demo::Panel::None;
         if(closing)collapse(ui);
         else {
             canReopen = true;
@@ -167,7 +248,7 @@ bool Host::route(const Input& ev) {
         return dirty;
     }
     if (written.bridge) return bridgeInput(ev);
-    return client.input(ev);
+    return surfaces.input(ev);
 }
 void Host::focus(bool enabled) {
     if (enabled == focused) return;
@@ -212,14 +293,6 @@ void Host::show(bool open) {
         client.visibility(open);
         bridgeVisibility(open);
     }
-}
-void Host::closeConfirmed() {
-    if(!written.visible||launcher||closing)return;
-    cancel();
-    closing=true;
-    closeDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
-    if(client.connected())client.closeRequest();
-    submitted.clear();
 }
 void Host::collapse(const demo::UI& ui){
     cancel();
@@ -274,6 +347,13 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
         }
         if (!focused || !visible) return false;
         if (ev.value == KEY_ESC && (modifiers & 2)) { cancel(); return true; }
+        // The new default toolbar is bound before the first question. Keep
+        // the board shortcut available until an editor or page owns input.
+        if (ui.cloud && written.bridge && !launcher && ev.type==Raw::Key &&
+            ev.value==KEY_SLASH && !modifiers && capture==Capture::None && bridgeIdleStart()) {
+            cancel();
+            return false;
+        }
         if (written.ready) {
             // A client frame or a local bridge change wakes tick(). Painting
             // the old surface here delays the very frame the key requested.
@@ -306,7 +386,8 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
     const bool inside = widget || body.contains(ev.x,ev.y);
     auto forward = [&](Input::Type type) {
         if (!view.ready || !visible || !view.visible || !inside || !onTop) return;
-        route({type, ev.x - body.x, ev.y - body.y, ev.value, modifiers});
+        if (!view.bridge && !launcher) route({type,ev.x,ev.y,ev.value,modifiers});
+        else route({type,ev.x-body.x,ev.y-body.y,ev.value,modifiers});
     };
     if (ev.type == Raw::Down) {
         ui.focus.clear();
@@ -344,8 +425,9 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
             bounds.y = snap(original.y+dy, initial.y, workspace::top, area.h-bounds.h);
         } else if (capture == Capture::Resize) {
             const auto limit = available(ui, bounds.x, bounds.y);
-            const int loW = std::min(limit.w, int(std::ceil(700/ui.unit))+1);
-            const int loH = std::min(limit.h, int(std::ceil(480/ui.unit))+6);
+            const auto minimum = minimumSize(ui);
+            const int loW = std::min(limit.w, minimum.w);
+            const int loH = std::min(limit.h, minimum.h);
             bounds.w = snap(original.w+dx, 0, loW, limit.w);
             bounds.h = snap(original.h+dy, 0, loH, limit.h);
         } else if (capture == Capture::Content && (!onTop || !inside)) {
@@ -361,28 +443,14 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
         if (old == Capture::Content) {
             if (onTop && inside && view.ready) forward(Input::Up);
             else cancel();
-        } else if (old == Capture::Hide && view.hide.contains(ev.x,ev.y) && onTop) show(false);
-        else if (old == Capture::Close && view.close.contains(ev.x,ev.y) && onTop) ui.panel = demo::Panel::OrbitClose;
-        else if (old == Capture::Restore && view.restore.contains(ev.x,ev.y) && onTop) show(true);
-        else if (old == Capture::Fit && view.fit.contains(ev.x,ev.y) && onTop) {
-            if(view.scene){
-                if(!bridgeFit(!maximized))return true;
-                bounds=bridgeWindow();
-            }else if (maximized) bounds = normal;
-            else {
-                normal = bounds;
-                bounds = available(ui);
-            }
-            maximized = !maximized;
-        } else if (!launcher&&!sameBox(original,bounds)&&(old == Capture::Resize || old == Capture::Drag)) {
-            maximized = false;
-        }
-        if ((old == Capture::Resize || old == Capture::Drag || old == Capture::Fit) &&
-            !sameBox(original, bounds)) {
-            placementChanged = true;
-            // At fractional scales a translation alone can change the physical
-            // size by one pixel. Both clients ignore unchanged dimensions.
-            if(!launcher)configure(ui);
+        } else if (old == Capture::Hide && view.hide.contains(ev.x,ev.y) && onTop) manageWindow(ui,"minimize");
+        else if (old == Capture::Close && view.close.contains(ev.x,ev.y) && onTop) manageWindow(ui,"close");
+        else if (old == Capture::Restore && view.restore.contains(ev.x,ev.y) && onTop) manageWindow(ui,"restore");
+        else if (old == Capture::Fit && view.fit.contains(ev.x,ev.y) && onTop)
+            manageWindow(ui,maximized ? "restore" : "maximize");
+        else if ((old == Capture::Resize || old == Capture::Drag) && !sameBox(original,bounds)) {
+            if (!launcher) maximized = false;
+            finishPlacement(ui,original);
         }
     }
     return true;
@@ -401,6 +469,7 @@ void Host::draw(demo::UI& ui) {
         maximized=false;
     }
     auto& l = staged = layout(ui);
+    surfaces.begin(l.content);
     if (!visible) return;
     canvas::native::FramePainter painter(ui);
     ui.hits.push_back({l.window,"surface"});
@@ -413,9 +482,8 @@ void Host::draw(demo::UI& ui) {
         if (l.bridge) {
             l.ready = bridgeReady() && capture != Capture::Resize;
         } else {
-            const auto* pixels = client.pixels();
-            painter.surface(l.content,pixels,client.width(),client.height(),"Waiting for Orbit");
-            l.ready = pixels && client.ready() && client.width()==l.content.w && client.height()==l.content.h;
+            l.ready = surfaces.draw(ui,client,l.content);
+            if (!client.pixels()) painter.surface(l.content,nullptr,0,0,"Waiting for Orbit");
         }
     });
 
@@ -439,14 +507,19 @@ void Host::draw(demo::UI& ui) {
 }
 
 void Host::presented(bool success) {
+    surfaces.presented(success);
     if (!success) { cancel(); written = {}; return; }
     if ((written.bridge != staged.bridge || written.compact!=staged.compact) &&
         (focused || capture != Capture::None)) cancel();
     if (!staged.ready && (focused || capture == Capture::Content)) cancel();
+    // Scope the epoch to container identity and geometry. Video frames,
+    // repaint requests and clock ticks must not invalidate a live target.
+    if (written.visible != staged.visible || written.compact != staged.compact ||
+        written.maximized != staged.maximized || written.reopen != staged.reopen ||
+        written.scene != staged.scene || !sameBox(written.vu,staged.vu)) ++windowEpoch;
     written = staged;
     if (visible && written.ready) {
         if (written.bridge) bridgePresented();
-        else if(!launcher) client.presented();
         if (requestFocus) { focus(true); requestFocus = false; }
     }
 }

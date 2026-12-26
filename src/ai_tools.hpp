@@ -15,6 +15,10 @@ enum class Presentation { Automatic, PreferView, Clock, TextOnly, Compose };
 // Trusted, per-turn inputs. A model can select a size hint, never grant access.
 struct LayoutPolicy {
     bool direct=false, restrictEdits=false, shareGeometry=true, explicitGeometry=false;
+    // Explicitly selected roots may be edited or positioned independently
+    // of automatic reflow. The display owner resolves these on every frame.
+    bool explicitViews=false;
+    std::vector<cp::Id> selected;
     cp::Id anchor=0;
     std::string relation="independent";
     std::vector<cp::Id> movable, previewable, frozen, editable, removable;

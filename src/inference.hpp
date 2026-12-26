@@ -35,6 +35,7 @@ struct Result {
     // Single, completed tool response with unusable canvas arguments. The
     // bytes are discarded, never logged or repaired by the decoder.
     bool malformedCanvas = false;
+    bool malformedInspection = false;
 };
 
 // Called synchronously for visible text only. Deltas are provisional until success.

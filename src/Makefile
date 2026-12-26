@@ -9,7 +9,7 @@ all: $(OUT)/aios-core $(OUT)/aios-shell
 .PHONY: guest
 guest: all $(OUT)/aios-canvas $(OUT)/aios-protocol
 
-$(OUT)/aios-protocol: protocol_main.cpp inference.cpp ai_tools.cpp conversation.cpp conversation_context.cpp protocol.cpp protocol_scenes.cpp protocol_ui.cpp raster.cpp display.cpp $(headers) Makefile
+$(OUT)/aios-protocol: protocol_main.cpp inference.cpp ai_tools.cpp conversation.cpp conversation_context.cpp conversation_mcp.cpp protocol.cpp protocol_scenes.cpp protocol_ui.cpp personal_client.cpp raster.cpp display.cpp $(headers) Makefile
 	mkdir -p "$(@D)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(flags) -O3 $(filter %.cpp,$^) $(LDFLAGS) $(LDLIBS) -lcurl -lssl -lcrypto -lz -pthread -o "$@"
 
@@ -25,11 +25,24 @@ $(OUT)/aios-canvas: canvas.cpp raster.cpp media.cpp display.cpp $(headers) stb_i
 	mkdir -p "$(@D)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(flags) -O3 $(filter %.cpp,$^) $(LDFLAGS) $(LDLIBS) -o "$@"
 
-$(OUT)/aios-core: main.cpp core.cpp server.cpp store.cpp $(headers) Makefile
+ifneq ($(SQLITE_DIR),)
+$(OUT)/sqlite3.o: $(SQLITE_DIR)/sqlite3.c $(SQLITE_DIR)/sqlite3.h Makefile
+	mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Os -DNDEBUG -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_TEMP_STORE=3 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -c $< -o "$@"
+sqlite_deps := $(OUT)/sqlite3.o
+sqlite_flags := -I$(SQLITE_DIR)
+else
+sqlite_flags := -I../.cache/json/include
+sqlite_libs := -lsqlite3
+endif
+
+$(OUT)/aios-core: main.cpp core.cpp server.cpp store.cpp personal_store.cpp $(headers) Makefile $(sqlite_deps)
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(flags) $(sqlite_flags) $(filter %.cpp %.o,$^) $(LDFLAGS) $(LDLIBS) $(sqlite_libs) -o "$@"
 $(OUT)/aios-shell: shell.cpp $(headers) Makefile
 $(OUT)/test-store: test_store.cpp store.cpp store.hpp text.hpp Makefile
 
-$(OUT)/aios-core $(OUT)/aios-shell $(OUT)/test-store:
+$(OUT)/aios-shell $(OUT)/test-store:
 	mkdir -p "$(@D)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(flags) $(filter %.cpp,$^) $(LDFLAGS) $(LDLIBS) -o "$@"
 

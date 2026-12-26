@@ -46,7 +46,7 @@ def verify_web(arch, data):
     return needed
 
 
-def compile_web(arch):
+def compile_wpe(arch, name, sources, *, fixtures=False):
     if arch not in INTERPRETERS:
         raise ValueError(f"Unsupported Orbit architecture: {arch}")
     target = f"{arch}-linux-gnu"
@@ -62,7 +62,7 @@ def compile_web(arch):
     for path in [*headers, *(lib / f"lib{name}.so" for name in libraries)]:
         if not path.exists():
             raise FileNotFoundError(f"Incomplete Orbit sysroot: {path}")
-    out = BUILD / arch / "orbit"
+    out = BUILD / arch / ("cards" if fixtures else "orbit")
     out.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str((CACHE / "zig-cache").resolve()))
     # WPE exposes a C ABI. Keep Zig's libc++ inside the executable, using
@@ -71,12 +71,14 @@ def compile_web(arch):
             "-fPIE", "-pie", "-fno-exceptions", "-fno-rtti", "-Wall", "-Wextra",
             "-Wpedantic", "-DAIOS_ORBIT", "-DWPE_ENABLE_XKB=1", "-Isrc", "-Iorbit",
             "-I.cache/win/json-3.12.0/include", "-pthread"]
+    if fixtures:
+        args.append("-DAIOS_CARDS")
     for path in headers:
         args.extend(["-isystem", path])
     args.extend(["-idirafter", include, "-idirafter", include / target,
-                 "orbit/runtime.cpp", "orbit/engine.cpp", "orbit/surface.cpp",
+                 *sources, "orbit/surface.cpp",
                  "-Wl,--allow-shlib-undefined", "-L", lib, *("-l" + n for n in libraries)])
-    binary = out / "web-runtime"
+    binary = out / name
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         staged = Path(tmp) / binary.name
         print("CXX", arch, binary.name, flush=True)
@@ -85,6 +87,11 @@ def compile_web(arch):
         staged.replace(binary)
     print("ELF", arch, INTERPRETERS[arch], *needed, flush=True)
     return binary
+
+
+def compile_web(arch):
+    compile_wpe(arch, "cards-runtime", ("orbit/cards-runtime.cpp",))
+    return compile_wpe(arch, "web-runtime", ("orbit/runtime.cpp", "orbit/engine.cpp"))
 
 
 if __name__ == "__main__":

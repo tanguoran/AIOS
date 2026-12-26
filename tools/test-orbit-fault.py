@@ -84,8 +84,6 @@ def exercise(vm, monitor):
     monitor.key("f1")
     monitor.snapshot("restored")
     monitor.click(924,116)
-    time.sleep(.4)
-    monitor.click(744,512)
     canvas.expect(vm, b"remaining=0 rss_kib=0 fds=0", start)
     wait_page("collapsed", orbit.collapsed)
     orbit.submit_launcher(monitor, canvas.SERIAL, start, "127.0.0.1:8777/")

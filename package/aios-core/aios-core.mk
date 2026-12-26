@@ -5,6 +5,7 @@ AIOS_CORE_DEPENDENCIES = libcurl json-for-modern-cpp ca-certificates
 
 define AIOS_CORE_BUILD_CMDS
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(TARGET_CONFIGURE_OPTS) \
+		SQLITE_DIR="$(BR2_EXTERNAL_AIOS_PATH)/.cache/sqlite" \
 		CXXFLAGS="$(TARGET_CXXFLAGS) -fno-exceptions -fno-rtti" OUT=$(@D) guest
 endef
 

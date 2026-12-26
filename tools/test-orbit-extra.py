@@ -193,30 +193,18 @@ class Trial:
         self.wait(lambda f: orbit.page_visible(f) and differs(second,f,HEADING)<500,"http-back")
         print("PASS link, Back, Forward, Reload, 404 and recovery",flush=True)
 
-    def close(self, cancel=False):
-        m = self.monitor
+    def close(self):
         start = offset()
-        def confirm_visible(f):
-            return colored(f,(440,488,192,48),"315eee") > 3500
-        if cancel:
-            m.click(924,116)
-            self.wait(confirm_visible,"confirm")
-            m.key("ret")
-            self.wait(confirm_visible)
-            m.click(536,512)
-            self.wait(orbit.page_visible,"cancelled")
-        m.click(924,116)
-        self.wait(confirm_visible)
-        m.click(744,512)
+        self.monitor.click(924,116)
         canvas.expect(self.vm,b"remaining=0 rss_kib=0 fds=0",start,timeout=25)
         record = re.search(rb"Orbit closed peak_rss_kib=(\d+) remaining=0 rss_kib=0 fds=0",
                            canvas.SERIAL.read_bytes()[start:])
         if not record:
             raise RuntimeError("No complete supervisor release record")
-        self.wait(lambda f: not confirm_visible(f) and orbit.collapsed(f),"collapsed")
+        self.wait(orbit.collapsed,"collapsed")
         records = canvas.SERIAL.read_bytes()[start:]
-        if b"Orbit WPE started" in records or b"Orbit submit" in records:
-            raise RuntimeError("Closing Orbit restarted WebKit or triggered navigation")
+        if records.count(b"Orbit closed") != 1 or b"Orbit WPE started" in records or b"Orbit submit" in records:
+            raise RuntimeError("Expected one direct close without a restart or navigation")
         return int(record[1])
 
     def exercise(self, vm, monitor):
@@ -235,7 +223,7 @@ class Trial:
             self.restore(advanced)
             self.resize(advanced)
             self.history(first)
-        self.record["peak_rss_kib"] = self.close(cancel=self.number==3)
+        self.record["peak_rss_kib"] = self.close()
         if self.number == 3:
             start = offset()
             orbit.submit_launcher(monitor, canvas.SERIAL, start, "127.0.0.1:8777/", click=True)
@@ -244,7 +232,7 @@ class Trial:
             self.wait(orbit.page_visible,"new-session",timeout=25)
             orbit.check_fresh_visit(canvas.SERIAL.read_bytes()[start:], "C")
             self.record["reopen_peak_rss_kib"] = self.close()
-            print("PASS cancel, close, zero remaining descriptors and fresh session",flush=True)
+            print("PASS single-click close, zero remaining descriptors and fresh session",flush=True)
         start = offset()
         vm.stdin.write(b"ai status\n")
         canvas.expect(vm,b"cloud=off key=missing",start)

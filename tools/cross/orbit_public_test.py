@@ -1,6 +1,6 @@
 """Opt-in Windows Orbit Web test on a temporary disk, without model credentials.
 
-Only W navigates to public HTTPS sites. WA/WB check the unbound startup state.
+Only W navigates to public HTTPS sites. WA/WB check the ready, inactive toolbar.
 Run tools/cross/orbit_public_test.py ARCH --mode all from the repository root.
 """
 import argparse
@@ -121,33 +121,34 @@ def manual(serial, monitor):
 
     start = serial.offset()
     monitor.click(924, 116)
-    time.sleep(.9)
-    monitor.click(744, 512)
     serial.wait("remaining=0 rss_kib=0 fds=0", start)
     serial.command("ai orbit status", "window=collapsed bounds=2,12,42,6")
-    if not orbit.collapsed(frame(monitor)):
-        raise RuntimeError("Missing empty address field after closing Orbit")
+    deadline = time.monotonic() + 10
+    while not orbit.collapsed(frame(monitor)):
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Missing empty address field after closing Orbit")
+        time.sleep(.2)
     visit(serial, monitor, 1, "example.org", 0, blank, launcher_start=start)
     orbit.check_fresh_visit(serial.path.read_bytes()[start:], "W")
     print("PASS process cleanup, empty address field and one explicit HTTPS visit", flush=True)
 
 
-def unbound(serial, mode):
+def default_controls(serial, mode):
     deadline = time.monotonic() + 50
     while time.monotonic() < deadline:
         status = serial.command("ai orbit status", "AIOS > ")
         if b"service=1" in status:
             break
         time.sleep(.25)
-    required = (f"mode={mode[-1]} layout=none".encode(), b"public=1", b"service=1", b"bound=0",
+    required = (f"mode={mode[-1]} layout=daily".encode(), b"public=1", b"service=1", b"bound=1", b"displayed=1",
                 b"actions=0", b"document=0", b"shown_document=0", b"content=0", b"error=none")
     if not all(token in status for token in required):
-        raise RuntimeError(f"Expected unbound public Orbit {mode} session")
+        raise RuntimeError(f"Expected ready public Orbit {mode} controls")
     serial.command("ask go back in Orbit", "Inference unavailable. Connect a model.")
     status = serial.command("ai orbit status", "AIOS > ")
     if not all(token in status for token in required) or b"Orbit submit" in serial.path.read_bytes():
         raise RuntimeError("A question without a model changed the browser session")
-    print(f"PASS {mode} unbound service, no fallback navigation without a model", flush=True)
+    print(f"PASS {mode} initial controls, no fallback navigation without a model", flush=True)
 
 
 def test(arch, mode="W"):
@@ -161,7 +162,7 @@ def test(arch, mode="W"):
         if mode == "W":
             manual(serial, monitor)
         else:
-            unbound(serial, mode)
+            default_controls(serial, mode)
         check_off(serial)
     print("PASS", logs, flush=True)
 

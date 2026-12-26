@@ -4,6 +4,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 #include <poll.h>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -66,8 +67,16 @@ int main(int argc,char** argv) {
         char data[1024];
         while(line.size()<8192 && line.find("\r\n\r\n")==std::string::npos){
             auto n=recv(client,data,sizeof data,0);
+            if(n<0 && errno==EINTR)continue;
             if(n<=0)break;
             line.append(data,n);
+        }
+        // WebKit may open a speculative connection before it has a request.
+        // Never queue a 404 for an idle socket or an incomplete header. The
+        // next real navigation could otherwise consume it as its own result.
+        if(line.find("\r\n\r\n")==std::string::npos) {
+            close(client);
+            continue;
         }
         auto path=line.rfind("GET /",0)==0?line.substr(4,line.find(' ',4)-4):"";
         bool redirect=path=="/redirect";

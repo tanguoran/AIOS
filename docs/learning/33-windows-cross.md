@@ -27,9 +27,19 @@
 
 ### 在 Windows 使用 Orbit
 
-**直接浏览网页**。双击根目录的 **AIOS-Orbit.cmd**（x86-64）或 **AIOS-Orbit-ARM64.cmd**（ARM64）。等 Orbit 起始页出现，按 **Ctrl+L** 输入 `www.kernel.org` 并回车。也可输入搜索词。F2 收起，F1 恢复。点 × 并确认后会结束会话，在原窗口左上角留下空地址框。拖左侧六个点移动它，输入网址再按 Enter 或点箭头打开新会话。F1 只负责恢复已收起的界面。浏览器保留单标签、用户手势下的同窗跳转、中文字体和媒体播放。网页只接受公共域名的 HTTPS 443。手动浏览不需要模型或密钥。
+**直接浏览网页**。双击根目录的 **AIOS-Orbit.cmd**（x86-64）或 **AIOS-Orbit-ARM64.cmd**（ARM64）。等 Orbit 起始页出现，按 **Ctrl+L** 输入 `www.kernel.org` 并回车。也可输入搜索词。F2 收起，F1 恢复。点 × 直接结束会话，在原窗口左上角留下空地址框。拖左侧六个点移动它，输入网址再按 Enter 或点箭头打开新会话。F1 只负责恢复已收起的界面。浏览器保留单标签、用户手势下的同窗跳转、中文字体和媒体播放。网页只接受公共域名的 HTTPS 443。手动浏览不需要模型或密钥。
 
-**让 AI 打开网页**。已完成一键配置并构建 Orbit 时，双击 **AIOS.cmd** 或 **AIOS-DeepSeek.cmd** 使用与 Mac 日常机对应的 WA。等云端启用，按 / 后输入 `open www.kernel.org in orbit` 并回车。AI 入口先显示画布，收到请求后才会布置控件和导航。用户主动提问可能计费。未配置云端时 **AIOS.cmd** 继续启动基础离线画布。显式 `.\AIOS.cmd run --base --deepseek` 可继续在原基础盘上使用云端。
+**让 AI 打开网页**。已完成一键配置并构建 Orbit 时，双击 **AIOS.cmd** 或 **AIOS-DeepSeek.cmd** 使用与 Mac 日常机对应的 WA。等云端启用，按 / 后输入 `open www.kernel.org in orbit` 并回车。Orbit 首帧使用日常导航栏，首次访问前可直接按 Ctrl+L 或点击地址框。安装控件不会导航。用户主动提问可能计费。未配置云端时 **AIOS.cmd** 继续启动基础离线画布。显式 `.\AIOS.cmd run --base --deepseek` 可继续在原基础盘上使用云端。
+
+**让 AI 生成 WebView 卡片**　同一台 WA 或 WB 中点输入球，请它做一张可以勾选的步骤卡和一个倒计时。勾选、拖动后可以指着同一张卡追问。绑定的备忘录、清单文字和勾选自动写入当前来宾对象盘。关闭后按 F3 恢复最近关闭的已保存视图，运行中的计时器跨关窗和重启继续走。删除需在系统弹窗单独确认。详见[个人对象实测](46-personal-core.md)。模型可直接编写 HTML、CSS 与 SVG，旧元素声明保持可用。复现命令、数据边界和验收截图见[记录 43](43-ai-web-cards.md)和[记录 44](44-html-cards.md)。`.\AIOS.cmd test-mcp all` 含动态卡片模拟回归。`.\AIOS.cmd test-cards all` 含无盘契约测试与 P0 固定十卡实验。
+
+**在基础镜像调试系统服务**　`.\AIOS.cmd run --base --terminal` 启动带串口的离线画布。在 `AIOS >` 试 `objects create timer 600`、`objects list`、`objects info KEY`。把 `KEY` 换成本机输出的对象键。`.\AIOS.cmd test all` 使用临时盘检查无模型重启，`.\.cache\win\python\python.exe -B -X utf8 tools/cross/personal_test.py all` 用回环 HTTPS 检查基础镜像的进程内 MCP。两个测试均不读取日常盘和真实凭据。
+
+**集中验证持久化**　在构建两种镜像后，`.\AIOS.cmd test-objects all` 会依次验证基础版无卡片的增改、A 模式旧存档导入、WA/WB 模拟云端编辑和重启。只验证日常架构、指定一种交互配置可运行 `.\AIOS.cmd test-objects x86_64 --mode WA`。所有磁盘是临时的。
+
+**验证日历、时间与其他本地服务**　先分别执行 `.\AIOS.cmd build all` 和 `.\AIOS.cmd orbit-build all`。再运行 `.\AIOS.cmd test-services all`。也可指定 `.\AIOS.cmd test-services x86_64 --mode WA`。可单独用 `.\AIOS.cmd test-projection all` 检查五种连接与授权故障，构建后如有代码变化要先重建 Orbit。来宾内 `F4` 打开提醒和月历，`F5` 查看与搜索资料。有时区的输入、改期后同卡刷新及后台调度见[记录 47](47-local-services.md)。
+
+**与 Mac 共用的 C++ 断言**　执行 `.\AIOS.cmd build all` 后，在 Windows 上运行 `.\AIOS.cmd test-shared all`。也可以把 `all` 换成 `x86_64` 或 `aarch64`。[入口与测试清单](../../tools/cross/guest_checks.py)从同一份源文件构建 16 个测试程序，保持断言开启。每种架构用一个无盘、无网络的 Linux 来宾依次执行，检查每个程序退出状态与整组完成标志。失败时看 `build/cross/shared-x86_64.log` 或 `build/cross/shared-aarch64.log` 的 `RUN` 和 `OK`。该入口覆盖对象存储、协议和场景、MCP、上下文、规划与 Agent、推理流、Prefab、结果核验、绘制、命中和动效。图形交互、服务重启、Mac 宿主和 UTM 仍分别验证。
 
 **让 AI 设计 Orbit 界面**　用 **AIOS.cmd** 进入 WA，保持 Orbit 可见，按 / 依次单独输入下列问题。首次可直接从空白页开始。网页导航需要单独授权，重排不会刷新网页。B/WB 可以自由放置预绑定的页面、地址栏或导航栏，也能加装饰和分组。详见[原生 Canvas 和验收](35-native-canvas.md)。
 
@@ -63,8 +73,8 @@ W 和 C 都由独立 Orbit 客户端提供手动界面。WA、WB 和对应的本
 ### 白板和 Orbit 的操作
 
 - 顶栏保留给系统。空白处没有快捷操作。点 Orbit 标题栏的方框铺满下方工作区，再点重叠方框还原。右下角可拖动调整大小，输入球留在底部中央。
-- 移入普通卡片或选中它，点角上的 × 关闭当前视图。已保存的数据保留。固定状态限制 AI 修改，用户仍可手动关闭。
-- Orbit 的减号或 F2 保留网页、输入和历史。用顶栏的 Orbit 或 F1 恢复。点 × 时可取消，单按回车不会确认。确认后清空原网页、页面输入和历史，原位置留下可拖动的空地址框。输入有效网址后才启动新会话，沿用原控件布局。尚未绑定布局时使用日常版。小地址框不接收搜索词。
+- 移入普通卡片或选中它，点角上的 × 关闭当前视图。已保存的数据保留。固定可阻止自动挪动，也可以明确让 AI 关闭该卡片。
+- Orbit 的减号或 F2 保留网页、输入和历史。用顶栏的 Orbit 或 F1 恢复。点 × 或让 AI 执行 `close orbit` 都会[直接结束会话](40-board-motion.md)，不弹确认框。清空原网页、未提交的输入和历史后，原位置留下可拖动的空地址框。输入有效网址后才启动新会话，沿用原控件布局。尚未绑定布局时使用日常版。小地址框不接收搜索词。
 - 在已连接模型的 WA 或 WB 里，可试 `Use the daily preset in Orbit`、`Switch Orbit to compact`、`Use the reading preset in Orbit`。阅读版用 Enter 提交网址。AI 可选用 `app/orbit/NavigationBar@2.0.0` 的 `daily`、`compact` 或 `reading`，也可按模式组合独立控件。`--scene` 外置控件实验沿用所选分辨率，使用独立的绝对坐标契约。
 
 ### Orbit 构建与验证
@@ -96,9 +106,9 @@ Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密�
 
 允许共享白板时，模型选择动作和执行自动排版前可读到 `board.fit`。其中 `stationary_vu` 表示不移动已有窗口时能容纳的具体宽高组合，`body_rows` 和 `body_cjk_per_row` 估计普通单列卡片的行数和每行汉字数。模型可用 `canvas_inspect` 的 `draft` 提交候选节点只读试排，检查各子项高度和超出的 VU 数。真正写入仍须通过权限、当前版本、排版、试绘与显示核验。
 
-默认无需按 K。普通问答每轮请求都从最近成功显示的帧生成 `board.windows`，列出窗口的公开静态标题、类型、位置、尺寸，以及选中、手动摆放、固定和遮挡等状态。坐标原点在白板左上角，单位为 VU。A/B 和 WA/WB 中，Core 允许发现的 Orbit 外框独立计入清单，即使尚未加载网页或安装工具栏。C/W 自主窗口保持私有。清单不包含网址、网页、截图、输入草稿、卡片正文或动态数值。专用浏览器布局请求使用窗口几何，不带其他窗口的标题。
+默认无需按 K。普通问答每轮请求都从最近成功显示的帧生成 `board.windows`，列出窗口的公开静态标题、类型、位置、尺寸，以及选中、手动摆放、固定和遮挡等状态。坐标原点在白板左上角，单位为 VU。默认 MCP 入口按已显示的 Orbit 外框提供窗口状态和可用动作，即使尚未加载网页或安装工具栏。C/W 自主窗口的内部状态保持私有。清单不包含网址、网页、截图、输入草稿、卡片正文或动态数值。专用浏览器布局请求使用窗口几何，不带其他窗口的标题。
 
-默认自适应会话中，模型先用窗口引用选定编辑范围，再用 `canvas_inspect` 取得当前帧节点的临时编号。只有带 `edit_target` 的窗口能在该次提交中改动。未固定的原生 AI 窗口可以跨任务编辑。拖动后 `position_locked` 保留摆放位置，`editable` 表示仍可原地修改文字、样式或图形。串口调试命令 `ai canvas inspect` 不带本轮授权，手动摆放的窗口仍会列在 `occupied` 中。画面尚未写出、窗口私有或摘要超过预算时，清单标记为不完整。只有画面已核实、清单完整且没有可见窗口时，模型才有依据说白板为空。
+默认自适应会话中，模型先用窗口引用选定编辑范围，再用 `canvas_inspect` 取得当前帧节点的临时编号。只有带 `edit_target` 的窗口能在该次提交中改动。可明确选择固定或拖动过的卡片。`manual` 和 `pinned` 限制自动排版，`editable` 表示可编辑。串口调试命令 `ai canvas inspect` 不带本轮授权，手动摆放的窗口仍会列在 `occupied` 中。画面尚未写出、窗口私有或摘要超过预算时，清单标记为不完整。只有画面已核实、清单完整且没有可见窗口时，模型才有依据说白板为空。
 
 把一张只写着 hi 的小卡片拖到底部，再输入 `change hi to yo`，检查原卡片的文字和位置。如果卡片仍写着 hi，可输入 `remove that hi`。也可以先点选卡片，看到顶栏显示「已选中窗口」后，点输入球说 `remove this one`。点击白板空白处或切到 Orbit 会取消之前的选择。点名文字时，来宾只发送它与当前问题的匹配序号，不抄送整张卡片的正文。
 
@@ -106,11 +116,11 @@ Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密�
 
 按 K 可查看接收方，额外共享下一题或当前任务的相关布局和任务摘要。「撤销共享」会中止当前生成、清除相关历史、停发白板清单并禁用画布工具。已发送的信息无法收回。串口 `ai context default` 可恢复默认策略。
 
-要关闭标题为 MEMO 的单个窗口，输入 `remove memo` 或 `移除 MEMO`。有多个同名窗口时可以明确说 `remove all memos`。试用批处理时，可以输入 `show me two clocks`，拖动其中一个，再输入 `remove all clocks` 或 `移除所有时钟`。模型通过 `canvas_dismiss` 一次关闭符合条件的原生 AI 窗口。手动拖过的窗口也可以关闭。固定窗口和 Orbit 会保留。关闭会丢弃未保存的窗口内容，已保存的对象保留。
+要关闭标题为 MEMO 的单个窗口，输入 `remove memo` 或 `移除 MEMO`。有多个同名窗口时可以明确说 `remove all memos`。试用批处理时，可以输入 `show me two clocks`，拖动其中一个，再输入 `remove all clocks` 或 `移除所有时钟`。模型通过 `canvas_dismiss` 批量关闭指定的卡片，包括拖动或固定过的卡片。Orbit 单独关闭，可对它调用 `canvas_window`，也可单独将它的引用交给 `canvas_dismiss`。关闭会丢弃未保存的窗口内容，已保存的对象保留。
 
 如果白板上有一张标题为“青椒肉丝”的菜谱和一张 Memo，可以直接输入 `remove the recipe`，无需点选或按 K。模型根据公开标题跨语言选择一个窗口。多个菜谱难以区分时，可点选目标后输入 `remove this one`。在源码仓库运行 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/context_test.py all --recipe-only`，使用本机模拟服务检查七个开关、键盘输入、只关闭目标以及拒绝过期和多余引用。
 
-在串口用 `ai status` 查看结果。两个时钟一同关闭后应有 `last_commits=1 dismissed_count=2 dismissal=verified` 这三项。系统先复核整批目标，再检查新帧、场景和命中区。模型只返回文字、漏掉目标、使用过期引用或混入未授权目标时，窗口保持原样。
+在串口用 `ai status` 查看结果。关闭 Orbit 后检查 `window_op=close window_result=committed window_state=collapsed`。两个时钟一同关闭后应有 `last_commits=1 dismissed_count=2 dismissal=verified` 这三项。系统先复核整批目标，再检查新帧、场景和命中区。模型只返回文字、漏掉目标、使用过期引用或混入未授权目标时，窗口保持原样。
 
 模型可以在同一个 `canvas_apply` 内新建多个独立窗口，最多 8 项操作，受 24 个公开节点和画布剩余面积限制。新窗口按顺序避让，整批试绘失败就保留原画面。一次批量新建不能夹带对旧窗口的操作。在源码仓库执行 `tools/cross/context_test.py all --dismiss-only` 可单独验证批量关闭与新建，使用下文的便携 Python 和临时测试环境。
 

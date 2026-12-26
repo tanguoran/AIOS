@@ -24,13 +24,21 @@ def check_unavailable(send, question):
         raise RuntimeError(f"Expected the model connection status for {question!r}")
 
 
-def inspect_canvas(send):
-    reply = send("ai canvas inspect", "AIOS > ")
-    offset = reply.index(b"CP {") + len(b"CP ")
-    data, _ = json.JSONDecoder().raw_decode(reply[offset:].decode())
-    if not data["display_ready"] or data["display_revision"] != data["scene_rev"]:
-        raise RuntimeError("Canvas revision has not been displayed")
-    return data
+def inspect_canvas(send, *, settle=0):
+    # Most callers intentionally require an already published frame. A
+    # pointer test following creation/removal can opt into waiting while
+    # the compositor presents the transition without publishing hit areas.
+    end=time.monotonic()+settle
+    while True:
+        reply = send("ai canvas inspect", "AIOS > ")
+        if b"Busy. Finish the current interaction first." not in reply:
+            offset = reply.index(b"CP {") + len(b"CP ")
+            data, _ = json.JSONDecoder().raw_decode(reply[offset:].decode())
+            if data["display_ready"] and data["display_revision"] == data["scene_rev"]:
+                return data
+        if time.monotonic()>=end:
+            raise RuntimeError("Canvas revision has not been displayed")
+        time.sleep(.075)
 
 
 def prompt_geometry(resolution):
@@ -80,6 +88,57 @@ def check_pointer(monitor, tag, home, resolution):
     monitor.key("esc")
     closed = monitor.snapshot(tag + "-escape", delay=0.8)
     canvas.compare(edit, closed, *entry, "keyboard closes prompt", frame_width=width)
+
+
+def check_objects(send, resumed):
+    """The base image has no WebView, model key, or personal record fixture."""
+    def command(line):
+        return send("objects " + line, "AIOS > ")
+
+    if not resumed:
+        if b"Objects empty" not in command("list") or b"Objects invalid_seconds" not in command("create timer 0"):
+            raise RuntimeError("Unexpected state before timer creation")
+        if b"Objects created " not in command("create timer 600"):
+            raise RuntimeError("Core could not create a timer without a view")
+    keys = [k.decode("ascii") for k in re.findall(rb"\b[0-9a-f]{24}\b",command("list"))]
+    if len(keys)!=(2 if resumed else 1):
+        raise RuntimeError("Unexpected number of persistent timer records")
+    rows = {k: command("info "+k) for k in keys}
+    running = [k for k in keys if b"state=running" in rows[k]]
+    if len(running)!=1:
+        raise RuntimeError("The long timer should be the only running timer")
+    key = running[0]
+    timer = re.search(rb"rev=1 memos=0 checks=0 timers=1 counters=0 state=running remaining=(\d+)",
+                      rows[key])
+    if not timer or not 0 < int(timer[1]) <= (598 if resumed else 600):
+        raise RuntimeError("Timer did not advance independently across shutdown")
+    if not resumed:
+        if b"Objects no_renderer" not in command("open " + key):
+            raise RuntimeError("Unexpected view in a base image")
+        if b"Objects created " not in command("create timer 4"):
+            raise RuntimeError("Could not arm the shutdown deadline")
+        if b"page=0 quiet=0 more=0" not in command("due"):
+            raise RuntimeError("Shutdown deadline passed before shutdown")
+        return
+    if not any(b"state=elapsed remaining=0" in r for r in rows.values()):
+        raise RuntimeError("Short timer did not expire")
+    for _ in range(2):
+        if b"page=1 quiet=1 more=0" not in command("due"):
+            raise RuntimeError("The expired timer should appear once and quietly after reboot")
+    print("PASS one quiet missed deadline across poweroff, repeat reads and another boot", flush=True)
+    if b"Objects committed rev=2" not in command("timer.pause " + key):
+        raise RuntimeError("Core failed to pause the timer")
+    first = command("info " + key)
+    time.sleep(1.1)
+    second = command("info " + key)
+    def paused(reply):
+        return re.search(rb"state=paused remaining=(\d+)", reply)
+    if not paused(first) or not paused(second) or paused(first)[1] != paused(second)[1]:
+        raise RuntimeError("Paused timer drifted")
+    for kind in ("memo", "check", "counter"):
+        if b"Objects created " not in command("create " + kind):
+            raise RuntimeError("Could not create standalone " + kind)
+    print("PASS base Core, no model or WebKit, four object types, timer survived shutdown and paused", flush=True)
 
 
 def exercise(arch, disk, mode, resolution=vm.DEFAULT_RESOLUTION):
@@ -135,6 +194,8 @@ def exercise(arch, disk, mode, resolution=vm.DEFAULT_RESOLUTION):
                         status = send("ai status", "cloud=off key=missing")
                         if b"net=ready" not in status:
                             raise RuntimeError("Missing DHCP lease")
+                        check_objects(send, resumed=True)
+                        send("ai context status", "requests=0")
                     elif mode == "canvas02":
                         wait("CP discover version=0.2")
                         send("ai status", "net=offline ip=- cloud=off key=missing")
@@ -157,6 +218,7 @@ def exercise(arch, disk, mode, resolution=vm.DEFAULT_RESOLUTION):
                             raise RuntimeError("Offline questions changed the empty workspace")
                         send("ai context status", "requests=0")
                         monitor.execute("screendump", filename=str(LOGS / f"{tag}-offline.png"), format="png")
+                        check_objects(send, resumed=False)
                     else:
                         send("get demo", "demo 1 AIOS-cross")
                         wait("CP discover version=0.1")
@@ -172,9 +234,13 @@ def exercise(arch, disk, mode, resolution=vm.DEFAULT_RESOLUTION):
                         raise RuntimeError("Shutdown failed")
                     if b"Power down" not in canvas.SERIAL.read_bytes():
                         raise RuntimeError("Missing kernel shutdown marker")
+                    if b"AIOS: object volume read-only" not in canvas.SERIAL.read_bytes():
+                        raise RuntimeError("Object volume still writable on shutdown")
             finally:
                 if guest.poll() is None:
                     guest.kill()
+    # Saving diagnostic output must not publish even temporary object keys.
+    canvas.SERIAL.write_bytes(re.sub(rb"\b[0-9a-f]{24}\b", b"<test-object>", canvas.SERIAL.read_bytes()))
     print("PASS", tag, flush=True)
 
 

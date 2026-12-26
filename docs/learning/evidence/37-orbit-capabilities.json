@@ -1,0 +1,120 @@
+{
+  "orbit_controls": {
+    "A": {
+      "mode": "A",
+      "ports": [
+        "tabA.page",
+        "tabA.address",
+        "tabA.back",
+        "tabA.forward",
+        "tabA.reload",
+        "tabA.stop",
+        "tabA.go"
+      ],
+      "prefabs": [
+        {
+          "description": "Navigation controls only when embedded. Use at least 400x56 pixels",
+          "full_view": true,
+          "ref": "app/orbit/NavigationBar@1.0.0",
+          "variants": [
+            "normal",
+            "compact"
+          ]
+        },
+        {
+          "description": "Embedded address and submit only. Can combine with independent navigation buttons in free binding mode",
+          "full_view": false,
+          "ref": "app/orbit/AddressField@1.0.0",
+          "variants": [
+            "normal",
+            "compact"
+          ]
+        },
+        {
+          "description": "Page surface for embedded composition",
+          "full_view": false,
+          "ref": "app/orbit/Page@1.0.0"
+        },
+        {
+          "description": "Preferred responsive navigation. Full preset includes the page. Only embedded rows need a separate page",
+          "full_view": true,
+          "ref": "app/orbit/NavigationBar@2.0.0",
+          "variants": [
+            "daily",
+            "compact",
+            "reading"
+          ]
+        }
+      ],
+      "status": "ok",
+      "version": "0.3"
+    },
+    "B": {
+      "mode": "B",
+      "prefabs": [
+        {
+          "description": "Navigation controls only when embedded. Use at least 400x56 pixels",
+          "full_view": true,
+          "ref": "app/orbit/NavigationBar@1.0.0",
+          "variants": [
+            "normal",
+            "compact"
+          ]
+        },
+        {
+          "description": "Embedded address and submit only. Can combine with independent navigation buttons in free binding mode",
+          "full_view": false,
+          "ref": "app/orbit/AddressField@1.0.0",
+          "variants": [
+            "normal",
+            "compact"
+          ]
+        },
+        {
+          "description": "Page surface for embedded composition",
+          "full_view": false,
+          "ref": "app/orbit/Page@1.0.0"
+        },
+        {
+          "description": "Preferred responsive navigation. Full preset includes the page. Only embedded rows need a separate page",
+          "full_view": true,
+          "ref": "app/orbit/NavigationBar@2.0.0",
+          "variants": [
+            "daily",
+            "compact",
+            "reading"
+          ]
+        }
+      ],
+      "status": "ok",
+      "version": "0.3"
+    }
+  },
+  "server": "app.orbit",
+  "tools": [
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "Read Orbit's binding mode, current layout, control display receipt and viewport in VU. No page data. Does not navigate or change controls.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "orbit_status"
+    },
+    {
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "description": "List Orbit Canvas 0.3 prefabs, variants and any publicly bindable control ports. Read-only. Use canvas_layout for authorized layout changes.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "orbit_controls"
+    }
+  ]
+}

@@ -44,7 +44,7 @@ def test_initrd(directory, ca):
     return target
 
 
-def launch(directory, fixture, live=False, *, rtc=None, compat=False):
+def launch(directory, fixture, live=False, *, rtc=None, compat=False, staged=False):
     disk = directory / "objects.img"
     canvas.provision(disk)
     initrd = test_initrd(directory, fixture.ca) if fixture else canvas.ROOTFS
@@ -56,7 +56,7 @@ def launch(directory, fixture, live=False, *, rtc=None, compat=False):
         "-kernel", canvas.KERNEL, "-initrd", initrd,
         "-append", "console=ttyAMA0,115200 earlycon=pl011,0x09000000 rdinit=/init "
                    "aios.canvas=protocol aios.net=1 video=1280x800-32 loglevel=7"
-                   + (" aios.canvas_policy=compat" if compat else ""),
+                   + (" aios.canvas_policy=compat" if compat else " aios.canvas_policy=staged" if staged else ""),
         "-drive", f"if=none,id=objects,format=raw,file={disk}",
         "-device", "virtio-blk-pci,drive=objects",
         "-netdev", "user,id=nat,ipv6=off", "-device", "virtio-net-pci,netdev=nat,romfile=",

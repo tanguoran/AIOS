@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "mcp_tools.hpp"
 #include "workspace.hpp"
 #include "native_provider.hpp"
 #include "intent.hpp"
@@ -18,6 +19,9 @@ public:
     bool discover()const override{return bridgeDiscover();}
     bool available()const override{return offerLayout();}
     bool prefabOnly()const override{return layoutMode()=='B';}
+    nlohmann::json mcpTools()const override;
+    std::string mcpLayoutGuide()const override;
+    nlohmann::json mcpCall(const std::string&,const nlohmann::json&)override;
     std::string parameters()const override{return sceneParameters(layoutMode());}
     std::string contract()override{return bindingContract(true);}
     std::string apply(const std::string& raw,nlohmann::json& detail)override{return installLayout(raw,detail);}
@@ -46,6 +50,7 @@ struct Bridge {
     uint64_t drawn=0, shown=0, pendingDocument=0;
     bool online=false, planning=false, opening=false;
     bool prepared=false, controlsOnly=false;
+    bool initialControls=false;
     bool scene=false;
     double scale=0;
     SceneView view;
@@ -83,6 +88,21 @@ bool currentWindow(const Bridge& b){
 bool canPlan(const Bridge& b){
     return b.prepared&&!b.planning&&!b.grant&&currentWindow(b)&&bridgeDiscover();
 }
+McpView publicView(const Service& source){
+    const auto& b=bridge();
+    // Recheck the same frozen session for discovery and use. Never call
+    // bindingContract here: discovery must not consume the user's plan.
+    if(canvas::native::provider()!=&source||b.scene||(!b.prepared&&!b.controlsOnly)||
+       b.grant||b.opening||!currentWindow(b)||!bridgeDiscover())return {};
+    const auto viewport=layoutViewport();
+    return {b.mode,b.layout,b.tab.browser.ready(),layoutPresented(),{viewport.w,viewport.h}};
+}
+nlohmann::json Service::mcpTools()const{
+    return publicView(*this).tools();
+}
+nlohmann::json Service::mcpCall(const std::string& name,const nlohmann::json& args){
+    return publicView(*this).call(name,args);
+}
 }
 bool bridgeTick(){
     auto& b=bridge();
@@ -91,6 +111,10 @@ bool bridgeTick(){
     const bool changed=b.tab.pump();
     if(connected!=b.tab.web.connected())++b.interaction;
     return changed;
+}
+bool bridgeIdleStart(){
+    const auto& b=bridge();
+    return b.active&&!b.scene&&b.tab.browser.idleStart();
 }
 bool bridgeReady(){
     auto& b=bridge();
@@ -139,6 +163,11 @@ void bridgeSize(int w,int h,double scale,int screenWidth,int screenHeight){
         b.minimum.height=std::min(b.minimum.height,h);
     }
     if(b.tab.browser.ready())b.tab.browser.resize(w,h);
+    else if(b.active&&!b.scene&&!b.initialControls&&w>0&&h>0){
+        // A/B start with the same ordinary, replaceable prefab as a fresh
+        // address launcher. Bind once, independently of any visit or model.
+        b.initialControls=bridgePrepareVisit();
+    }
 }
 cp::Box bridgeWindow(){return bridge().view.frame;}
 const std::vector<cp::Box>& bridgeWidgets(){return bridge().view.widgets;}
@@ -160,7 +189,7 @@ bool bridgeDraw(canvas::Raster& ui,canvas::Rect r){
         auto& state=waiting.surfaces[content.id];
         state.title="Orbit";
         state.icon=canvas::native::Symbol::Globe;
-        state.subtitle=!b.active?"Browser service unavailable.":b.online?"Ask AIOS to open a website.":"Ask AIOS to set up the browser.";
+        state.subtitle=!b.active?"Browser service unavailable.":b.scene?"Ask AIOS to place controls.":"Preparing controls...";
         canvas::native::paint(ui,r,waiting);
     }
     return true;
@@ -212,11 +241,21 @@ static std::string viewportHint(){
     if(!v.w||!v.h||bridge().scene)return {};
     return catalog().hint({v.w,v.h},bridge().minimum);
 }
+std::string Service::mcpLayoutGuide()const{
+    const auto& b=bridge();
+    if(b.scene){
+        if(canvas::native::provider()!=this||!canPlan(b))return {};
+        return schema('S',b.desktop)+
+            " Preserve unchanged boxes where possible. Last declared VU boxes (name@x,y,w,h): "+
+            (b.order.empty()?"none":b.order)+".";
+    }
+    return b.prepared?publicView(*this).layoutGuide(b.minimum):std::string{};
+}
 bool layoutPresented(){
     const auto& b=bridge();
     return layoutMode()&&b.active&&b.visible&&b.tab.web.connected()&&b.tab.browser.ready()&&b.drawn>0;
 }
-std::string prepareOrbit(std::string& user){
+std::string prepareOrbit(std::string& user,bool hasEmail){
     discardOrbit();
     auto& b=bridge();
     // Redact even for a private, hidden or disconnected browser. Freeze the
@@ -228,7 +267,8 @@ std::string prepareOrbit(std::string& user){
     if(!issue.empty())return issue;
     // The external-controls experiment also uses the JSON planner for
     // layout alone. Without an explicit target, keep that path UI-only.
-    if(b.scene&&b.intent.target==WebIntent::Homepage)b.intent.target=WebIntent::None;
+    // A contact address never offers a homepage or navigation authorization.
+    if((b.scene||hasEmail)&&b.intent.target==WebIntent::Homepage)b.intent.target=WebIntent::None;
     b.prepared=currentWindow(b);
     return {};
 }
@@ -328,8 +368,8 @@ std::string applyControls(Bridge& b,Controls& plan,SceneView& view){
     return {};
 }
 }
-// Only the trusted, confirmed window gesture can end a session. Drop all
-// pending model grants before the WebKit process and its document disappear.
+// The window host ends the session. Drop pending model grants before
+// the WebKit process and its document disappear.
 void bridgeClose(){
     auto& b=bridge();
     discardOrbit();
@@ -346,8 +386,8 @@ bool bridgePrepareVisit(){
     auto& b=bridge();
     if(!b.active)return false;
     discardOrbit();
-    // Opening a fresh session from an unbound shell is a direct user
-    // operation. Resolve a catalog entry with the same ACL as an AI layout.
+    // Resolve the initial preset with the same ACL as a later AI layout.
+    // A live binding survives close/reopen and must never be overwritten.
     if(!b.tab.browser.ready()){
         Controls plan;
         SceneView view;
@@ -395,6 +435,9 @@ std::string installLayout(const std::string& args,nlohmann::json& diagnostic){
     SceneView view;
     auto error=checkControls(b,args,plan,view,&diagnostic);
     if(error.empty())error=applyControls(b,plan,view);
+    // Rebase the read-only receipt for this layout's own epoch increment.
+    // Both planning flags stay consumed. A later user action still expires it.
+    if(error.empty())b.pending=b.interaction;
     // Only pure, pre-authorization validation failures may be revised.
     // Keep the original frozen window and document, with no navigation grant.
     if(retryableLayout(error)&&currentWindow(b))b.planning=true;

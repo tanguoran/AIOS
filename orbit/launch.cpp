@@ -96,21 +96,43 @@ void startEgress(int external) {
     close(fd);
     close(external);
 }
-void webRoot(bool online) {
+#ifdef AIOS_WEB_CARDS
+// The offline UI runtime reuses only the read-only WPE volume. Its own
+// mount namespace projects one listener directory and the host PID record.
+void cardMounts() {
+    check(mount("tmpfs","/web/run","tmpfs",MS_NOSUID|MS_NODEV|MS_NOEXEC,"size=64k,mode=0755"),"card sockets");
+    dir("/web/run/cards",0755);
+    bind("/run/cards","/web/run/cards");
+    dir("/web/run/orbit-pids",0755);
+    const char* record="/web/run/orbit-pids/1000";
+    int fd=open(record,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0644);
+    check(fd,record);
+    check(close(fd),record);
+    bind("/run/orbit-pids/1000",record);
+    // Use the existing empty binary mount point in this namespace only.
+    bind("/usr/bin/cards-runtime","/web/usr/bin/web-runtime");
+    bind("/etc/cards-passwd","/web/etc/passwd");
+}
+#endif
+
+void webRoot(bool online, bool cards=false) {
+    const int uid=cards ? 1004 : 1002;
     int external=-1;
     if(online){
         external=open("/proc/self/ns/net",O_RDONLY|O_CLOEXEC);
         check(external,"save guest network");
     }
     check(unshare(CLONE_NEWNET|CLONE_NEWIPC|CLONE_NEWUTS),"web namespaces");
-    int net=socket(AF_INET,SOCK_DGRAM|SOCK_CLOEXEC,0);
-    check(net,"loopback");
-    ifreq loop{};
-    std::strcpy(loop.ifr_name,"lo");
-    loop.ifr_flags=IFF_UP;
-    check(ioctl(net,SIOCSIFFLAGS,&loop),"loopback up");
-    close(net);
-    if(online)startEgress(external);
+    if(!cards){
+        int net=socket(AF_INET,SOCK_DGRAM|SOCK_CLOEXEC,0);
+        check(net,"loopback");
+        ifreq loop{};
+        std::strcpy(loop.ifr_name,"lo");
+        loop.ifr_flags=IFF_UP;
+        check(ioctl(net,SIOCSIFFLAGS,&loop),"loopback up");
+        close(net);
+        if(online)startEgress(external);
+    }
     // Keep the relay on the initramfs mount tree. Moving the WPE root on
     // top of / would otherwise hide the DHCP resolver from its sibling.
     check(unshare(CLONE_NEWNS),"web mounts");
@@ -126,13 +148,23 @@ void webRoot(bool online) {
     close(fd);
     check(mount(disk,"/web","ext4",MS_RDONLY|MS_NOSUID|MS_NODEV,"noload"),"web mount");
     check(mount("tmpfs","/web/tmp","tmpfs",MS_NOSUID|MS_NODEV,"size=128m,mode=1777"),"web temporary");
-    check(mount("tmpfs","/web/dev/shm","tmpfs",MS_NOSUID|MS_NODEV,"size=128m,mode=1777"),"shm");
-    for (const char* name: {"/dev/null","/dev/zero","/dev/random","/dev/urandom","/dev/full","/dev/tty",
-                             "/run/orbit","/run/orbit-pids","/usr/bin/web-runtime"}) {
+    check(mount("tmpfs","/web/dev/shm","tmpfs",MS_NOSUID|MS_NODEV,
+                cards ? "size=512m,mode=1777" : "size=128m,mode=1777"),"shm");
+    for (const char* name: {"/dev/null","/dev/zero","/dev/random","/dev/urandom","/dev/full"}) {
         auto target=std::string("/web")+name;
         bind(name,target.c_str());
     }
-    exposePlayback();
+#ifdef AIOS_WEB_CARDS
+    if(cards)cardMounts();
+    else
+#endif
+    {
+        for (const char* name: {"/dev/tty","/run/orbit","/run/orbit-pids","/usr/bin/web-runtime"}) {
+            auto target=std::string("/web")+name;
+            bind(name,target.c_str());
+        }
+        exposePlayback();
+    }
     // Bubblewrap writes its own uid_map when entering a user namespace.
     check(mount("proc","/web/proc","proc",MS_NOSUID|MS_NODEV|MS_NOEXEC,"hidepid=2"),"web proc");
     bind("/sys","/web/sys");
@@ -141,7 +173,7 @@ void webRoot(bool online) {
         const char* ca="/web/etc/ssl/certs/ca-certificates.crt";
         bind("/etc/ssl/certs/ca-certificates.crt",ca);
         check(mount(nullptr,ca,nullptr,MS_BIND|MS_REMOUNT|MS_RDONLY|MS_NOSUID|MS_NODEV|MS_NOEXEC,nullptr),"web trust roots");
-    }else{
+    }else if(!cards){
         pid_t parent=getpid(),site=fork();
         check(site,"test site");
         if(!site){
@@ -153,14 +185,14 @@ void webRoot(bool online) {
             fatal("test site");
         }
     }
-    dir("/web/tmp/home",0700,1002,1000);
-    dir("/web/tmp/xdg",0700,1002,1000);
+    dir("/web/tmp/home",0700,uid,1000);
+    dir("/web/tmp/xdg",0700,uid,1000);
     check(chdir("/web"),"enter web mount");
     // Initramfs is an absolute root. Move the new mount only in this namespace.
     check(mount(".","/",nullptr,MS_MOVE,nullptr),"move web root");
     check(chroot("."),"switch web root");
     check(chdir("/"),"web cwd");
-    drop(1002);
+    drop(uid);
     clearenv();
     setenv("HOME","/tmp/home",1);
     setenv("XDG_RUNTIME_DIR","/tmp/xdg",1);
@@ -168,6 +200,24 @@ void webRoot(bool online) {
     setenv("LANG","C.UTF-8",1);
     setenv("GSETTINGS_BACKEND","memory",1);
 }
+
+#ifdef AIOS_WEB_CARDS
+void startCards(pid_t parent) {
+    pid_t pid=fork();
+    check(pid,"card fork");
+    if(pid)return;
+    identify(1004);
+    int fd=open("/dev/null",O_RDONLY|O_CLOEXEC);
+    check(fd,"card stdin");
+    check(dup2(fd,STDIN_FILENO),"card stdin");
+    close(fd);
+    webRoot(false,true);
+    check(prctl(PR_SET_PDEATHSIG,SIGTERM),"card lifetime");
+    if(getppid()!=parent)_exit(1);
+    execl("/usr/bin/web-runtime","cards-runtime",nullptr);
+    fatal("exec cards");
+}
+#endif
 
 pid_t startWeb(const char* mode) {
     pid_t parent=getpid();
@@ -230,6 +280,9 @@ long sample(int& processes,int& handles) {
     check(prctl(PR_SET_CHILD_SUBREAPER,1),"session subreaper");
     if(getppid()!=host)_exit(1);
     pid_t parent=getpid();
+#ifdef AIOS_WEB_CARDS
+    startCards(parent);
+#endif
     const bool standalone=!std::strcmp(mode,"C")||!std::strcmp(mode,"W");
     for(;;) {
         pid_t app=-1;
@@ -312,6 +365,12 @@ int main() {
     umask(0022);
     dir("/run/orbit-pids",0755);
     dir("/run/orbit",01770,0,1000);
+#ifdef AIOS_CARDS
+    if(profile!="A")return 1;
+#endif
+#ifdef AIOS_WEB_CARDS
+    dir("/run/cards",0750,1000,1000);
+#endif
     publishMode("/run/orbit-pids/mode",mode);
     identify(1000);
     check(setenv("AIOS_ORBIT_MODE",choice,1),"orbit mode");

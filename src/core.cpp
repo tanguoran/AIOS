@@ -11,7 +11,10 @@
 namespace aios {
 namespace {
 
-enum class Operation { status, capabilities, subscribe, unsubscribe, put, get, list,
+enum class Operation { status, capabilities, subscribe, unsubscribe, put, get, list, personal,
+#ifdef AIOS_WEB_CARDS
+                       widget_progress,
+#endif
 #ifdef AIOS_ORBIT
                        web_access,
 #endif
@@ -26,6 +29,10 @@ struct Capability {
 };
 
 constexpr Capability registry[] = {
+    {"system.objects", Operation::personal, Access::guest_runtime},
+#ifdef AIOS_WEB_CARDS
+    {"widget.progress", Operation::widget_progress, Access::guest_runtime},
+#endif
 #ifdef AIOS_ORBIT
     {"web.access", Operation::web_access, Access::guest_runtime},
 #endif
@@ -134,10 +141,13 @@ bool started_by_init() {
 #endif
 }
 
-bool Core::signal_init(PowerAction action) const {
+bool Core::signal_init(PowerAction action) {
     if (!guest_ || action == PowerAction::none || !started_by_init()) {
         return false;
     }
+    // BusyBox runs the read-only remount *before* terminating services.
+    // No transaction is active here, the serialized request has returned.
+    personal_.shutdown();
     return kill(1, action == PowerAction::poweroff ? SIGUSR2 : SIGTERM) == 0;
 }
 
@@ -178,6 +188,10 @@ Response Core::dispatch(Session& peer, std::string_view line, std::size_t subscr
         return error("denied");
     }
     const bool needs_args = cap->op == Operation::put || cap->op == Operation::get
+                         || cap->op == Operation::personal
+#ifdef AIOS_WEB_CARDS
+                         || cap->op == Operation::widget_progress
+#endif
 #ifdef AIOS_ORBIT
                          || cap->op == Operation::web_access
 #endif
@@ -188,6 +202,61 @@ Response Core::dispatch(Session& peer, std::string_view line, std::size_t subscr
     }
     const auto args = needs_args ? line.substr(split + 1) : std::string_view{};
     switch (cap->op) {
+    case Operation::personal: return ok(personal_.call(peer.uid,args));
+#ifdef AIOS_WEB_CARDS
+    case Operation::widget_progress: {
+        // This IPC is exclusively for the authenticated display owner.
+        // WebViews never see a storage key, lease, raw file or this socket.
+        auto rest=args;
+        auto token=[&](){
+            const auto pos=rest.find(' ');
+            const auto value=rest.substr(0,pos);
+            rest=pos==rest.npos?std::string_view{}:rest.substr(pos+1);
+            return value;
+        };
+        auto validKey=[](std::string_view key){
+            return key.size()==24&&key.find_first_not_of("0123456789abcdef")==key.npos;
+        };
+        auto verb=token();
+        if(verb=="list"&&rest.empty()){
+            std::string keys;
+            auto issue=widgets_.list(peer.uid,keys);
+            return issue.empty()?ok(keys):error(issue);
+        }
+        if(verb=="load"&&validKey(rest)){
+            uint64_t revision=0;
+            std::string data;
+            auto issue=widgets_.get(peer.uid,std::string(rest),data,revision);
+            return issue.empty()?ok(data):error(issue);
+        }
+        unsigned slot=0,version=0;
+        if(!decimal(token(),slot)||slot>=std::size(widgetGrants_)||
+           !decimal(token(),version)||!version)return error("invalid");
+        auto& grant=widgetGrants_[slot];
+        if(verb=="bind"){
+            if(version<=grant.version||!validKey(rest))return error("stale");
+            for(const auto& other:widgetGrants_)if(&other!=&grant&&other.object==rest)return error("conflict");
+            grant={version,0,std::string(rest)};
+            return ok("bound");
+        }
+        if(version!=grant.version||grant.object.empty())return error("stale");
+        if(verb=="revoke"&&rest.empty()){
+            grant.object.clear();
+            return ok("revoked");
+        }
+        unsigned click=0;
+        if(verb!="save"||!decimal(token(),click)||click<=grant.consumed||
+           !prefab_wire::data(rest))return error("denied");
+        grant.consumed=click; // An uncertain write cannot be replayed.
+        uint64_t revision=0,readBack=0;
+        std::string verified;
+        auto issue=widgets_.put(peer.uid,grant.object,std::string(rest),revision);
+        if(!issue.empty())return error(issue);
+        issue=widgets_.get(peer.uid,grant.object,verified,readBack);
+        if(!issue.empty()||verified!=rest||readBack!=revision)return error("unconfirmed");
+        return ok("saved");
+    }
+#endif
 #ifdef AIOS_ORBIT
     case Operation::web_access: {
         // The isolated single-tab profile belongs to this boot and runtime.

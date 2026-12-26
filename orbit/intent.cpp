@@ -17,8 +17,20 @@ std::string lower(std::string s) {
 bool numberOrVersion(std::string_view word){
     if(!word.empty()&&(word.front()=='-'||word.front()=='+'||word.front()=='v'))word.remove_prefix(1);
     if(!word.empty()&&(word.back()=='%'||word.back()=='?'))word.remove_suffix(1);
-    return !word.empty()&&word.find_first_not_of("0123456789.")==word.npos&&
-           std::count(word.begin(),word.end(),'.')<3;
+    if(word.empty())return false;
+    if(word.find_first_not_of("0123456789.")==word.npos)
+        return std::count(word.begin(),word.end(),'.')<3;
+    // Parentheses split tokens. For example (25+35)*1.08 leaves "*1.08".
+    // Only exempt arithmetic fragments made of decimal operands. A dotted
+    // quad, hostname, scheme or path still has to pass URL validation.
+    bool digit=false,point=false,number=false;
+    for(auto c:word){
+        if(c>='0'&&c<='9'){digit=number=true;continue;}
+        if(c=='.'&&!point){point=true;continue;}
+        if(std::string_view("+-*/^%=").find(c)==word.npos||(point&&!digit))return false;
+        point=digit=false;
+    }
+    return number&&(!point||digit);
 }
 bool addressLike(std::string_view word){
     if(word.find("://")!=word.npos||word.find('@')!=word.npos)return true;

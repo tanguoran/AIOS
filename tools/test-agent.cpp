@@ -5,6 +5,33 @@
 
 int main(){
     using namespace ai;
+    // Preserve aliases by full identity across reads, not position or
+    // ordinal. Replacing, withdrawing or editing a root retires its alias.
+    AgentTurn live;
+    cp::Node a,b;
+    a.id=42;a.generation=3;a.contentRevision=1;
+    b.id=43;b.generation=4;b.contentRevision=1;
+    live.refresh(7,true);
+    const auto first=live.offer(7,a),second=live.offer(7,b);
+    assert(first!=second);
+    ++live.rounds;
+    live.refresh(7,true);
+    assert(live.offer(7,b)==second&&live.offer(7,a)==first);
+    ++live.rounds;
+    live.refresh(7,true);
+    ++a.contentRevision;
+    auto updated=live.offer(7,a);
+    assert(updated!=first&&!live.candidates.count(first));
+    ++live.rounds;
+    live.refresh(7,true);
+    ++a.generation;
+    assert(live.offer(7,a)!=updated&&live.offer(7,b)!=second);
+    live.refresh(8,true);
+    assert(live.offer(8,b)!=second&&live.previous.empty());
+    ++live.rounds;
+    live.refresh(8,false);
+    assert(live.previous.empty());
+
     AgentTurn turn;
     turn.deciding=true;
     Intent intent;

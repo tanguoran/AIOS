@@ -49,7 +49,13 @@ def main():
         return vm.run(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="AIOS.cmd", description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("build", "test", "release", "check-debug", "debug",
+    projection = commands.add_parser("test-projection", help="Check saved card recovery after injected failures")
+    if sys.argv[1] == "test-projection":
+        import projection_test
+        projection_test.arguments(projection)
+        args = parser.parse_args()
+        return projection_test.run(args.arch, args.fault)
+    for action in ("build", "test", "test-mcp", "test-cards", "test-shared", "release", "check-debug", "debug",
                    "orbit-build", "orbit-test", "orbit-test-web", "orbit-test-media", "orbit-release"):
         sub = commands.add_parser(action)
         arches = vm.ARCHES if action == "debug" else (*vm.ARCHES, "all")
@@ -58,12 +64,69 @@ def main():
             vm.add_resolution_option(sub)
         if action == "debug":
             sub.add_argument("program", choices=PROGRAMS, nargs="?", default="aios-core")
+    for action, desc in (("test-objects", "Check Core data, archived cards and restart"),
+                         ("test-services", "Check local services, MCP, WebViews and offline restart")):
+        objects = commands.add_parser(action, help=desc+" on temporary base and Orbit images")
+        objects.add_argument("arch", choices=(*vm.ARCHES, "all"), nargs="?", default="x86_64")
+        objects.add_argument("--mode", choices=("WA", "WB", "all"), default="all",
+                             help="Orbit profile for the interactive checks (default: both)")
+    demo = commands.add_parser("run-cards", help="Open an offline, disposable ten-card VM")
+    demo.add_argument("arch", choices=vm.ARCHES, nargs="?", default="x86_64")
     commands.add_parser("run", help="Launch the guest, see AIOS.cmd run -h")
     commands.add_parser("resolution", help="Show or set the default, e.g. AIOS.cmd resolution 1920x1080")
     commands.add_parser("deepseek", help="Manage Windows DeepSeek enrollment (status, set, forget)")
     commands.add_parser("setup", help="Install tools in the project cache")
     args = parser.parse_args()
+    if args.action == "run-cards":
+        import cards_test
+        import tempfile
+        import subprocess
+        with tempfile.TemporaryDirectory(dir="build") as folder:
+            tmp = Path(folder)
+            root = vm.verify(args.arch, orbit=True)
+            initrd = cards_test.build(args.arch, tmp)
+            disk = tmp / "objects.img"
+            vm.provision(args.arch, disk, root=root)
+            launch = vm.command(args.arch, disk, orbit="A", root=root, accelerate=True,
+                                resolution=cards_test.RESOLUTION, cpus=6, memory_mib=8192)
+            launch[launch.index("-initrd")+1] = initrd
+            launch[launch.index("-name")+1] = f"AIOS {args.arch} WebView cards (offline test)"
+            print("Offline demo, temporary disk. F1/F2 show/hide Orbit, F3 reopens a closed card.",
+                  flush=True)
+            return subprocess.call(launch)
+    if args.action in ("test-mcp", "test-objects", "test-services"):
+        import subprocess
+        if args.action == "test-objects":
+            cases = [("personal_test.py", []), ("legacy_objects_test.py", [])]
+            profile = args.mode
+        elif args.action == "test-services":
+            cases = [("local_services_test.py", []), ("service_power_test.py", []),
+                     ("service_cards_test.py", ["--mode", args.mode, "--reboot"])]
+        else:
+            cases = [(suite, ["--mode", "all"]) for suite in (
+                "mcp_test.py", "dismiss_ui_test.py", "web_cards_test.py", "html_cards_test.py")]
+            profile = "all"
+        if args.action != "test-services":
+            cases.append(("system_objects_test.py", ["--mode", profile, "--reboot"]))
+        for suite, options in cases:
+            result = subprocess.call([sys.executable, "-B", "-X", "utf8",
+                                      "tools/cross/" + suite, args.arch, *options])
+            if result:
+                return result
+        return 0
     targets = vm.ARCHES if args.arch == "all" else [args.arch]
+    if args.action == "test-shared":
+        import guest_checks
+        for arch in targets:
+            guest_checks.shared(arch)
+        return 0
+    if args.action == "test-cards":
+        import surface_test
+        import cards_test
+        for arch in targets:
+            surface_test.test(arch)
+            cards_test.test(arch)
+        return 0
     orbit = args.action.startswith("orbit-")
     action = args.action.removeprefix("orbit-")
     if action in ("build", "release"):

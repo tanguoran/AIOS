@@ -123,7 +123,11 @@ class ContextEngine {
         constexpr auto limit=boardBudget-(sizeof(",\"board\":")-1);
         if (board.dump().size()<=limit) return board;
         Json state=board;
-        // Never sacrifice a window identity to include optional sizing hints.
+        // Keep window identities, actions and state ahead of the optional
+        // composition. A large app scene must not evict unrelated grants.
+        for(auto& row:state.at("windows"))
+            if(row.erase("scene"))row["scene_omitted"]=true;
+        if(state.dump().size()<=limit)return state;
         if(state.erase("fit")&&state.dump().size()<=limit)return state;
         state["complete"]=false;
         auto rows=std::move(state["windows"]);
@@ -524,7 +528,8 @@ public:
                     reply["role"]!="tool" || !reply.contains("tool_call_id") ||
                     reply["tool_call_id"]!=id) return false;
                 const auto& name=call["function"]["name"].get_ref<const Text&>();
-                if (restricted() && name.rfind("canvas_",0)==0) return false;
+                if (restricted() && (name.rfind("canvas_",0)==0 || name=="system_objects_list" ||
+                                     name=="system_object_apply")) return false;
             }
         }
         firstSend=false;

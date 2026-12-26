@@ -237,6 +237,7 @@ struct Transport {
 struct Server::State {
     Transport link;
     int listener = -1, peerUid = -1;
+    uint64_t generation = 0; // Host-owned, survives disconnect and frame counter reset.
     std::string path;
     struct stat bound{};
     int w = 0, h = 0, shotW = 0, shotH = 0;
@@ -354,6 +355,11 @@ int Server::height() const { return state->shotH; }
 uint64_t Server::frame() const { return state->shot; }
 const std::string& Server::frameLabel() const { return state->label; }
 const uint32_t* Server::pixels() const { return state->shot ? state->snapshot.data() : nullptr; }
+canvas::SurfaceFrame Server::snapshot() const {
+    const auto& s = *state;
+    return {connected() ? s.generation : 0, s.config, s.shot, pixels(),
+            size_t(s.shotW) * s.shotH, s.shotW, s.shotH, s.visible && ready()};
+}
 
 void Server::disconnect() {
     auto& s = *state;
@@ -373,6 +379,7 @@ bool Server::poll() {
         int fd = accept4(s.listener, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (fd < 0) return false;
         if (!authenticate(fd, s.peerUid)) { close(fd); return false; }
+        ++s.generation;
         s.link.socket = fd;
         s.handshake = Clock::now() + std::chrono::seconds(2);
     }

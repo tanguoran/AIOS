@@ -244,7 +244,7 @@ void checkNarrowText(demo::UI& ui){
         assert(onGrid(box)&&box.w==38&&box.h==expectedHeight&&box.w*box.h<=budget);
         for(auto b:exclusions)assert(!close(box,b));
         assert(root.children.size()==children.size()&&root.children[1].bounds.h==6);
-        for(size_t i=0;i<children.size();++i)assert(root.children[i].text==children[i].at("text"));
+        for(size_t i=0;i<children.size();++i)assert(root.children[i].text==children[i].at("text").get<std::string>());
     };
     check({{2,12,117,72},ui.answerPreview()},56); // Original area exceeds the per-view ceiling.
     children.erase(children.end()-2,children.end());
@@ -462,6 +462,97 @@ void checkManualEdits(demo::UI& ui){
     std::printf("PASS %g px/VU manual content patches, width retry, atomic rollback and preserved clock\n",ui.unit);
 }
 
+void checkExplicitViews(demo::UI& ui){
+    demo::Workbench s;
+    cp::Request req;
+    req.request=s.next++;
+    req.version="0.2";
+    for(int i=0;i<3;++i){
+        auto& op=req.ops.emplace_back();
+        op.kind="create";
+        auto& root=op.node;
+        root.type="window";
+        root.box={10+i*43,20,32,20};
+        if(i==1)root.prefab="local/Tile";
+        auto& line=root.children.emplace_back();
+        line.type="text";
+        line.text="Hello";
+        line.box={2,3,23,6};
+        line.internal=i==1;
+    }
+    assert(s.runtime.apply(req).status=="committed");
+    s.view=s.runtime.inspect();
+    const auto card=s.view.root.children[0].id,part=s.view.root.children[1].id,native=s.view.root.children[2].id;
+    const auto label=s.view.get(card)->children.front().id;
+    const auto child=s.view.get(part)->children.front().id;
+    const auto caption=s.view.get(native)->children.front().id;
+    s.aiRoots={card,part};
+    s.adaptedRoots={card};
+    assert(s.runtime.markManual(card)&&s.runtime.pin(card,true));
+    s.view=s.runtime.inspect();
+
+    ai::Assistance a;
+    a.layout.direct=a.layout.restrictEdits=a.layout.explicitViews=true;
+    a.layout.editable={card,part,native};
+    a.layout.rendered={card,label,part,native,caption};
+    a.active=[](){return true;};
+    a.proof=[&](const auto& candidate,const auto& roots,const auto& adapted){
+        return ui.proof(candidate,roots,false,adapted);
+    };
+    auto inspect=[&](){return ai::execute(s,"canvas_inspect",Json::object(),{},Presentation::Compose,&a);};
+    auto apply=[&](Json ops){
+        Json request={{"base_rev",s.view.revision},{"viewport_rev",s.view.viewport},
+                      {"catalog_rev",s.catalogRev},{"ops",ops}};
+        return ai::execute(s,"canvas_apply",request,{},Presentation::Compose,&a);
+    };
+    auto patch=[](cp::Id id,Json set){return Json{{"kind","patch"},{"target",id},{"set",set}};};
+    const auto move=patch(card,{{"x",33},{"y",68},{"w",42},{"h",21}});
+    const auto rename=patch(label,{{"text","Changed"}});
+    const auto before=s.view.revision;
+    auto nodes=inspect().at("ai_nodes");
+    assert(nodes.size()==5&&!nodes.front().contains("geometry_editable"));
+    assert(apply(Json::array({move})).at("status")!="committed");
+    a.layout.selected={card};
+    nodes=inspect().at("ai_nodes");
+    assert(nodes.front().at("geometry_editable")==true&&nodes[2].at("type")=="prefab");
+    assert(apply(Json::array({rename,patch(caption,{{"text","Other"}})})).at("status")!="committed");
+    assert(apply(Json::array({rename,patch(card,{{"y",0}})})).at("status")!="committed");
+    assert(s.view.revision==before&&s.view.get(label)->text=="Hello"&&s.view.get(card)->pinned);
+    auto result=apply(Json::array({move,rename}));
+    assert(result.at("status")=="committed"&&s.view.revision==before+1);
+    assert(ai::layout::same(s.view.get(card)->bounds,{33,68,42,21})&&s.runtime.manual(card));
+    assert(s.view.get(label)->text=="Changed"&&s.view.get(card)->pinned&&!a.movedOnly);
+
+    a.layout.selected={part,native};
+    inspect();
+    const auto resize=patch(part,{{"w",38}});
+    Json relocate={{"kind","move"},{"target",native},{"x",88},{"y",55}};
+    assert(apply(Json::array({resize})).at("status")!="committed");
+    assert(apply(Json::array({patch(child,{{"text","Other"}}),relocate})).at("status")!="committed");
+    assert(s.view.revision==before+1);
+    assert(apply(Json::array({resize,relocate})).at("status")=="committed");
+    assert(s.view.get(part)->bounds.w==38&&s.view.get(child)->text=="Hello");
+    assert(s.view.get(native)->bounds.x==88&&s.view.get(native)->bounds.y==55);
+    assert(!a.movedOnly&&a.confirmedRoots==std::vector<cp::Id>({part,native}));
+    a.layout.selected={native};
+    inspect();
+    assert(apply(Json::array({patch(caption,{{"text","Local"}})})).at("status")=="committed");
+    assert(s.view.get(caption)->text=="Local"&&s.aiRoots==std::vector<cp::Id>({card,part}));
+    const Json addLine={{"kind","create"},{"target",card},
+        {"node",{{"type","text"},{"text","Extra"},{"x",2},{"y",11},{"w",21},{"h",5}}}};
+    a.layout.selected={card};
+    inspect();
+    assert(apply(Json::array({addLine})).at("status")=="committed");
+    const auto extra=s.view.get(card)->children.back().id;
+    assert(extra!=label&&s.view.get(extra)->text=="Extra");
+    a.layout.rendered.insert(extra);
+    inspect();
+    assert(apply(Json::array({Json{{"kind","remove"},{"target",extra}}})).at("status")=="committed");
+    assert(!s.view.get(extra)&&s.view.get(card)->children.size()==1);
+    assert(s.view.get(card)->pinned&&s.runtime.manual(card));
+    std::printf("PASS %g px/VU selected pinned, manually positioned, prefab and non-AI views\n",ui.unit);
+}
+
 void checkMetrics(double unit,const char* atlas) {
     demo::UI ui(int(160*unit),int(100*unit));
     assert(ui.openType(atlas) && ui.unit==unit);
@@ -469,6 +560,7 @@ void checkMetrics(double unit,const char* atlas) {
     checkNarrowText(ui);
     checkContent(ui);
     checkManualEdits(ui);
+    checkExplicitViews(ui);
     // Sum independent atlas advances before rounding to whole VU. Mixed scripts
     // and proportional Latin text catch byte counts and fixed-cell estimates.
     for(bool bold:{false,true}) {

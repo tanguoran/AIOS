@@ -293,6 +293,19 @@ void liveBoard() {
     auto moved=e.prepare(layout,"tool",3,false,board);
     assert(moved["board"]==board&&moved["snapshot"]!=first["snapshot"]);
     assert(moved["board"]!=first["board"]&&!moved.contains("layout"));
+    auto busy=board;
+    auto& app=busy["windows"][0];
+    app.erase("protected");
+    app["actions"]={"close","minimize"};
+    app["ref"]="w1_3";
+    app["scene"]=string(ContextEngine::boardBudget,'x');
+    busy["windows"].push_back({{"role","clock"},{"ref","d1_1_2"},{"dismissible",true}});
+    auto compact=e.prepare(layout,"tool",3,false,busy);
+    checkBoardBudget(compact);
+    const auto& rows=compact.at("board").at("windows");
+    assert(compact.at("board").at("complete")==true&&rows.size()==2);
+    assert(rows[0].at("actions")==busy["windows"][0]["actions"]&&rows[0].at("ref")=="w1_3"&&
+           !rows[0].contains("scene")&&rows[0].at("scene_omitted")==true&&rows[1].at("ref")=="d1_1_2");
     for(int i=0;i<200;++i)board["windows"].push_back(window);
     auto clipped=e.prepare(layout,"tool",4,true,board);
     auto& list=clipped["board"]["windows"];

@@ -87,7 +87,7 @@ def main():
         with Fixture(directory) as fixture:
             fixture.http.RequestHandlerClass = ChainHandler
             checks.prepare_context(fixture)
-            with cloud.launch(directory, fixture) as vm:
+            with cloud.launch(directory, fixture, staged=True) as vm:
                 serial = cloud.Serial(vm, fixture)
                 try:
                     exercise(serial, fixture)

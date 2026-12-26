@@ -28,6 +28,52 @@ class OrbitLauncher(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("test")
 
+    def test_object_regressions_stay_separate_from_daily_launch(self):
+        import dev
+        for args, arch, profile in ((["all"], "all", "all"),
+                                    (["aarch64", "--mode", "WB"], "aarch64", "WB")):
+            self.launch.reset_mock()
+            with patch("sys.argv", ["dev.py", "test-objects", *args]):
+                self.assertEqual(dev.main(), 0)
+            suites = [call.args[0][4:] for call in self.launch.call_args_list]
+            self.assertEqual(suites, [
+                ["tools/cross/personal_test.py", arch],
+                ["tools/cross/legacy_objects_test.py", arch],
+                ["tools/cross/system_objects_test.py", arch, "--mode", profile, "--reboot"],
+            ])
+        self.verify.assert_not_called()
+        self.provision.assert_not_called()
+        self.deepseek.assert_not_called()
+
+    def test_object_regressions_propagate_failure(self):
+        import dev
+        self.launch.side_effect = [0, 3]
+        with patch("sys.argv", ["dev.py", "test-objects"]):
+            self.assertEqual(dev.main(), 3)
+        self.assertEqual(self.launch.call_count, 2)
+        self.deepseek.assert_not_called()
+
+    def test_ten_cards_use_disposable_offline_guest(self):
+        import dev
+        from types import SimpleNamespace
+        cards = SimpleNamespace(RESOLUTION=(1600, 900),
+                                build=lambda _, tmp: tmp / "cards.cpio.gz")
+        for arch in vm.ARCHES:
+            with patch("sys.argv", ["dev.py", "run-cards", arch]), \
+                 patch.dict("sys.modules", cards_test=cards):
+                self.assertEqual(dev.main(), 0)
+            self.verify.assert_called_with(arch, orbit=True)
+            disk = self.provision.call_args.args[1]
+            args = self.launch.call_args.args[0]
+            self.assertEqual(disk.parent, args[args.index("-initrd")+1].parent)
+            self.assertFalse(disk.parent.exists())
+            self.assertNotIn(vm.state_dir(), disk.parents)
+            self.assertEqual(args[args.index("-nic")+1], "none")
+            self.assertIn("aios.orbit=A", args[-1])
+            self.assertNotIn("aios.deepseek", args[-1])
+            self.assertIn("video=1600x900-32", args[-1])
+            self.deepseek.assert_not_called()
+
     def test_interactive_resources_follow_selected_image(self):
         vm.state_dir().mkdir(parents=True)
         (vm.state_dir() / "resources.ini").write_text(

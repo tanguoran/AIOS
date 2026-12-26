@@ -167,7 +167,7 @@ def main():
             fixture.http.RequestHandlerClass = RecoveryHandler
             checks.prepare_context(fixture)
             fixture.cancelled = threading.Event()
-            with cloud.launch(directory, fixture) as vm:
+            with cloud.launch(directory, fixture, staged=True) as vm:
                 serial = cloud.Serial(vm, fixture)
                 try:
                     exercise(serial, fixture)

@@ -55,22 +55,31 @@ class Serial:
 @contextmanager
 def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
           logs=None, resolution=vm.DEFAULT_RESOLUTION, accelerate=False, resources=None,
-          host_cursor=False):
-    root = vm.verify(arch, orbit=True)
-    tag = f"orbit-{arch}-{mode}" + ("-scene" if scene else "")
+          host_cursor=False, staged=False, scratch=None):
+    # None runs the actual base image, without a WPE volume or app process.
+    root = vm.verify(arch, orbit=mode is not None)
+    tag = f"orbit-{arch}-{mode}" + ("-scene" if scene else "") if mode else f"base-{arch}"
     directory = Path(logs) if logs else Path("build/logs") / tag
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "orbit-serial.log"
     with tempfile.TemporaryDirectory(dir="build") as tmp, socket.socket() as listener:
-        disk = Path(tmp) / "objects.img"
+        # For a clean reboot, a test may retain its *temporary* object volume
+        # across two guests. Never accept a path to an existing user's disk.
+        if scratch is not None and not isinstance(scratch, tempfile.TemporaryDirectory):
+            raise TypeError("Expected a disposable test directory")
+        disk = (Path(scratch.name) / f"{arch}-{mode}-test.img" if scratch is not None
+                else Path(tmp) / "objects.img")
         vm.provision(arch, disk, root=root)
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         listener.settimeout(30)
         args = vm.command(arch, disk, orbit=mode, scene=scene, audio_file=audio_file,
+                          network=mode is None and initrd is not None,
                           resolution=resolution, test_port=listener.getsockname()[1], root=root,
                           accelerate=accelerate, cpus=resources[0] if resources else None,
                           memory_mib=resources[1] if resources else None)
+        if staged:
+            args[-1] += " aios.canvas_policy=staged"
         if host_cursor:
             args[-1] += " aios.host_cursor=1"
         if initrd is not None:
@@ -92,6 +101,8 @@ def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
                     serial.command("poweroff", "Powering off...")
                     if process.wait(timeout=45) or b"Power down" not in path.read_bytes():
                         raise RuntimeError(f"Orbit shutdown failed. See {path}")
+                    if b"AIOS: object volume read-only" not in path.read_bytes():
+                        raise RuntimeError(f"Object volume still writable on shutdown. See {path}")
             finally:
                 canvas.LOGS, canvas.SERIAL = old
                 if process.poll() is None:

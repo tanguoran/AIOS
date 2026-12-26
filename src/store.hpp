@@ -26,7 +26,7 @@ inline bool data(std::string_view value) {
 // Owned by one serialized server. The caller supplies the authenticated peer UID.
 class Store {
 public:
-    enum class Kind { ordinary, prefab };
+    enum class Kind { ordinary, prefab, widget };
     explicit Store(const std::string& directory, Kind kind = Kind::ordinary);
     ~Store();
     Store(const Store&) = delete;
@@ -40,6 +40,9 @@ public:
     std::string get(uid_t uid, const std::string& key, std::string& value,
                     uint64_t& revision);
     std::string list(uid_t uid, std::string& keys);
+    // Remove a superseded P1 snapshot only as part of confirmed deletion
+    // of its migrated system object. No general IPC delete endpoint.
+    bool retireWidget(uid_t uid, const std::string& key);
 
 private:
     int directory_ = -1;

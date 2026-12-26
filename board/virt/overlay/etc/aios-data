@@ -19,7 +19,8 @@ case "$1" in
     stop)
         if [ -f /run/aios-mounted ]; then
             sync
-            mount -t ext4 -o remount,ro,nodev,nosuid,noexec /dev/vda /data
+            mount -t ext4 -o remount,ro,nodev,nosuid,noexec /dev/vda /data || exit 1
+            echo "AIOS: object volume read-only"
         fi
         ;;
 esac

@@ -9,6 +9,7 @@ fi
 if ! test -s export/web.img || [[ project/orbit/disk.sh -nt export/web.img || project/orbit/packages.py -nt export/web.img || project/orbit/media.sh -nt export/web.img ]] || ! cmp -s <(sha256sum project/orbit/packages.lock | cut -d' ' -f1) .media-image; then
     bash project/orbit/disk.sh
 fi
+python3 project/tools/sqlite_source.py sqlite
 make -j6 -f project/orbit/Build.mk
 g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -DAIOS_ORBIT_TEST -Iproject/src -Iproject/orbit \
     project/orbit/{surface,test-surface}.cpp -o test-surface
@@ -24,6 +25,7 @@ trap 'rm -rf "$root"' EXIT
     # device nodes and ownership without extracting them on the build host.
     mkdir -p usr/bin etc
     install -m 0755 ../bin/* usr/bin/
+    printf '%s\n' 'root:x:0:0:root:/:/bin/false' 'cards:x:1004:1000:Cards:/tmp/home:/bin/false' >etc/cards-passwd
     printf '%s\n' '#!/bin/sh' 'exec /usr/bin/orbit-launch' >etc/aios-display
     chmod 755 etc/aios-display
     find . -exec touch -d @1797811200 {} +

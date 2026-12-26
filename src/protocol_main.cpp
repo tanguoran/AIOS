@@ -1,13 +1,18 @@
 // Local input is separate from model-visible operations and trusted confirmations.
 #include "protocol_ui.hpp"
 #include "board_controls.hpp"
+#include "board_motion.hpp"
 #include "canvas_core.hpp"
+#include "personal_client.hpp"
 #include "canvas_questions.hpp"
 #include "display.hpp"
 #include "conversation.hpp"
 #include "key_port.hpp"
 #ifdef AIOS_ORBIT
 #include "host.hpp"
+#endif
+#ifdef AIOS_WEB_CARDS
+#include "cards-host.hpp"
 #endif
 #include <algorithm>
 #include <chrono>
@@ -23,15 +28,20 @@ class Session {
 #ifdef AIOS_ORBIT
     orbit::Host app;
 #endif
+#ifdef AIOS_WEB_CARDS
+    orbit::CardsHost cards;
+#endif
     UI& ui;
     Workbench& s;
     canvas::CoreClient core;
+    aios::PersonalClient personal;
     ai::Conversation& chat;
     Hit held{};
     using Clock=std::chrono::steady_clock;
     Clock::time_point retryAt{};
     std::vector<Hit> spareHits;
     std::vector<RGB> sparePixels;
+    canvas::BoardMotion motion;
     bool announced=false;
     int sx=0,sy=0;
     time_t lastMinute=-1, reminded=-1, noticeUntil=0;
@@ -110,16 +120,14 @@ void Session::dispatch(const string& a) {
     if(a.empty())return;
     ui.focus.clear();
     if(ui.panel!=Panel::None){
-#ifdef AIOS_ORBIT
-        if(ui.panel==Panel::OrbitClose){
-            // A bare Enter must never authorize application shutdown.
-            if(a=="cancel"||a=="orbit/close"){
-                ui.panel=Panel::None;
-                if(a=="orbit/close")app.closeConfirmed();
-            }
+        if(ui.panel==Panel::Inbox){personal.inbox(ui,a);return;}
+        if(ui.panel==Panel::Library){personal.library(ui,a);return;}
+        // An unqualified Enter, a model tool or a shell command cannot
+        // confirm a deletion. Only activate the system's own delete target.
+        if(ui.panel==Panel::ObjectDelete){
+            if(a=="cancel"||a=="delete-object")personal.confirmDeletion(ui,a=="delete-object");
             return;
         }
-#endif
         if(ui.panel==Panel::Context||ui.panel==Panel::Layout){
             // Never accept disclosure or an arrangement with a generic Enter.
             if(a=="cancel"){ui.panel=Panel::None;return;}
@@ -141,6 +149,8 @@ void Session::dispatch(const string& a) {
         return;
     }
     s.notice.clear();
+    if(a=="inbox"&&ui.cloud){personal.inbox(ui,a);return;}
+    if(a=="library"&&ui.cloud){personal.library(ui,a);return;}
     if(a=="context"&&ui.cloud&&!ui.working){
         ui.typing=ui.reading=false;
         ui.destinationInfo=chat.destination();
@@ -156,7 +166,14 @@ void Session::dispatch(const string& a) {
     }
     if(a=="stop"){chat.stop();return;}
     if(a=="close-chat"){ui.typing=ui.reading=false;ui.draft.clear();return;}
-    if(a=="read"){ui.reading=true;ui.typing=false;return;}
+    if(a=="read"){
+        // An answer sheet changes the hit map and covers the very targets
+        // the agent is inspecting. Queue it until the turn has settled.
+        if(ui.working)ui.expandAnswer=!ui.expandAnswer;
+        else ui.reading=true;
+        ui.typing=false;
+        return;
+    }
     if(a=="prev-page"){ui.page=std::max(0,ui.page-1);return;}
     if(a=="next-page"){++ui.page;return;}
     if(a=="prompt"&&!ui.working){ui.typing=true;ui.reading=false;return;}
@@ -227,6 +244,42 @@ void Session::keyboard(int key) {
         return;
     }
     if(!held.action.empty())return;
+    if(key==KEY_F4&&ui.cloud&&!ui.typing&&!ui.working&&
+       (ui.panel==Panel::None||ui.panel==Panel::Inbox)){dispatch("inbox");return;}
+    if(key==KEY_F5&&ui.cloud&&!ui.typing&&!ui.working&&
+       (ui.panel==Panel::None||ui.panel==Panel::Library)){dispatch("library");return;}
+    if(ui.panel==Panel::Inbox){
+        if(ui.month.visible()){
+            if(key==KEY_LEFT||key==KEY_RIGHT||key==KEY_HOME||key==KEY_PAGEUP||key==KEY_PAGEDOWN){
+                dispatch(key==KEY_HOME?"month-today":key==KEY_PAGEUP?"year-prev":key==KEY_PAGEDOWN?"year-next":
+                         key==KEY_LEFT?"month-prev":"month-next");
+                return;
+            }
+        }
+        if(!ui.month.visible()&&(key==KEY_PAGEUP||key==KEY_PAGEDOWN)){
+            dispatch(key==KEY_PAGEUP?"inbox-prev":"inbox-next");return;
+        }
+        if(!ui.inboxDay.empty()&&(key==KEY_LEFT||key==KEY_RIGHT||key==KEY_HOME)){
+            dispatch(key==KEY_HOME?"day-today":key==KEY_LEFT?"day-prev":"day-next");return;
+        }
+    }
+    if(ui.panel==Panel::Library){
+        if(key==KEY_LEFT||key==KEY_PAGEDOWN||key==KEY_RIGHT||key==KEY_PAGEUP){
+            dispatch(key==KEY_LEFT||key==KEY_PAGEUP?"lib-prev":"lib-next");
+            return;
+        }
+        if(!ui.library.details()){
+            auto& q=ui.library.query;
+            if(key==KEY_BACKSPACE){
+                if(!q.empty()){q.pop_back();dispatch("lib-search");}
+                return;
+            }
+            if(auto c=draftCharacter(key);c&&(key!=KEY_SPACE||ui.focus.empty())){
+                if(q.size()<96){q+=c;dispatch("lib-search");}
+                return;
+            }
+        }
+    }
     if(ui.cloud&&ui.panel==Panel::None){
         if(key==KEY_ESC&&ui.working){chat.stop();return;}
         if(ui.typing){
@@ -254,6 +307,9 @@ void Session::keyboard(int key) {
         for(auto& h:ui.hits)if(!h.action.empty()&&h.action!="drag"&&!BoardControls::owns(h)&&
 #ifdef AIOS_ORBIT
                 h.action!="surface"&&
+#endif
+#ifdef AIOS_WEB_CARDS
+                h.action!="web-card"&&
 #endif
                 std::find(choices.begin(),choices.end(),h.action)==choices.end())choices.push_back(h.action);
         auto i=std::find(choices.begin(),choices.end(),ui.focus);
@@ -359,10 +415,14 @@ void Session::paint(canvas::Display& display) {
     sparePixels.swap(ui.pixels);
     ui.layoutPending=chat.previewAvailable();
     ui.selectedView=chat.selectedView();
-    ui.draw();
+    ui.draw(&motion);
     if(!display.present(ui.pixels.data())){
+        motion.reset();
 #ifdef AIOS_ORBIT
         app.presented(false);
+#endif
+#ifdef AIOS_WEB_CARDS
+        cards.presented(false);
 #endif
         spareHits.swap(ui.hits);
         sparePixels.swap(ui.pixels);
@@ -372,12 +432,21 @@ void Session::paint(canvas::Display& display) {
         retryAt=Clock::now()+std::chrono::milliseconds(250);
         return;
     }
+    if(motion.pending()){
+        // A partial reveal is a presentation frame only. Publish the hit
+        // map, app buffer acknowledgement and AI evidence together at rest.
+        ui.recordFrame(false);
+        return;
+    }
     s.presentedRevision=s.view.revision;
     s.presentedInteraction=s.interactionSerial;
     s.frameReady=true;
     ui.recordFrame(true);
 #ifdef AIOS_ORBIT
     app.presented(true);
+#endif
+#ifdef AIOS_WEB_CARDS
+    cards.presented(true);
 #endif
     if(report)std::fprintf(stderr,"CP frame written rev=%llu interaction=%llu\n",
         static_cast<unsigned long long>(s.presentedRevision),
@@ -390,8 +459,14 @@ void Session::paint(canvas::Display& display) {
     }
 }
 void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& port) {
+    ui.personal=&personal;
 #ifdef AIOS_ORBIT
     app.start(ui);
+#endif
+#ifdef AIOS_WEB_CARDS
+    ui.cardsHost=&cards;
+    if(cards.enabled())personal.attach(cards);
+    cards.start(ui);
 #endif
     updateClock();
     const auto& cat=s.runtime.discover();
@@ -402,22 +477,46 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
     bool positioned=false;
     for(;;){
         Input e;
-#ifdef AIOS_ORBIT
-        bool input=display.next(e,100,app.fd());
+        const int wait=motion.wait(Clock::now());
+#ifdef AIOS_WEB_CARDS
+        int wake[1+orbit::CardsHost::capacity()]={app.fd()};
+        for(int i=0;i<cards.capacity();++i)wake[1+i]=cards.fd(i);
+        bool input=display.next(e,wait,wake,int(std::size(wake)));
+#elif defined(AIOS_ORBIT)
+        bool input=display.next(e,wait,app.fd());
 #else
-        bool input=display.next(e,100);
+        bool input=display.next(e,wait);
         // Preserve the first crossing of the drag threshold and every button
         // edge. Later drag previews only need the freshest tablet position.
         if(input&&ui.hostCursor&&(held.action!="drag"||ui.drag.owner))
             display.coalesceMoves(e);
 #endif
+        if(input&&motion.pending()){
+            if(e.type==Input::Move){
+                ui.mx=e.x;ui.my=e.y;positioned=true;
+                input=false;
+#ifdef AIOS_ORBIT
+            }else if(e.type==Input::KeyUp&&(e.value==KEY_F1||e.value==KEY_F2)){
+                input=false;
+#endif
+            }else{
+                const bool blocked=(e.type==Input::Down||e.type==Input::Wheel)&&motion.occludes(e.x,e.y);
+                motion.finish();
+                paint(display);
+                if(blocked)input=false;
+            }
+        }
         bool redraw=input;
         auto before=ui.panel;
         bool toast=!s.notice.empty();
         auto minute=lastMinute;
         const int second=ui.secondsOfDay;
         updateClock();
-        bool asked=questions.pollOne([this,&questions](const string& question)->string {
+        bool asked=questions.pollOne([this,&questions,&display](const string& question)->string {
+            if(motion.pending()&&!question.empty()&&question[0]=='?'){
+                motion.finish();
+                paint(display);
+            }
             bool privacy=question=="@off"||question=="@forget"||question=="@share off"||question=="@cancel"||
                          question=="@context revoke"||question=="@context share off"||
                          question=="@context pause"||question=="@context cancel";
@@ -426,6 +525,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                 if(chat.isQuestion(question))chat.discardPermission();
                 return "Busy. Finish the current interaction first.";
             }
+            if(question.rfind("@objects ",0)==0)return "Objects "+personal.control(ui,question.substr(9));
             auto answer=chat.command(question,&questions);
             if(ui.cloud&&ui.enabled&&!answer.empty()&&question[0]=='?'&&!ui.working){
                 ui.answer=answer;ui.page=0;ui.localReceipt=true;
@@ -442,18 +542,50 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
 #ifdef AIOS_ORBIT
             app.cancel();
 #endif
+#ifdef AIOS_WEB_CARDS
+            cards.cancel();
+#endif
             if(e.type==Input::Key&&e.value==KEY_ESC)chat.stop();
 #ifdef AIOS_ORBIT
+        }else if(input&&ui.cloud&&held.action.empty()&&(e.value==KEY_F4||e.value==KEY_F5)&&
+                 (e.type==Input::Key||e.type==Input::KeyUp||e.type==Input::KeyRepeat)){
+            if(e.type==Input::Key)keyboard(e.value);
         }else if(input&&e.type==Input::Cancel){
             cancelGesture();
             app.cancel();
+#ifdef AIOS_WEB_CARDS
+            cards.cancel();
+#endif
             positioned=false;
+#ifdef AIOS_WEB_CARDS
+        }else if(input&&held.action.empty()&&cards.captured()){
+            cards.input(ui,e,redraw);
+        }else if(input&&held.action.empty()&&cards.hasReopen()&&e.value==KEY_F3&&
+                 (e.type==Input::Key||e.type==Input::KeyUp||e.type==Input::KeyRepeat)&&
+                 cards.input(ui,e,redraw)){
+            // Orbit owns focus just after boot. The available system reopen
+            // shortcut takes precedence over that initial page focus.
+#endif
         }else if(input&&held.action.empty()&&app.input(ui,e,redraw)){
+#ifdef AIOS_WEB_CARDS
+            if(e.type==Input::Down||e.type==Input::Wheel||
+               (e.type==Input::Key&&(e.value==KEY_F1||e.value==KEY_F2))){
+                cards.cancel();
+                cards.raiseApp();
+            }
+#endif
             // An event has only one recipient. Never replay a browser key
             // through the single-key Canvas shortcuts.
             // Orbit consumes these events before Canvas hit testing. A
             // later "remove it" must not target the previous native card.
             if(ui.cloud&&(e.type==Input::Down||e.type==Input::Wheel))chat.point(0);
+#ifdef AIOS_WEB_CARDS
+        }else if(input&&held.action.empty()&&cards.input(ui,e,redraw)){
+            if(e.type==Input::Down||e.type==Input::Wheel){
+                app.cancel();
+                if(ui.cloud)chat.point(0);
+            }
+#endif
         }else if(input&&(e.type==Input::KeyUp||e.type==Input::KeyRepeat)){
             redraw=e.type==Input::KeyRepeat&&(e.value==KEY_LEFT||e.value==KEY_RIGHT);
             if(redraw)keyboard(e.value);
@@ -510,12 +642,21 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         bool changed=false;
 #ifdef AIOS_ORBIT
         changed=app.tick(ui);
+#ifdef AIOS_WEB_CARDS
+        changed|=cards.tick(ui);
+        if(cards.takePlacementChange()){
+            chat.surfaceChanged();
+            changed=true;
+        }
+#endif
         if(app.takePlacementChange()){
             chat.surfaceChanged();
             changed=true;
         }
 #endif
         changed|=chat.tick();
+        changed|=personal.tick(ui);
+        changed|=personal.pollInbox(ui,std::time(nullptr));
         if(port.tick(chat)){
             changed=true;
             ui.draft.clear();ui.typing=false;
@@ -525,6 +666,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         const bool tick=ui.liveSeconds&&second!=ui.secondsOfDay;
         if(!s.frameReady){
             if(Clock::now()<retryAt)continue;
+            if(motion.pending()&&motion.wait(Clock::now())>0&&!asked&&before==ui.panel)continue;
         }else if(!redraw&&!asked&&!changed&&!tick&&minute==lastMinute&&before==ui.panel&&toast==!s.notice.empty())continue;
         paint(display);
     }

@@ -4,6 +4,10 @@ AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建�
 
 ## 用户固定入口
 
+**v0.0.7 卡片。** [动态卡片与首批绑定](docs/learning/43-ai-web-cards.md)在 Orbit 开发镜像启用 `AIOS_WEB_CARDS`。WPE 浏览服务和离线 UI 服务分别运行，保留无 WPE 基础版。卡片接受[受检的 HTML、CSS 与内联 SVG](docs/html-cards.md)，兼容原有元素声明。只运行镜像自带的 WidgetSDK。模型脚本、私有草稿和凭证不得跨入其他通道。常规 A/B、WA/WB 首帧安装 daily 预制件，不导航。`.\AIOS.cmd test-mcp all` 包括临时机动态卡片与编辑回归。[P0 十卡白板](docs/learning/42-surface-cards.md)另加 `AIOS_CARDS` 测试开关。`.\AIOS.cmd run-cards` 试用，`.\AIOS.cmd test-cards all` 验证双架构传输、卡片契约、Core 写入及固定十卡交互。不得将测试页面或阻塞开关加入日常入口。
+
+**个人对象服务。** [系统对象和授权边界](docs/system-objects.md)适用于基础和 Orbit 开发镜像。新增业务先定义受检的系统数据、操作和本机持久化，再按需要接入视图。Core 持有 SQLite 与计时截止点。新记录显式声明 `data`，HTML 只绑定稳定字段，重排、关闭和重启不产生业务写入。手输正文和清单文字不进云端摘要、视图源码或普通日志。用户明确要求时可用 `system.personal` 创建、追加和修改，删除需本机系统界面单独确认。Orbit 卡片用 `F3` 恢复最近关闭的已保存视图。分别运行 `.\AIOS.cmd test all`、`.\AIOS.cmd test-objects all` 和 `.\AIOS.cmd test-mcp all`，见[独立服务回归](docs/learning/46-personal-core.md)。
+
 **Windows Orbit** 与基础版分开构建。运行 `.\AIOS.cmd orbit-build all` 后，双击 `AIOS-Orbit.cmd` 或 `AIOS-Orbit-ARM64.cmd` 进入无模型的 W 模式，已配置 DeepSeek 的日常入口自动选 WA。用 `.\AIOS.cmd run --base --deepseek` 保留原基础盘的云端入口。各模式各架构单独保存对象盘，WebKit 只读卷不进入普通镜像。用 `.\AIOS.cmd orbit-release all` 进行离线交互、沙箱和媒体验收并打包。真实 HTTPS 单独用 `.\AIOS.cmd orbit-test-web all`，不读用户密钥。见[Windows 浏览器构建和调试](docs/learning/33-windows-cross.md#在-windows-使用-orbit)。
 
 **Windows 开发环境。** 在 Windows 上使用原生 QEMU，双击根目录的 `AIOS.cmd`。无需 WSL。首批虚拟机发行目标为 x86-64、ARM64，保留各自的对象盘。首次双击 `AIOS-DeepSeek.cmd` 由用户在本机配置 DeepSeek Flash，今后 `AIOS.cmd` 自动启用云端。未配置时或显式 `.\AIOS.cmd run` 均离线。验证只用临时盘和假凭据，禁止自动提问。`.\AIOS.cmd release all` 在临时盘验证两种架构后生成本地开发包。见[构建和调试](docs/learning/33-windows-cross.md)。下方 `ai.command` 和 UTM 约定继续适用于 Mac。Windows 的基础镜像验证不能替代 Mac 的 Orbit、WPE 和云端实测。
@@ -21,7 +25,7 @@ AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建�
 
 - **体素是最小逻辑布局单位（VU）。** 组件、间距和窗口外框按 VU 计数，物理像素映射交给本地显示与渲染层。VU 不规定方块外观、颗粒感、浮雕、聚散或三维空间。字形、照片、视频、曲线、精确输入和外部窗口内容保持各自需要的精度。v0.0.3 的方块特效仅是历史实验。详见[画布绘制粒度](docs/architecture.md#画布绘制粒度)。
 - **面向 AI 提供可组合的绘制能力。** 原生软件优先提供对象与能力，无需为每种任务预写整套页面。系统提供图元、按钮、开关等预制件、布局、图表、图解、交互演示和窗口。AI 动态组合，允许按用户意愿保存可复用的组合。为传统 Linux 图形程序预留独立表面与窗口管理边界。
-- **连续且可打断。** 保留鼠标、触摸、手写等精确操作。支持“展开这里”“回到刚才那张图”等指代。尊重只听、关闭、暂停、恢复和固定视图的选择。辅助内容默认不抢焦点、不挡工作区、不反复弹回。区分实测、推断、假设与教学示意。
+- **连续且可打断。** 保留鼠标、触摸、手写等精确操作。支持“展开这里”“回到刚才那张图”等指代。尊重只听、关闭、暂停和恢复。手动、固定和遮挡约束自动排版，用户明确选择后仍允许操作。辅助内容默认不抢焦点、不挡工作区、不反复弹回。区分实测、推断、假设与教学示意。
 
 ## 软件模型与第三方开发框架
 
@@ -66,10 +70,10 @@ AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建�
 
 - **独立实验 AIOS Orbit Canvas A** 使用 `make utm-canvas-a`、`make connect-canvas-a` 和 `python3 -B tools/utm-orbit.py WA --scene console 'ai orbit status'`，独立包 `out/AIOS-OrbitCanvasA.utm`。只在该机未创建或正常关机后打包。它在公开 WA 会话中启用 0.3 试验节点，几何由模型选择。地址框和各按钮完全在网页外框之外。验证时分开看节点框、按下与释放、actions、document、shown_document 和真实像素。重排不得再导航。使用 `make test-canvas-a`。见[真实 DeepSeek 与 UTM 记录](docs/learning/30-external-controls.md)。现阶段仍是单页 Orbit 适配器，不得报告为完整通用 A。
 
-**用户已确定使用 WPE WebKit，Orbit 是 AIOS 第一个系统自带 App。** 先读[总设计与三种接入验收](docs/orbit.md)、[App Surface](docs/app-surface.md)与[Web Runtime](docs/web-runtime.md)。用户已批准 O1 至 O4。**WPE 只承载系统自带 App 的浏览服务。** 不要求原生应用使用 HTML，不把网页当作 Canvas 协议，不向普通构建添加 WPE。先读[构建、调试与实测](docs/learning/26-orbit.md)。
+**用户已确定使用 WPE WebKit，Orbit 是 AIOS 第一个系统自带 App。** 先读[总设计与三种接入验收](docs/orbit.md)、[App Surface](docs/app-surface.md)与[Web Runtime](docs/web-runtime.md)。用户已批准 O1 至 O4。**网页浏览与离线 UI WebView 使用分离的 WPE 服务。** 不要求原生应用使用 HTML，不把网页当作 Canvas 协议，不向普通构建添加 WPE。先读[构建、调试与实测](docs/learning/26-orbit.md)。
 
 - `make orbit-build` 使用项目 Lima 中独立的 `orbit-build`，固定 WPE 2.54.5-1 和 ARM64 依赖。C 由独立客户端调用私有预绑定合成整窗，B 可安排预绑定组件，常规 A 可自由绑定公开端口并混用预制件。三者使用独立 UTM 包 `out/AIOS-Orbit{C,B,A}.utm` 和对象盘。区分静态系统、只读浏览卷、临时会话和云端推理。禁止用已有 Canvas 机试装。
-- 用户已要求实际公网浏览。用 `make utm-orbit-web` 构建 **AIOS Orbit Web**（W），独立包 `out/AIOS-OrbitWeb.utm`。W 沿用 C 的自主界面，仅一个控制台，不注入模型密钥。只允许用户主动发起的公开浏览，域名 HTTPS 443，临时单标签。WPE 保留私有网络和沙箱。UID 1003 代理检查 DNS 结果并连接同一公网 IPv4 地址，禁止扩大到内网、明文、任意端口或忽略 TLS 错误。收起可以继续运行，确认关闭才销毁会话。先读[学习记录 27](docs/learning/27-orbit-web.md)。
+- 用户已要求实际公网浏览。用 `make utm-orbit-web` 构建 **AIOS Orbit Web**（W），独立包 `out/AIOS-OrbitWeb.utm`。W 沿用 C 的自主界面，仅一个控制台，不注入模型密钥。只允许用户主动发起的公开浏览，域名 HTTPS 443，临时单标签。WPE 保留私有网络和沙箱。UID 1003 代理检查 DNS 结果并连接同一公网 IPv4 地址，禁止扩大到内网、明文、任意端口或忽略 TLS 错误。最小化保留会话。关闭直接销毁临时浏览会话。先读[学习记录 27](docs/learning/27-orbit-web.md)。
 - **用户已批准 A/B 接入公网浏览和真实 DeepSeek 验证。** 采用独立的 WA、WB 配置。UTM 名称为 AIOS Orbit Web A、AIOS Orbit Web B，包名分别为 `out/AIOS-OrbitWebA.utm`、`out/AIOS-OrbitWebB.utm`。用 `make utm-orbit ORBIT_MODE=WA` 更新已关机的对应包，`make connect-orbit ORBIT_MODE=WA` 只向选中实例的第二串口注入，WB 同理。首轮支持一起布局和导航，后续可仅重排或仅打开新站。只在首次与变更布局时安装控件，A 和 B 通过 `canvas_layout` 申请重排，B 不公开内部端口。见[实测与调试](docs/learning/28-orbit-public-bindings.md)。
 - WA/WB 在本机把识别出的地址换成本轮 targetA。明确要求打开具名官网时允许模型提出一个候选主页域名，不能用它替换字面地址。网页、截图、Cookie、手动草稿和历史不向推理端开放。Core 单独核发和消费本轮一次导航授权。安装 UI、重排、恢复或回执重放不能自行导航。检查 actions、document、shown_document 和真实像素。运行 `make test-orbit-intent`、`make test-orbit`、`make test-orbit-extra` 和 `make test-orbit-web`。授权的真实测试结束后 `ai off` 并确认凭据已清除。
 - 原配置 A/B/C 继续只允许隔离网络内的受控站点。禁止以关闭沙箱、加载宿主网页、离屏截图或脚本代写模型布局代替验收。`make test-orbit`、`make test-orbit-extra` 均不读取凭据。A/B 实测需取得真实推理授权，只向运行中的对应第二串口注入，结束后 `ai off`。
@@ -85,7 +89,7 @@ AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建�
 
 - Core 管理任务、上下文、对象、能力、权限与资源。模型提出操作请求，Core 负责校验、授权与执行。不得让模型直接执行任意命令。
 - L5 决定如何表达，L6 在本地校验场景、布局、渲染、处理交互并更新绑定。模型离线时，本地时钟、拖动、滚动与可用的本地绑定仍能运行。创建控件、收到点击和获得业务授权是三个不同步骤。界面内容和窗口表面本身不授予权限。
-- 用户已批准 [Canvas Protocol 0.1](docs/canvas-protocol.md) 的四项取舍。保留 `canvas.discover`、`canvas.inspect`、`canvas.apply` 三个入口，整数 VU 布局配合连续内容坐标，允许不抢焦点的主动辅助，优先实现原生窗口。外部表面、Wayland、XWayland 与实际 MCP 接入另行评估。已交付能力以[进度](docs/progress.md)为准。
+- 用户已批准 [Canvas Protocol 0.1](docs/canvas-protocol.md) 的四项取舍。保留 `canvas.discover`、`canvas.inspect`、`canvas.apply` 三个入口，整数 VU 布局配合连续内容坐标，允许不抢焦点的主动辅助，优先实现原生窗口。Wayland、XWayland 与外部 MCP 服务另行评估。已交付能力以[进度](docs/progress.md)为准。
 - 图形交付必须在 UTM 中的 AIOS 来宾原生运行。宿主浏览器预览不能作为系统验收。
 - 需要推理时统一通过 `IInferenceBackend`。初期只实现兼容 OpenAI API 的 `CloudAPIBackend`，模型、Endpoint 和凭据可配置。支持流式响应、工具调用、结构化输出、取消、超时和错误处理。保留本地、远程和硬件加速扩展，上层不依赖厂商 SDK。
 - 只向云端发送当前任务必需且获准的数据。API Key 仅在运行时注入，不进入源码、镜像、Git、日志和示例。
@@ -93,16 +97,17 @@ AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建�
 ## 画布工作区与系统浮层
 
 - 原生 Cloud、Canvas 0.2 和 Orbit 共享 [workspace.hpp](src/workspace.hpp)。以 160 × 100 VU 为缩放基准，按实际显示比例扩展到 W × H。顶部 6 VU 横跨全屏，空白处不绑定操作。品牌、上下文与布局操作、状态、日期或模型、帮助、电源和收起的 Orbit 恢复入口都放在这一行。工作区横向 [0, W)，纵向 [6, H)，拖动可贴边，内部保持 3 VU 网格相位。历史 0.1 工作台独立保留。
-- 普通对象悬停或选中时显示关闭按钮。应用窗口常显关闭和最小化。Orbit 确认关闭后结束会话，原位保留可拖动空地址框。新会话沿用控件布局，未绑定时使用日常版。见[全屏白板与窗口交互](docs/learning/36-workspace.md)。
+- 普通对象悬停或选中时显示关闭按钮。应用窗口常显关闭和最小化。Orbit 标题栏 × 和模型发起的合法关闭都[直接结束会话](docs/learning/40-board-motion.md)，不弹确认框。清除浏览历史和未提交输入，原位保留可拖动的空地址框。最小化保留会话。新会话沿用控件布局，未绑定时使用日常版。见[全屏白板与窗口交互](docs/learning/36-workspace.md)。
+- [白板动效](docs/learning/40-board-motion.md)由合成器统一处理。创建、关闭和恢复跟随对象左上方的网格点。更新内容、拖动和每秒刷新不触发入场。过渡像素不发布模型回执和命中图。用 `make test-board-motion` 或 Windows 原生 Zig 跑宿主断言，并用 `tools/cross/motion_test.py` 在临时来宾采样。
 - 输入球收起时圆心 (⌊W/2⌋, H−5)，半径 3 VU。直接与下层画面混合。输入框、短回答和展开面板按需悬浮。不能给底部预扣整行或触发 App 改尺寸。优先把关键控件放在球外，允许视图铺到下沿。按显示顺序反向命中，圆角外和透明处交回下层，确认对话框仍独占输入。
 - 修改几何时核对模型提示、上下文、发现与校验、预算、吸附、实际像素、命中、结果核验及表面最大化。用 [独立 UTM 预览与回归](docs/learning/29-canvas-overlay.md) 验证，不复用用户的运行会话和对象盘。
 
 ## 已批准 · 上下文与动态重排
 
-**用户已批准 C1 至 C4，v0.0.6 自适应会话已接入首版。** 先读[运行方式与验收边界](docs/learning/25-context-planning.md)和[四项选择及东京案例](docs/canvas-planning.md)。只有已经接入的本地机制和[运行契约](docs/canvas-0.2-runtime.md)可作为现有接口。未增加 MCP 客户端或服务端，仍经统一后端和模型工具调用。
+**用户已批准 C1 至 C4，v0.0.6 自适应会话已接入首版。** 先读[运行方式与验收边界](docs/learning/25-context-planning.md)和[四项选择及东京案例](docs/canvas-planning.md)。只有已经接入的本地机制和[运行契约](docs/canvas-0.2-runtime.md)可作为现有接口。当前默认入口已接入[进程内 MCP](docs/learning/37-mcp.md)。系统和应用工具通过统一目录进入模型请求，保持 Canvas 的写帧核验、授权和拒绝后原范围修复。新增能力要检查实际目录、参数、撤权和失效，运行 `make test-mcp` 或 Windows 来宾测试 `.\AIOS.cmd test-mcp all`。[窗口关闭回归](docs/learning/38-selective-close.md)同时检查连续读取、点击待答提示、核验后重写和重复提问。`aios.canvas_policy=staged` 仅供旧分阶段回归，不代表默认入口的验收。
 
 - C1　[Context Engine 0.1](docs/context-engine.md) 承担 L4 逻辑职责，首版由来宾图形进程的会话实例持有。每次生成前重新核对用途、目标、授权和整条消息链。K 或串口控制新增摘要的共享，默认关闭。任务、事件和偏好仅在内存中。原有普通问答历史与显式工具授权分开。区分本机读取、本地推理、外发、视图重排与业务执行。上下文变化不会自动触发推理。
-- C2　[Layout Engine 0.2](docs/canvas-planning.md#动态重排) 分开计算连续空位与资源预算。默认额外辅助合计不超过三分之一，直接回应当前需求时最多半区。优先原位，保护固定、手动摆放、焦点和输入。最多自动挪动一个获准的同任务辅助根，位移合计不超过 12 VU。其他任务须通过 G 预览并确认。整批提交，撤销遇到后续变化时整批拒绝。
+- C2　[Layout Engine 0.2](docs/canvas-planning.md#动态重排) 分开计算连续空位与资源预算。默认额外辅助合计不超过三分之一，直接回应当前需求时最多半区。自动排版优先原位，保留固定、手动摆放、焦点和输入。最多自动挪动一个获准的同任务辅助根，位移合计不超过 12 VU。其他任务须通过 G 预览并确认。整批提交，撤销遇到后续变化时整批拒绝。
 - C3　[Presentation Planning](docs/canvas-planning.md#呈现计划) 由 L5 确定目标、锚点、关系和降级方式。L6 保有测量、碰撞、试绘、写帧和输入权。继续允许自由组合原子图元和 Prefab，不能用预写整卡代替模型决策。
 - C4　[Result Verification](docs/result-verification.md) 按目标分别核对工具回执、提交、可见帧、命中及业务结果。东京案例中 `last_commits=0`，模型仍声称地图已显示。旧帧修订相等、模型自述和 HTTP 200 均不足以证明完成。不得借恢复重放成功操作。
 - 自适应会话先对整批函数名核对当轮实际开放的工具，再派发。完全相同的问题满足原目标、场景和输入未改变等复用条件时，在本机重查帧和命中，不能重新申请绘制。原问题复用与主动刷新、显式编辑、补充另一份内容分别处理。用户确认的预览另记实际回执。
@@ -140,13 +145,13 @@ v0.0.1 First Boot 只覆盖阶段 0 和 1。macOS 主机上使用隔离 Linux �
 
 项目所说的“原子绘制操作”指点、线、圆、矩形、文字等图元。区分基础图元、可组合的交互预制件、完整卡片预设与场景树操作。说明能力时分别核对光栅器、运行时和模型入口。v0.0.5 的模型可组合文字、水平分隔线与容器，独立按钮、开关及通用几何图元尚未开放。见[逐项清单](docs/canvas-protocol.md#哪些图元和预制件可以直接组合)。
 
-**主动使用原生交互。** 用户说展示、比较、分步理解、排查或推演时，优先用合适的原生交互配合简短结论，无需用户点名 UI 或工具。只查事实可以直接回答。尊重仅文字、关闭、取消、固定和遮挡保护。Cloud 不保留左下角快捷按钮、演示入口或演示数据工具。旧相机实验仅限独立的历史工作台。时钟与通用选项卡由本地绑定和响应。查阅[可用原子操作](docs/canvas-protocol.md#当前已实现的-ui-原子操作)与[验证方法](docs/learning/18-proactive-canvas.md)。验收要用没有指定工具名的自然问题，分别查模型提交、实际像素和操作结果。
+**主动使用原生交互。** 用户说展示、比较、分步理解、排查或推演时，优先用合适的原生交互配合简短结论，无需用户点名 UI 或工具。只查事实可以直接回答。尊重仅文字、关闭、取消和撤权。按[窗口操作](docs/learning/39-window-actions.md)区分自动排版和指定操作，固定、手动、遮挡及创建来源不能一律禁用操作。Cloud 不保留左下角快捷按钮、演示入口或演示数据工具。旧相机实验仅限独立的历史工作台。时钟与通用选项卡由本地绑定和响应。查阅[可用原子操作](docs/canvas-protocol.md#当前已实现的-ui-原子操作)与[验证方法](docs/learning/18-proactive-canvas.md)。验收要用没有指定工具名的自然问题，分别查模型提交、实际像素和操作结果。
 
 阶段 3.1 至 3.3 使用 **AIOS Cloud**。`make canvas` 只用于已经停止的 `out/AIOS-Cloud.utm`。更新保留配置、UUID 和 `Data/objects.img`，命令行联网机使用独立的 `out/state/cloud.img`。不得覆盖 v0.0.1 至 v0.0.4 的任何虚拟机或数据盘。普通 `make run` 仍为隔离串口机。
 
 - 画布先留白，提问入口是底部小球。点按或 `/` 进入英文输入，按字形宽度扩展，发送或取消后收起。中文从第一串口 `ask` 输入。回答先在小球旁预览，主动展开才占用画布。保留 3 VU 网格吸附、精确字形和点击。UTM 的 USB 枚举顺序不固定，必须按 evdev 能力在降权前打开设备。
 - 联网不自动启用推理。历史工具 `make connect` 会向运行中的 AIOS Cloud经独立第二串口加载凭据并开启云端。命令行和终端的行为见 [README](README.md)。禁止打印、复制入仓、提交或打包用户密钥、文本剪辑或内存快照。测试默认用假数据。只有已授权的实际调用才运行 `make test-live`，它可能计费。
-- 推理仅经 `IInferenceBackend`。工具申请必须在本地校验，模型只能获取允许的有限信息和操作未受保护的视图。保持会话、授权与后端隔离。`ai off` 撤销、取消并在工作线程退出后清密钥。运行状态、近期历史和偏好由本机统一管理的方向见[待评审提案](docs/context-broker.md)，不能将提案描述为已实现的长期记忆。
+- 推理仅经 `IInferenceBackend`。工具申请必须在本地校验，模型按当前授权获取白板清单和操作目录。窗口操作与读取应用私有数据、触发业务操作分别核验。保持会话、授权与后端隔离。`ai off` 撤销、取消并在工作线程退出后清密钥。运行状态、近期历史和偏好由本机统一管理的方向见[待评审提案](docs/context-broker.md)，不能将提案描述为已实现的长期记忆。
 - 每次更新跑 `make test`、`make test-render`、`make test-protocol`、`make test-cloud`，区分模拟 HTTPS、`make test-online` 无密钥探测、真实推理和 UTM 窗口交互。学习记录从[网络](docs/learning/14-network.md)到[小球与会话](docs/learning/17-ai-shell.md)。
 
 ## v0.0.4 Canvas Protocol 0.1 历史基线

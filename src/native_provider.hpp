@@ -13,6 +13,12 @@ struct Provider {
     virtual bool discover() const=0;
     virtual bool available() const=0;
     virtual bool prefabOnly() const=0;
+    // Discovery must not consume a grant, create a session or perform I/O on a page.
+    virtual nlohmann::json mcpTools() const{return nlohmann::json::array();}
+    virtual std::string mcpLayoutGuide() const{return {};}
+    virtual nlohmann::json mcpCall(const std::string&,const nlohmann::json&){
+        return {{"status","rejected"},{"error","unknown_tool"}};
+    }
     virtual std::string parameters() const=0;
     virtual std::string contract()=0;
     virtual std::string apply(const std::string&,nlohmann::json& diagnostic)=0;

@@ -1,0 +1,596 @@
+[
+  {
+    "function": {
+      "description": "One instant in multiple cities, UTC, local date, ISO weekday (Mon=1), month length and first weekday. Ask which fold for ambiguous local times. Never shift a missing time.",
+      "name": "system_clock",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "Local YYYY-MM-DDTHH:MM[:SS]. Omit for now.",
+            "type": "string"
+          },
+          "fold": {
+            "enum": [
+              "earlier",
+              "later"
+            ],
+            "type": "string"
+          },
+          "zone": {
+            "description": "IANA name. Default Asia/Tokyo.",
+            "type": "string"
+          },
+          "zones": {
+            "items": {
+              "description": "IANA name. Default Asia/Tokyo.",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "List events, scheduled reminders and enabled alarms in a date range, or mode=due for undismissed alerts including missed offline ones (omit date and days). Same-turn object_ref and field for updates. For availability use mode=busy, only merged event intervals [start,end) clipped to the range, with UTC equivalents. No titles or references. Use next_offset for more. For month overview choose mode=month with any date in it, no days or offset. Returns first date, ISO weekday (Mon=1), today and daily counts of events, pending reminders and enabled alarms without names or references. Query calendar for a day's details.",
+      "name": "system_agenda",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "description": "Starting YYYY-MM-DD, or 'recent' for that day from the last single-day lookup or saved schedule (source zone unless zone given). Omit only for today or mode=due.",
+            "type": "string"
+          },
+          "days": {
+            "maximum": 42,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "calendar",
+              "due",
+              "busy",
+              "month"
+            ],
+            "type": "string"
+          },
+          "offset": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "zone": {
+            "description": "IANA name. Default Asia/Tokyo.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Evaluate arithmetic + - * / ^ ( ) postfix %, pi, e, sqrt, abs, ln, log10 written log, round, floor, ceil, exp, sin/cos/tan in radians. Optional from AND to for conversion.",
+      "name": "system_calculate",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "expression": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "from": {
+            "enum": [
+              "mm",
+              "cm",
+              "m",
+              "km",
+              "in",
+              "ft",
+              "yd",
+              "mi",
+              "mm2",
+              "cm2",
+              "m2",
+              "ha",
+              "km2",
+              "ft2",
+              "acre",
+              "mg",
+              "g",
+              "kg",
+              "t",
+              "oz",
+              "lb",
+              "mL",
+              "L",
+              "m3",
+              "gal_us",
+              "cup_us",
+              "tsp_us",
+              "tbsp_us",
+              "ms",
+              "s",
+              "min",
+              "h",
+              "day",
+              "C",
+              "F",
+              "K",
+              "m/s",
+              "km/h",
+              "mph",
+              "kn",
+              "B",
+              "kB",
+              "MB",
+              "GB",
+              "TB",
+              "KiB",
+              "MiB",
+              "GiB",
+              "TiB",
+              "J",
+              "kJ",
+              "kcal",
+              "Wh",
+              "kWh",
+              "Pa",
+              "kPa",
+              "bar",
+              "atm",
+              "rad",
+              "deg"
+            ],
+            "type": "string"
+          },
+          "to": {
+            "enum": [
+              "mm",
+              "cm",
+              "m",
+              "km",
+              "in",
+              "ft",
+              "yd",
+              "mi",
+              "mm2",
+              "cm2",
+              "m2",
+              "ha",
+              "km2",
+              "ft2",
+              "acre",
+              "mg",
+              "g",
+              "kg",
+              "t",
+              "oz",
+              "lb",
+              "mL",
+              "L",
+              "m3",
+              "gal_us",
+              "cup_us",
+              "tsp_us",
+              "tbsp_us",
+              "ms",
+              "s",
+              "min",
+              "h",
+              "day",
+              "C",
+              "F",
+              "K",
+              "m/s",
+              "km/h",
+              "mph",
+              "kn",
+              "B",
+              "kB",
+              "MB",
+              "GB",
+              "TB",
+              "KiB",
+              "MiB",
+              "GiB",
+              "TiB",
+              "J",
+              "kJ",
+              "kcal",
+              "Wh",
+              "kWh",
+              "Pa",
+              "kPa",
+              "bar",
+              "atm",
+              "rad",
+              "deg"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "expression"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Read AIOS guest architecture, kernel, CPU count, cpu_percent over sample_ms when available, RAM, data volume, uptime and load averages. No host or individual process data.",
+      "name": "system_device",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "List local persistent objects including hidden ones by kind, title query and offset. Returns title, object_ref, view availability, typed field IDs and state. state.check_order is saved item order. memos contains IDs only. No private text. Use next_offset when needed.",
+      "name": "system_objects_list",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "memo",
+              "check",
+              "timer",
+              "counter",
+              "event",
+              "reminder",
+              "alarm",
+              "stopwatch",
+              "contact",
+              "journal",
+              "document",
+              "calculator"
+            ],
+            "type": "string"
+          },
+          "offset": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Literal title substring, max 96 UTF-8 bytes.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "One explicit user instruction, one operation, no batching with other calls. For a new background record use create with title and data. To extend an existing record use add with object_ref and data. Either may use kind, field and value instead of data for one new field. To edit use exactly action, object_ref, field, and (when required) value. No title, kind or data. value for memo/journal/document.set or append is text, check.set/reminder.set (done)/alarm.set (enabled) boolean, check.rename one line, timer.set seconds 1..86400 (starts), calculator.set expression string. *.update takes a partial object of the same type. Repeating reminder.set true completes only the earliest pending occurrence (current=true in agenda), false undoes the latest completion. Never use done on a recurring series. notice.dismiss or notice.snooze (9 minutes) takes exact fire_ms as value. Neither completes the reminder. No value on other actions. request_delete takes only object_ref. Deletion always requires separate human confirmation. open takes only object_ref and restores a saved view. For a NEW visible record prefer a single canvas_web_apply create with data and bound controls, not two calls.",
+      "name": "system_object_apply",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "add",
+              "request_delete",
+              "memo.set",
+              "memo.append",
+              "check.set",
+              "check.rename",
+              "timer.set",
+              "timer.start",
+              "timer.pause",
+              "timer.reset",
+              "counter.increment",
+              "counter.decrement",
+              "counter.reset",
+              "event.update",
+              "reminder.update",
+              "reminder.set",
+              "alarm.update",
+              "alarm.set",
+              "stopwatch.start",
+              "stopwatch.pause",
+              "stopwatch.reset",
+              "stopwatch.lap",
+              "contact.update",
+              "journal.set",
+              "journal.append",
+              "document.set",
+              "document.append",
+              "calculator.set",
+              "notice.dismiss",
+              "notice.snooze",
+              "open"
+            ],
+            "type": "string"
+          },
+          "background_only": {
+            "description": "Only with create. Set true when the user explicitly wants background storage without a view.",
+            "type": "boolean"
+          },
+          "data": {
+            "description": "New system fields in saved order. Each has unique id, kind and value. memo: body string (max 4096 UTF-8 bytes, 4 memos), check: one-line label string (max 512 bytes), timer: integer seconds (1..86400, starts), counter: integer (-999999..999999). event: {start,end,all_day?,lead_minutes?} end exclusive, lead -1 off. reminder: {at?,done?,label?}, untimed allowed. Date-only at is quiet. alarm: {at,enabled?}. All three accept label, zone (IANA, default Asia/Tokyo), fold for ambiguous times. Include each item's label for display. For a single new schedule, an omitted label defaults to the title. All three can repeat (requires a date) with optional inclusive until date. Local YYYY-MM-DDTHH:MM[:SS] without offset. Dates including all_day use YYYY-MM-DD (1971..2099). stopwatch: boolean running. contact: {name?,phone?,email?,organization?,address?,birthday?}. journal: {date,body}. document: plain string. Body max 4096 bytes. calculator: expression string or empty.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "checked": {
+                  "description": "Only for check. Default false.",
+                  "type": "boolean"
+                },
+                "id": {
+                  "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "memo",
+                    "check",
+                    "timer",
+                    "counter",
+                    "event",
+                    "reminder",
+                    "alarm",
+                    "stopwatch",
+                    "contact",
+                    "journal",
+                    "document",
+                    "calculator"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "address": {
+                          "type": "string"
+                        },
+                        "all_day": {
+                          "type": "boolean"
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "birthday": {
+                          "type": "string"
+                        },
+                        "body": {
+                          "type": "string"
+                        },
+                        "date": {
+                          "type": "string"
+                        },
+                        "done": {
+                          "type": "boolean"
+                        },
+                        "email": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "end": {
+                          "type": "string"
+                        },
+                        "fold": {
+                          "enum": [
+                            "earlier",
+                            "later"
+                          ],
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "lead_minutes": {
+                          "maximum": 10080,
+                          "minimum": -1,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "organization": {
+                          "type": "string"
+                        },
+                        "phone": {
+                          "type": "string"
+                        },
+                        "repeat": {
+                          "enum": [
+                            "once",
+                            "daily",
+                            "weekdays",
+                            "weekly",
+                            "monthly",
+                            "yearly"
+                          ],
+                          "type": "string"
+                        },
+                        "start": {
+                          "type": "string"
+                        },
+                        "until": {
+                          "type": "string"
+                        },
+                        "zone": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "value"
+              ],
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "field": {
+            "description": "Required on updates. Copy the saved ID from the state map or item.field, never the kind.",
+            "pattern": "^[A-Za-z0-9_-]{1,32}$",
+            "type": "string"
+          },
+          "kind": {
+            "description": "For single-field create or add. Omit on edits.",
+            "enum": [
+              "memo",
+              "check",
+              "timer",
+              "counter",
+              "event",
+              "reminder",
+              "alarm",
+              "stopwatch",
+              "contact",
+              "journal",
+              "document",
+              "calculator"
+            ],
+            "type": "string"
+          },
+          "object_ref": {
+            "description": "Exact object_ref from system_objects_list or system_agenda this turn.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Only for create. A short, recognizable title (96 UTF-8 bytes).",
+            "type": "string"
+          },
+          "value": {
+            "description": "For *.update put only changed properties inside this object.",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "type": "string"
+                  },
+                  "all_day": {
+                    "type": "boolean"
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "birthday": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "date": {
+                    "type": "string"
+                  },
+                  "done": {
+                    "type": "boolean"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "end": {
+                    "type": "string"
+                  },
+                  "fold": {
+                    "enum": [
+                      "earlier",
+                      "later"
+                    ],
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "lead_minutes": {
+                    "maximum": 10080,
+                    "minimum": -1,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "organization": {
+                    "type": "string"
+                  },
+                  "phone": {
+                    "type": "string"
+                  },
+                  "repeat": {
+                    "enum": [
+                      "once",
+                      "daily",
+                      "weekdays",
+                      "weekly",
+                      "monthly",
+                      "yearly"
+                    ],
+                    "type": "string"
+                  },
+                  "start": {
+                    "type": "string"
+                  },
+                  "until": {
+                    "type": "string"
+                  },
+                  "zone": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  }
+]

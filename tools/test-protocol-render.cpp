@@ -172,7 +172,11 @@ static void checkOverlay(int w,int h) {
     assert(at(91,95).action=="send");
     ui.typing=false;ui.working=true;
     ui.draw();
-    assert(at(80,95).action=="stop"&&at(95,95).action=="read");
+    // The preview avoids the card ending at 98 VU. Its former position
+    // remains a drag target and the actual preview must own the read hit.
+    const auto slot=ui.answerPreview();
+    assert(slot.x==98&&at(80,95).action=="stop"&&at(95,95).action=="drag");
+    assert(at(slot.x+slot.w/2,slot.y+slot.h/2).action=="read");
     ui.previewDrag(ui.model.view.root.children.front().id,0,-10000);
     assert(ui.drag.owner&&ui.drag.target.y==ws::top);
     ui.previewDrag(ui.drag.owner,0,10000);
