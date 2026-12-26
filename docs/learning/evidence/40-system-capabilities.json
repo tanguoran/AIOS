@@ -1,0 +1,1281 @@
+{
+  "app.orbit": [
+    {
+      "scope": "literal",
+      "tools": [
+        {
+          "annotations": {
+            "readOnlyHint": false
+          },
+          "description": "Begin an authorized navigation plan only for the user-requested redacted targetA.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {},
+            "type": "object"
+          },
+          "name": "orbit_open"
+        }
+      ]
+    },
+    {
+      "scope": "homepage",
+      "tools": [
+        {
+          "annotations": {
+            "readOnlyHint": false
+          },
+          "description": "Begin a navigation plan only for a user-requested homepage. Use exact site name in user text and an official ASCII hostname without scheme or path. If unsure, ask.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "hostname": {
+                "type": "string"
+              },
+              "site": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "site",
+              "hostname"
+            ],
+            "type": "object"
+          },
+          "name": "orbit_open"
+        }
+      ]
+    }
+  ],
+  "protocolVersion": "2025-11-25",
+  "system.canvas": {
+    "empty": {
+      "inspected": false,
+      "tools": [
+        {
+          "annotations": {
+            "readOnlyHint": true
+          },
+          "description": "Get drawable types, styles, VU workspace, limits and revisions.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {},
+            "type": "object"
+          },
+          "name": "canvas_discover"
+        },
+        {
+          "annotations": {
+            "readOnlyHint": true
+          },
+          "description": "Read live revisions, editable node aliases and layout capacity. Optional draft measures one proposed root. Call before canvas_apply. For edits set plan.targets to current board window refs, relation=update. For a running clock set plan.goal=live_time. No write.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "draft": {
+                "additionalProperties": false,
+                "properties": {
+                  "bindings": {
+                    "type": "object"
+                  },
+                  "children": {
+                    "items": {
+                      "description": "Same node schema, depth <=4. Each text is a single line of at most 160 UTF-8 bytes. Use separate text nodes for paragraphs.",
+                      "type": "object"
+                    },
+                    "maxItems": 24,
+                    "type": "array"
+                  },
+                  "events": {
+                    "type": "object"
+                  },
+                  "gap": {
+                    "maximum": 8,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "h": {
+                    "maximum": 94,
+                    "minimum": -1,
+                    "type": "integer"
+                  },
+                  "marks": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "maxItems": 128,
+                    "type": "array"
+                  },
+                  "max": {
+                    "type": "number"
+                  },
+                  "min": {
+                    "type": "number"
+                  },
+                  "name": {
+                    "pattern": "^[A-Za-z0-9_-]{1,24}$",
+                    "type": "string"
+                  },
+                  "pad": {
+                    "maximum": 8,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "props": {
+                    "type": "object"
+                  },
+                  "ref": {
+                    "type": "string"
+                  },
+                  "slots": {
+                    "type": "object"
+                  },
+                  "state": {
+                    "type": "object"
+                  },
+                  "step": {
+                    "type": "number"
+                  },
+                  "style": {
+                    "enum": [
+                      "heading",
+                      "headline",
+                      "label",
+                      "note",
+                      "strong",
+                      "subtle",
+                      "value",
+                      "result",
+                      "primary"
+                    ],
+                    "type": "string"
+                  },
+                  "text": {
+                    "description": "One plain UTF-8 line, <=160 bytes.",
+                    "maxLength": 160,
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "column",
+                      "row",
+                      "window",
+                      "group",
+                      "text",
+                      "title",
+                      "label",
+                      "rule",
+                      "graphic",
+                      "button",
+                      "switch",
+                      "slider",
+                      "prefab"
+                    ],
+                    "type": "string"
+                  },
+                  "w": {
+                    "maximum": 160,
+                    "minimum": -1,
+                    "type": "integer"
+                  },
+                  "x": {
+                    "maximum": 159,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "y": {
+                    "maximum": 99,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              "plan": {
+                "additionalProperties": false,
+                "properties": {
+                  "goal": {
+                    "enum": [
+                      "default",
+                      "live_time",
+                      "digital_clock",
+                      "analog_clock",
+                      "graphic",
+                      "control",
+                      "effect",
+                      "schematic",
+                      "marker",
+                      "red_marker"
+                    ],
+                    "type": "string"
+                  },
+                  "new_view": {
+                    "type": "boolean"
+                  },
+                  "relation": {
+                    "enum": [
+                      "independent",
+                      "nearby",
+                      "steps",
+                      "compare",
+                      "update"
+                    ],
+                    "type": "string"
+                  },
+                  "sizing": {
+                    "enum": [
+                      "fit",
+                      "exact"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "name": "canvas_inspect"
+        }
+      ]
+    },
+    "inspected_with_orbit_A": {
+      "app": {
+        "actions": [
+          "close",
+          "minimize",
+          "maximize",
+          "move",
+          "resize"
+        ],
+        "bounds": [
+          2,
+          12,
+          117,
+          72
+        ],
+        "dismissible": true,
+        "ref": "w7_1",
+        "role": "browser",
+        "state": "visible",
+        "title": "Orbit"
+      },
+      "inspected": true,
+      "refs": [
+        "d1_1_1",
+        "d1_1_2"
+      ],
+      "tools": [
+        {
+          "annotations": {
+            "readOnlyHint": true
+          },
+          "description": "Get drawable types, styles, VU workspace, limits and revisions.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {},
+            "type": "object"
+          },
+          "name": "canvas_discover"
+        },
+        {
+          "annotations": {
+            "readOnlyHint": true
+          },
+          "description": "Read live revisions, editable node aliases and layout capacity. Optional draft measures one proposed root. Call before canvas_apply. For edits set plan.targets to current board window refs, relation=update. For a running clock set plan.goal=live_time. No write.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "draft": {
+                "additionalProperties": false,
+                "properties": {
+                  "bindings": {
+                    "type": "object"
+                  },
+                  "children": {
+                    "items": {
+                      "description": "Same node schema, depth <=4. Each text is a single line of at most 160 UTF-8 bytes. Use separate text nodes for paragraphs.",
+                      "type": "object"
+                    },
+                    "maxItems": 24,
+                    "type": "array"
+                  },
+                  "events": {
+                    "type": "object"
+                  },
+                  "gap": {
+                    "maximum": 8,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "h": {
+                    "maximum": 94,
+                    "minimum": -1,
+                    "type": "integer"
+                  },
+                  "marks": {
+                    "items": {
+                      "type": "object"
+                    },
+                    "maxItems": 128,
+                    "type": "array"
+                  },
+                  "max": {
+                    "type": "number"
+                  },
+                  "min": {
+                    "type": "number"
+                  },
+                  "name": {
+                    "pattern": "^[A-Za-z0-9_-]{1,24}$",
+                    "type": "string"
+                  },
+                  "pad": {
+                    "maximum": 8,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "props": {
+                    "type": "object"
+                  },
+                  "ref": {
+                    "type": "string"
+                  },
+                  "slots": {
+                    "type": "object"
+                  },
+                  "state": {
+                    "type": "object"
+                  },
+                  "step": {
+                    "type": "number"
+                  },
+                  "style": {
+                    "enum": [
+                      "heading",
+                      "headline",
+                      "label",
+                      "note",
+                      "strong",
+                      "subtle",
+                      "value",
+                      "result",
+                      "primary"
+                    ],
+                    "type": "string"
+                  },
+                  "text": {
+                    "description": "One plain UTF-8 line, <=160 bytes.",
+                    "maxLength": 160,
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "column",
+                      "row",
+                      "window",
+                      "group",
+                      "text",
+                      "title",
+                      "label",
+                      "rule",
+                      "graphic",
+                      "button",
+                      "switch",
+                      "slider",
+                      "prefab"
+                    ],
+                    "type": "string"
+                  },
+                  "w": {
+                    "maximum": 160,
+                    "minimum": -1,
+                    "type": "integer"
+                  },
+                  "x": {
+                    "maximum": 159,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "y": {
+                    "maximum": 99,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              "plan": {
+                "additionalProperties": false,
+                "properties": {
+                  "goal": {
+                    "enum": [
+                      "default",
+                      "live_time",
+                      "digital_clock",
+                      "analog_clock",
+                      "graphic",
+                      "control",
+                      "effect",
+                      "schematic",
+                      "marker",
+                      "red_marker"
+                    ],
+                    "type": "string"
+                  },
+                  "new_view": {
+                    "type": "boolean"
+                  },
+                  "relation": {
+                    "enum": [
+                      "independent",
+                      "nearby",
+                      "steps",
+                      "compare",
+                      "update"
+                    ],
+                    "type": "string"
+                  },
+                  "sizing": {
+                    "enum": [
+                      "fit",
+                      "exact"
+                    ],
+                    "type": "string"
+                  },
+                  "targets": {
+                    "items": {
+                      "enum": [
+                        "d1_1_1",
+                        "d1_1_2"
+                      ],
+                      "type": "string"
+                    },
+                    "maxItems": 2,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "name": "canvas_inspect"
+        },
+        {
+          "annotations": {
+            "readOnlyHint": false
+          },
+          "description": "Compose using only 0.2 ops, graphic marks, local controls and optional definitions. Use all three revisions.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "base_rev": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "catalog_rev": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "definitions": {
+                "items": {
+                  "type": "object"
+                },
+                "maxItems": 2,
+                "type": "array"
+              },
+              "ops": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "binding": {},
+                    "kind": {
+                      "enum": [
+                        "create",
+                        "patch",
+                        "move",
+                        "remove",
+                        "bind",
+                        "unbind"
+                      ],
+                      "type": "string"
+                    },
+                    "node": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "bindings": {
+                          "type": "object"
+                        },
+                        "children": {
+                          "items": {
+                            "description": "Same node schema, depth <=4. Each text is a single line of at most 160 UTF-8 bytes. Use separate text nodes for paragraphs.",
+                            "type": "object"
+                          },
+                          "maxItems": 24,
+                          "type": "array"
+                        },
+                        "events": {
+                          "type": "object"
+                        },
+                        "gap": {
+                          "maximum": 8,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "h": {
+                          "maximum": 94,
+                          "minimum": -1,
+                          "type": "integer"
+                        },
+                        "marks": {
+                          "items": {
+                            "type": "object"
+                          },
+                          "maxItems": 128,
+                          "type": "array"
+                        },
+                        "max": {
+                          "type": "number"
+                        },
+                        "min": {
+                          "type": "number"
+                        },
+                        "name": {
+                          "pattern": "^[A-Za-z0-9_-]{1,24}$",
+                          "type": "string"
+                        },
+                        "pad": {
+                          "maximum": 8,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "props": {
+                          "type": "object"
+                        },
+                        "ref": {
+                          "type": "string"
+                        },
+                        "slots": {
+                          "type": "object"
+                        },
+                        "state": {
+                          "type": "object"
+                        },
+                        "step": {
+                          "type": "number"
+                        },
+                        "style": {
+                          "enum": [
+                            "heading",
+                            "headline",
+                            "label",
+                            "note",
+                            "strong",
+                            "subtle",
+                            "value",
+                            "result",
+                            "primary"
+                          ],
+                          "type": "string"
+                        },
+                        "text": {
+                          "description": "One plain UTF-8 line, <=160 bytes.",
+                          "maxLength": 160,
+                          "type": "string"
+                        },
+                        "type": {
+                          "enum": [
+                            "column",
+                            "row",
+                            "window",
+                            "group",
+                            "text",
+                            "title",
+                            "label",
+                            "rule",
+                            "graphic",
+                            "button",
+                            "switch",
+                            "slider",
+                            "prefab"
+                          ],
+                          "type": "string"
+                        },
+                        "w": {
+                          "maximum": 160,
+                          "minimum": -1,
+                          "type": "integer"
+                        },
+                        "x": {
+                          "maximum": 159,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "y": {
+                          "maximum": 99,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    "parent": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "port": {
+                      "type": "string"
+                    },
+                    "set": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "h": {
+                          "maximum": 94,
+                          "minimum": -1,
+                          "type": "integer"
+                        },
+                        "marks": {
+                          "items": {
+                            "type": "object"
+                          },
+                          "maxItems": 128,
+                          "type": "array"
+                        },
+                        "style": {
+                          "enum": [
+                            "heading",
+                            "headline",
+                            "label",
+                            "note",
+                            "strong",
+                            "subtle",
+                            "value",
+                            "result"
+                          ],
+                          "type": "string"
+                        },
+                        "text": {
+                          "description": "One plain UTF-8 line, <=160 bytes.",
+                          "maxLength": 160,
+                          "type": "string"
+                        },
+                        "w": {
+                          "maximum": 160,
+                          "minimum": -1,
+                          "type": "integer"
+                        },
+                        "x": {
+                          "maximum": 159,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "y": {
+                          "maximum": 99,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "target": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "x": {
+                      "maximum": 159,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "y": {
+                      "maximum": 99,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 8,
+                "minItems": 1,
+                "type": "array"
+              },
+              "placement": {
+                "enum": [
+                  "slot1",
+                  "slot2",
+                  "slot3"
+                ],
+                "type": "string"
+              },
+              "relation": {
+                "enum": [
+                  "independent",
+                  "nearby",
+                  "steps",
+                  "compare",
+                  "update"
+                ],
+                "type": "string"
+              },
+              "requires": {
+                "items": {
+                  "enum": [
+                    "graphics",
+                    "controls",
+                    "bindings",
+                    "local_events",
+                    "prefab",
+                    "transient_defs",
+                    "content_fit",
+                    "local_proof",
+                    "series",
+                    "relative_layout",
+                    "local_reflow",
+                    "batch_create"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "series": {
+                "additionalProperties": false,
+                "properties": {
+                  "axis": {
+                    "enum": [
+                      "w",
+                      "h"
+                    ],
+                    "type": "string"
+                  },
+                  "keys": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "total": {
+                    "type": "number"
+                  },
+                  "unit": {
+                    "type": "string"
+                  },
+                  "values": {
+                    "items": {
+                      "type": "number"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "axis",
+                  "unit",
+                  "keys",
+                  "values"
+                ],
+                "type": "object"
+              },
+              "viewport_rev": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "base_rev",
+              "viewport_rev",
+              "catalog_rev",
+              "ops"
+            ],
+            "type": "object"
+          },
+          "name": "canvas_apply"
+        },
+        {
+          "annotations": {
+            "readOnlyHint": false
+          },
+          "description": "Operate an app frame or its launcher using its board.windows ref and one listed action. Close ends a live session immediately, discards unsaved input and leaves the compact launcher. Closing the launcher hides it. Minimize preserves the session. Restore reopens a hidden frame or undoes maximize. Never navigates.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "close",
+                  "minimize",
+                  "maximize",
+                  "move",
+                  "resize"
+                ],
+                "type": "string"
+              },
+              "bounds": {
+                "description": "Required only for move or resize: final [x,y,w,h] in VU. Move keeps size.",
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              "target": {
+                "enum": [
+                  "w7_1"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "action"
+            ],
+            "type": "object"
+          },
+          "name": "canvas_window"
+        },
+        {
+          "annotations": {
+            "readOnlyHint": false
+          },
+          "description": "Close exactly the requested whiteboard views by board.windows ref, including pinned, dragged or obscured ones. Batch cards together. Submit an app alone. Closing it ends the session immediately and leaves its launcher. Closing the launcher hides it. Never deletes stored objects.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "targets": {
+                "items": {
+                  "enum": [
+                    "d1_1_1",
+                    "d1_1_2",
+                    "w7_1"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 2,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "targets"
+            ],
+            "type": "object"
+          },
+          "name": "canvas_dismiss"
+        },
+        {
+          "annotations": {
+            "readOnlyHint": false
+          },
+          "description": "Compose the authorized app window's inner Canvas scene. Keep the outer frame, application data and navigation unchanged.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "background": {
+                "enum": [
+                  "neutral",
+                  "blue",
+                  "teal",
+                  "amber",
+                  "rose",
+                  "ink"
+                ],
+                "type": "string"
+              },
+              "height": {
+                "maximum": 4096,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "nodes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bind": {
+                      "enum": [
+                        "tabA.page",
+                        "tabA.address",
+                        "tabA.back",
+                        "tabA.forward",
+                        "tabA.reload",
+                        "tabA.stop",
+                        "tabA.go"
+                      ],
+                      "type": "string"
+                    },
+                    "children": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bind": {
+                            "enum": [
+                              "tabA.page",
+                              "tabA.address",
+                              "tabA.back",
+                              "tabA.forward",
+                              "tabA.reload",
+                              "tabA.stop",
+                              "tabA.go"
+                            ],
+                            "type": "string"
+                          },
+                          "font": {
+                            "maximum": 32,
+                            "minimum": 12,
+                            "type": "integer"
+                          },
+                          "h": {
+                            "maximum": 4096,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "overlay": {
+                            "type": "boolean"
+                          },
+                          "ref": {
+                            "enum": [
+                              "app/orbit/NavigationBar@1.0.0",
+                              "app/orbit/AddressField@1.0.0",
+                              "app/orbit/Page@1.0.0",
+                              "app/orbit/NavigationBar@2.0.0"
+                            ],
+                            "type": "string"
+                          },
+                          "style": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "display": {
+                                "enum": [
+                                  "icon",
+                                  "label"
+                                ],
+                                "type": "string"
+                              },
+                              "shape": {
+                                "enum": [
+                                  "soft",
+                                  "round",
+                                  "square"
+                                ],
+                                "type": "string"
+                              },
+                              "tone": {
+                                "enum": [
+                                  "neutral",
+                                  "blue",
+                                  "teal",
+                                  "amber",
+                                  "rose",
+                                  "ink"
+                                ],
+                                "type": "string"
+                              },
+                              "variant": {
+                                "enum": [
+                                  "filled",
+                                  "outline"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "text": {
+                            "maxLength": 48,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "type": {
+                            "enum": [
+                              "surface",
+                              "text_input",
+                              "button",
+                              "panel",
+                              "prefab",
+                              "text",
+                              "line",
+                              "ellipse"
+                            ],
+                            "type": "string"
+                          },
+                          "variant": {
+                            "enum": [
+                              "compact",
+                              "daily",
+                              "normal",
+                              "reading"
+                            ],
+                            "type": "string"
+                          },
+                          "visible_when": {
+                            "enum": [
+                              "busy",
+                              "canBack",
+                              "canForward",
+                              "idle"
+                            ],
+                            "type": "string"
+                          },
+                          "w": {
+                            "maximum": 4096,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "x": {
+                            "maximum": 4096,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "y": {
+                            "maximum": 4096,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "x",
+                          "y",
+                          "w",
+                          "h"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 12,
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "font": {
+                      "maximum": 32,
+                      "minimum": 12,
+                      "type": "integer"
+                    },
+                    "h": {
+                      "maximum": 4096,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "overlay": {
+                      "type": "boolean"
+                    },
+                    "ref": {
+                      "enum": [
+                        "app/orbit/NavigationBar@1.0.0",
+                        "app/orbit/AddressField@1.0.0",
+                        "app/orbit/Page@1.0.0",
+                        "app/orbit/NavigationBar@2.0.0"
+                      ],
+                      "type": "string"
+                    },
+                    "style": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "display": {
+                          "enum": [
+                            "icon",
+                            "label"
+                          ],
+                          "type": "string"
+                        },
+                        "shape": {
+                          "enum": [
+                            "soft",
+                            "round",
+                            "square"
+                          ],
+                          "type": "string"
+                        },
+                        "tone": {
+                          "enum": [
+                            "neutral",
+                            "blue",
+                            "teal",
+                            "amber",
+                            "rose",
+                            "ink"
+                          ],
+                          "type": "string"
+                        },
+                        "variant": {
+                          "enum": [
+                            "filled",
+                            "outline"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "text": {
+                      "maxLength": 48,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "surface",
+                        "text_input",
+                        "button",
+                        "panel",
+                        "prefab",
+                        "text",
+                        "line",
+                        "ellipse",
+                        "group"
+                      ],
+                      "type": "string"
+                    },
+                    "variant": {
+                      "enum": [
+                        "compact",
+                        "daily",
+                        "normal",
+                        "reading"
+                      ],
+                      "type": "string"
+                    },
+                    "visible_when": {
+                      "enum": [
+                        "busy",
+                        "canBack",
+                        "canForward",
+                        "idle"
+                      ],
+                      "type": "string"
+                    },
+                    "w": {
+                      "maximum": 4096,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "x": {
+                      "maximum": 4096,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "y": {
+                      "maximum": 4096,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "x",
+                    "y",
+                    "w",
+                    "h"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 12,
+                "minItems": 1,
+                "type": "array"
+              },
+              "ref": {
+                "enum": [
+                  "app/orbit/NavigationBar@1.0.0",
+                  "app/orbit/NavigationBar@2.0.0"
+                ],
+                "type": "string"
+              },
+              "variant": {
+                "enum": [
+                  "compact",
+                  "daily",
+                  "normal",
+                  "reading"
+                ],
+                "type": "string"
+              },
+              "version": {
+                "enum": [
+                  "0.3"
+                ],
+                "type": "string"
+              },
+              "width": {
+                "maximum": 4096,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "version"
+            ],
+            "type": "object"
+          },
+          "name": "canvas_layout"
+        }
+      ]
+    }
+  },
+  "system.runtime": {
+    "lookup": true,
+    "storage": true,
+    "tools": [
+      {
+        "annotations": {
+          "readOnlyHint": true
+        },
+        "description": "Read current Japan Standard Time. Does not create a clock.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "system_time"
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true
+        },
+        "description": "Read authorized Core storage availability once.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "system_status"
+      },
+      {
+        "annotations": {
+          "readOnlyHint": true
+        },
+        "description": "Search current authorized capability notes, public window structure and task receipts. Use a short search phrase.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "query": {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "aios_retrieve"
+      }
+    ]
+  }
+}

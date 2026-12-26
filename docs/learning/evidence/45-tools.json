@@ -1,0 +1,698 @@
+[
+  {
+    "function": {
+      "description": "List local persistent objects including hidden ones. Filter by kind and offset, or by one visible web_card target alone. Returns title, object_ref, view availability, typed field IDs and state. state.check_order is saved item order. view_check_order, if different, is the current view's declaration order, not CSS position. memos contains IDs only. No private text. Use next_offset when needed.",
+      "name": "system_objects_list",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "memo",
+              "timer",
+              "check",
+              "counter"
+            ],
+            "type": "string"
+          },
+          "offset": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target": {
+            "enum": [
+              "v15_1_1",
+              "v15_0_2",
+              "v15_2_1"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "One explicit user instruction, one operation, no batching with other calls. open or request_delete take only object_ref. Deletion always requires a separate system confirmation. For data changes pass object_ref and field. Include value only for memo.set/append (text, max 4096 UTF-8 bytes in total), check.set (boolean), check.rename (one line, max 512 UTF-8 bytes) or timer.set (seconds 1..86400, starts). Reset pauses at the configured duration. Only for a NEW background record without UI use create with title, kind, field, value (memo text, timer seconds, check label or counter integer). For new UI prefer canvas_web_apply.",
+      "name": "system_object_apply",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "open",
+              "create",
+              "memo.set",
+              "memo.append",
+              "check.set",
+              "check.rename",
+              "timer.set",
+              "timer.pause",
+              "timer.start",
+              "timer.reset",
+              "counter.increment",
+              "counter.decrement",
+              "counter.reset",
+              "request_delete"
+            ],
+            "type": "string"
+          },
+          "field": {
+            "pattern": "^[A-Za-z0-9_-]{1,32}$",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "memo",
+              "timer",
+              "check",
+              "counter"
+            ],
+            "type": "string"
+          },
+          "object_ref": {
+            "description": "Current system_objects_list result, not a board ref.",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Read approved source (HTML + CSS or legacy elements), checked IDs, revision and size. No input drafts, web pages, object keys or write access.",
+      "name": "canvas_web_inspect",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "enum": [
+              "v15_1_1",
+              "v15_0_2",
+              "v15_2_1"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "One atomic batch, one op per card. create requires title, viewportVU {w,h} (content only), html and optional css. Title <=96 UTF-8 bytes, single line. Document <=12 KiB. Optional resizable=true for expansion, at=[x,y] outer top left. Assign unique stable ids to text inputs, checkboxes, textareas, timers and counters. No input value. Use data-bind on text: counter.value (data-value), checks.done, checks.total, checks.percent. For live values when time_and_save: clock (data-offset minutes east of UTC), timer.remaining (data-seconds 1..86400), timer.progress (data-target). Percent bindings work on progress or SVG circle/path. Buttons require data-action from the binding enum and data-target ID except progress.save (system footer). For existing cards copy target=web_card ref, revision. HTML patch may set title, html or edits (find exactly once in html and replace in order), css or append_css. Preserve unchanged IDs. Old elements format uses changes [{id,text?,style?,...}], append or remove. Never mix formats. layout sets at, viewportVU or mode=window (maximize) / widget (restore). Only resizable cards can change size. close removes the view only. No URLs, scripts or executable code.",
+      "name": "canvas_web_apply",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "ops": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "append": {
+                  "description": "Compatibility format. Omit entirely when using html.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bind": {
+                        "enum": [
+                          "progress.save",
+                          "timer.toggle",
+                          "timer.reset",
+                          "counter.increment",
+                          "counter.decrement",
+                          "counter.reset"
+                        ],
+                        "type": "string"
+                      },
+                      "id": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "heading",
+                          "text",
+                          "badge",
+                          "divider",
+                          "row",
+                          "column",
+                          "check",
+                          "input",
+                          "clock",
+                          "countdown",
+                          "counter",
+                          "meter",
+                          "button"
+                        ],
+                        "type": "string"
+                      },
+                      "offset": {
+                        "maximum": 840,
+                        "minimum": -720,
+                        "type": "integer"
+                      },
+                      "parent": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "seconds": {
+                        "maximum": 86400,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "style": {
+                        "additionalProperties": false,
+                        "description": "Only for legacy elements cards. Omit entirely with HTML.",
+                        "properties": {
+                          "accent": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "align": {
+                            "enum": [
+                              "left",
+                              "center",
+                              "right"
+                            ],
+                            "type": "string"
+                          },
+                          "background": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "color": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "fontSize": {
+                            "maximum": 64,
+                            "minimum": 11,
+                            "type": "integer"
+                          },
+                          "gap": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "padding": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "radius": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "weight": {
+                            "maximum": 900,
+                            "minimum": 300,
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "target": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "maximum": 999999,
+                        "minimum": -999999,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 64,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "append_css": {
+                  "type": "string"
+                },
+                "at": {
+                  "items": {
+                    "maximum": 512,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "changes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bind": {
+                        "enum": [
+                          "progress.save",
+                          "timer.toggle",
+                          "timer.reset",
+                          "counter.increment",
+                          "counter.decrement",
+                          "counter.reset"
+                        ],
+                        "type": "string"
+                      },
+                      "id": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "offset": {
+                        "maximum": 840,
+                        "minimum": -720,
+                        "type": "integer"
+                      },
+                      "seconds": {
+                        "maximum": 86400,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "style": {
+                        "additionalProperties": false,
+                        "description": "Only for legacy elements cards. Omit entirely with HTML.",
+                        "properties": {
+                          "accent": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "align": {
+                            "enum": [
+                              "left",
+                              "center",
+                              "right"
+                            ],
+                            "type": "string"
+                          },
+                          "background": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "color": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "fontSize": {
+                            "maximum": 64,
+                            "minimum": 11,
+                            "type": "integer"
+                          },
+                          "gap": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "padding": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "radius": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "weight": {
+                            "maximum": 900,
+                            "minimum": 300,
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "target": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "maximum": 999999,
+                        "minimum": -999999,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "css": {
+                  "description": "Card-local CSS, e.g. flex, grid, gradients, :has(), @media, @keyframes. Use classes, no URLs.",
+                  "type": "string"
+                },
+                "edits": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "find": {
+                        "type": "string"
+                      },
+                      "replace": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "find",
+                      "replace"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 32,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "elements": {
+                  "description": "Compatibility format. Omit entirely when using html.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bind": {
+                        "enum": [
+                          "progress.save",
+                          "timer.toggle",
+                          "timer.reset",
+                          "counter.increment",
+                          "counter.decrement",
+                          "counter.reset"
+                        ],
+                        "type": "string"
+                      },
+                      "id": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "heading",
+                          "text",
+                          "badge",
+                          "divider",
+                          "row",
+                          "column",
+                          "check",
+                          "input",
+                          "clock",
+                          "countdown",
+                          "counter",
+                          "meter",
+                          "button"
+                        ],
+                        "type": "string"
+                      },
+                      "offset": {
+                        "maximum": 840,
+                        "minimum": -720,
+                        "type": "integer"
+                      },
+                      "parent": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "seconds": {
+                        "maximum": 86400,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "style": {
+                        "additionalProperties": false,
+                        "description": "Only for legacy elements cards. Omit entirely with HTML.",
+                        "properties": {
+                          "accent": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "align": {
+                            "enum": [
+                              "left",
+                              "center",
+                              "right"
+                            ],
+                            "type": "string"
+                          },
+                          "background": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "color": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "fontSize": {
+                            "maximum": 64,
+                            "minimum": 11,
+                            "type": "integer"
+                          },
+                          "gap": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "padding": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "radius": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "weight": {
+                            "maximum": 900,
+                            "minimum": 300,
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "target": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "maximum": 999999,
+                        "minimum": -999999,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 64,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "html": {
+                  "description": "Preferred: an HTML fragment. Optional inline SVG. No active or external content.",
+                  "type": "string"
+                },
+                "initial": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "New memo.body fields (max 4) and checklist items. Map textarea or checkbox ID to initial text. Outside markup.",
+                  "maxProperties": 64,
+                  "type": "object"
+                },
+                "mode": {
+                  "enum": [
+                    "widget",
+                    "window"
+                  ],
+                  "type": "string"
+                },
+                "object_ref": {
+                  "description": "Bind create to a closed saved object returned by system_objects_list. Keep its field IDs. No initial.",
+                  "type": "string"
+                },
+                "op": {
+                  "enum": [
+                    "create",
+                    "patch",
+                    "layout",
+                    "close"
+                  ],
+                  "type": "string"
+                },
+                "remove": {
+                  "items": {
+                    "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "resizable": {
+                  "type": "boolean"
+                },
+                "revision": {
+                  "maximum": 16777215,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "style": {
+                  "additionalProperties": false,
+                  "description": "Only for legacy elements cards. Omit entirely with HTML.",
+                  "properties": {
+                    "accent": {
+                      "description": "#RGB or #RRGGBB",
+                      "type": "string"
+                    },
+                    "align": {
+                      "enum": [
+                        "left",
+                        "center",
+                        "right"
+                      ],
+                      "type": "string"
+                    },
+                    "background": {
+                      "description": "#RGB or #RRGGBB",
+                      "type": "string"
+                    },
+                    "border": {
+                      "description": "#RGB or #RRGGBB",
+                      "type": "string"
+                    },
+                    "color": {
+                      "description": "#RGB or #RRGGBB",
+                      "type": "string"
+                    },
+                    "fontSize": {
+                      "maximum": 64,
+                      "minimum": 11,
+                      "type": "integer"
+                    },
+                    "gap": {
+                      "maximum": 32,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "padding": {
+                      "maximum": 32,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "radius": {
+                      "maximum": 32,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "weight": {
+                      "maximum": 900,
+                      "minimum": 300,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "target": {
+                  "enum": [
+                    "v15_1_1",
+                    "v15_0_2",
+                    "v15_2_1"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "viewportVU": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "h": {
+                      "maximum": 512,
+                      "minimum": 9,
+                      "type": "integer"
+                    },
+                    "w": {
+                      "maximum": 512,
+                      "minimum": 16,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "w",
+                    "h"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "ops"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  }
+]

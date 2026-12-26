@@ -7,6 +7,7 @@
 namespace orbit {
 bool bridgeTick();
 bool bridgeReady();
+bool bridgeIdleStart();
 bool bridgeDiscover();
 int bridgeFd();
 void bridgePresented();
@@ -26,7 +27,7 @@ bool bridgeDraw(canvas::Raster&, canvas::Rect);
 std::string bridgeStatus();
 std::string bridgeDomain();
 std::string bridgeHeaderNotice();
-std::string prepareOrbit(std::string& user);
+std::string prepareOrbit(std::string& user,bool hasEmail=false);
 void discardOrbit();
 // Discovery is read-only. Only the action selected by the agent may start a plan.
 std::string availableNavigation();

@@ -76,7 +76,7 @@ struct VisibleView {
 
 struct FrameEvidence {
     cp::Id serial=0,revision=0,viewport=0,interaction=0,hits=0;
-    bool ready=false,sheet=false,typing=false;
+    bool ready=false,sheet=false,typing=false,modal=false;
     std::map<cp::Id,VisibleView> views;
 };
 

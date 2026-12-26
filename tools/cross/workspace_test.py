@@ -36,7 +36,7 @@ def check(arch, mode, resolution, scene=False, pictures=False):
         def expect(state, bounds=None):
             deadline = time.monotonic()+15
             while time.monotonic() < deadline:
-                browser = inspect_canvas(serial.command)["browser"]
+                browser = inspect_canvas(serial.command,settle=5)["browser"]
                 if browser["state"] == state and browser.get("bounds") == bounds:
                     return
             raise RuntimeError(f"Expected {state} {bounds}, got {browser}")
@@ -63,6 +63,49 @@ def check(arch, mode, resolution, scene=False, pictures=False):
         if any(pixel(x, y) not in ('9dbaf9','b4c6dc') for x, y in
                ((0, height//2), (width-1, height//2), (width//2, height-1))):
             raise RuntimeError("Maximized app did not reach three screen edges")
+        if not scene and mode in ("A","B"):
+            # A full application still leaves the system strip operable.
+            # Probe the actual modal pixels before clicking a control. The
+            # empty-inbox and day sheets are shorter and vertically centered.
+            dx,dy=(w-160)//2,(h-100)//2
+            def control(x,y,color):
+                left,top=pos(dx+x-3,dy+y-2)
+                right,bottom=pos(dx+x+3,dy+y+2)
+                deadline=time.monotonic()+10
+                while time.monotonic()<deadline:
+                    image=frame(m)
+                    ink=sum(image[(j*width+left)*3:(j*width+right)*3].count(bytes.fromhex(color))
+                            for j in range(top,bottom))
+                    if ink>(right-left)*(bottom-top)//3:
+                        return
+                    time.sleep(.08)
+                raise RuntimeError("Missing system panel control "+str((x,y,color)))
+
+            def close_panel(x,y):
+                click(dx+x,dy+y)
+                deadline=time.monotonic()+8
+                while frame(m)[3*width:3*width+3].hex()!="fafcff":
+                    if time.monotonic()>=deadline:
+                        raise RuntimeError("System panel still covering the workspace")
+                    time.sleep(.08)
+                expect("visible",[0,6,w,h-6])
+
+            start=serial.offset()
+            click(56,3)
+            control(73,40,"eff4ff")
+            click(dx+73,dy+40)
+            control(118,20,"315eee")
+            shot("month")
+            click(dx+80,dy+40)
+            control(58,40,"eff4ff")
+            close_panel(118,40)
+            click(68,3)
+            control(126,16,"315eee")
+            shot("library")
+            close_panel(126,16)
+            if b"Orbit submit" in serial.path.read_bytes()[start:]:
+                raise RuntimeError("A system panel click reached the browser")
+            print("PASS",arch,mode,resolution,"calendar, month, day and library over maximized Orbit",flush=True)
         m.click(width-round(13.5*unit), round(8.5*unit))
         expect("visible", original)
         drag(36, 14, -6, -9)
@@ -77,33 +120,46 @@ def check(arch, mode, resolution, scene=False, pictures=False):
         for i in range(0,len(wire),96):
             serial.command("ai canvas chunk "+wire[i:i+96].hex(), "CP chunk")
         serial.command("ai canvas apply", '"status":"committed"')
+        created=inspect_canvas(serial.command,settle=5)
+        if len(created["ai_nodes"])!=1 or created["ai_nodes"][0]["bounds"]!=dict(x=x,y=12,w=16,h=9):
+            raise RuntimeError("Missing right-edge card before drag")
         drag(x+4, 16, 0, 12)
         m.move(*pos(w-5, 28))
-        time.sleep(.4)
+        end=time.monotonic()+7
+        while True:
+            current=inspect_canvas(serial.command,settle=5)
+            if current["scene_rev"]>created["scene_rev"]:
+                break
+            if time.monotonic()>=end:
+                raise RuntimeError("The right-edge card never moved")
+            time.sleep(.075)
         shot("card")
-        current = inspect_canvas(serial.command)
-        tile = current["occupied"][0]["bounds"]
+        roots=current["occupied"]+[r for r in current["ai_nodes"] if not r["parent"]]
+        if len(roots)!=1 or roots[0]["bounds"]["y"]!=24:
+            raise RuntimeError("Card did not snap to the intended row")
+        tile = roots[0]["bounds"]
         click(tile["x"]+tile["w"]-2.3, tile["y"]+2.3)
-        current = inspect_canvas(serial.command)
-        if current["occupied"] or current["ai_nodes"]:
-            raise RuntimeError("Dragged view did not close")
-        start = serial.offset()
-        click(113.5, 8.5)
-        time.sleep(.5)
-        m.key("ret")
-        time.sleep(.3)
-        shot("confirm")
-        click((w-160)//2+67, (h-100)//2+64)
-        expect("visible", original)
-        if b"Orbit closed" in serial.path.read_bytes()[start:]:
-            raise RuntimeError("Cancel ended the old session")
-        click(113.5, 8.5)
-        time.sleep(.4)
-        click((w-160)//2+93, (h-100)//2+64)
-        serial.wait("remaining=0 rss_kib=0 fds=0", start, timeout=40)
+        end=time.monotonic()+7
+        while True:
+            scene_after=inspect_canvas(serial.command,settle=5)
+            if not scene_after["occupied"] and not scene_after["ai_nodes"]:
+                break
+            if time.monotonic()>=end:
+                raise RuntimeError("Dragged view did not close")
+            time.sleep(.075)
         bw = max(math.ceil(300/unit), min(42, math.ceil(480/unit)))
         bh = max(math.ceil(44/unit), min(6, math.ceil(72/unit)))
-        expect("collapsed", [0, 6, bw, bh])
+
+        def close_window(x):
+            start = serial.offset()
+            m.click(x, round(8.5*unit))
+            serial.wait("remaining=0 rss_kib=0 fds=0", start, timeout=45)
+            expect("collapsed", [0, 6, bw, bh])
+            records = serial.path.read_bytes()[start:]
+            if records.count(b"Orbit closed") != 1 or b"Orbit WPE started" in records or b"Orbit submit" in records:
+                raise RuntimeError("Expected one direct close without a restart or navigation")
+
+        close_window(round(113.5*unit))
         drag(1, 6+bh/2, 11, 9)
         expect("collapsed", [11, 15, bw, bh])
         shot("launcher")
@@ -139,12 +195,7 @@ def check(arch, mode, resolution, scene=False, pictures=False):
         shot("page")
         if serial.path.read_bytes()[start:].count(b"Orbit submit") != 1:
             raise RuntimeError("Resize replayed the original navigation")
-        start = serial.offset()
-        m.click(width-round(3.5*unit), round(8.5*unit))
-        time.sleep(.6)
-        click((w-160)//2+93, (h-100)//2+64)
-        serial.wait("remaining=0 rss_kib=0 fds=0", start, timeout=45)
-        expect("collapsed", [0,6,bw,bh])
+        close_window(width-round(3.5*unit))
         if not online and mode in ("A", "B"):
             # Reopen with a previously bound maximized layout. Only the
             # Core serial advances. The WebKit action and document reset.

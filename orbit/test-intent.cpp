@@ -209,7 +209,9 @@ void discoveryOnly() {
                             "请不要调整浏览器布局", "How to move the address bar?",
                             "Put the browser controls wherever they are easiest to reach",
                             "What is 3.14?", "3.14", "请解释 3.14 的含义", "Compare -3.14 and 0.25.",
-                            "What changed in v0.0.6?", "The probability is 0.75%"}) {
+                            "What changed in v0.0.6?", "The probability is 0.75%",
+                            "Calculate (25+35)*1.08", "1.08*60-2.5", "0.5/1.25+3.4-0.2",
+                            "请计算(2.5+7.5)*1.08的结果"}) {
             const string original = text;
             assert(request.prepare(text, publicWeb).empty() && text == original);
             assert(request.target == (publicWeb ? WebIntent::Homepage : WebIntent::None));
@@ -278,6 +280,7 @@ void toolbarEdits() {
 void unsafeSites() {
     for (string text : {"打开 127.0.0.1", "打开 10.1.2.3", "打开 https://192.168.1.100/",
                         "在浏览器打开 localhost", "打开 localhost", "打开 localhost:8080",
+                        "Open 127.0.0.1/2", "Open https://user@example.org/private",
                         "Open https://example.org/path,https://example.com/",
                         "访问 http://example.org/", "Open user@example.org",
                         "打开 https://example.org/中文?q=SECRET", "Open https://example.org/dir(a)?token=private",

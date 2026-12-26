@@ -1,0 +1,70 @@
+#pragma once
+namespace aios::personal::sql {
+// Additive migration. V1/V2 object identifiers, revisions, private fields,
+// timers, saved HTML and the order of the original checklist all survive.
+inline constexpr const char services[]=R"SQL(
+CREATE TABLE IF NOT EXISTS schedules(
+ owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('alarm','reminder','event')),
+ label TEXT NOT NULL, start_text TEXT NOT NULL, end_text TEXT NOT NULL,
+ zone TEXT NOT NULL, recurrence TEXT NOT NULL, last_day TEXT NOT NULL, fold TEXT NOT NULL,
+ lead INTEGER NOT NULL CHECK(lead BETWEEN -1 AND 10080),
+ all_day INTEGER NOT NULL CHECK(all_day IN (0,1)), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+ done INTEGER NOT NULL CHECK(done IN (0,1)),
+ PRIMARY KEY(owner,oid,field), FOREIGN KEY(owner,oid) REFERENCES objects(owner,oid) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS contacts(
+ owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL,
+ name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL,
+ organization TEXT NOT NULL, address TEXT NOT NULL, birthday TEXT NOT NULL,
+ PRIMARY KEY(owner,oid,field), FOREIGN KEY(owner,oid) REFERENCES objects(owner,oid) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS entries(
+ owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('journal','document','calculator')),
+ entry_day TEXT NOT NULL, body TEXT NOT NULL,
+ CHECK((kind='journal' AND length(entry_day)=10) OR (kind!='journal' AND entry_day='')),
+ PRIMARY KEY(owner,oid,field), FOREIGN KEY(owner,oid) REFERENCES objects(owner,oid) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS watches(
+ owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL,
+ elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms>=0), since_ms INTEGER,
+ PRIMARY KEY(owner,oid,field), FOREIGN KEY(owner,oid) REFERENCES objects(owner,oid) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS laps(
+ owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL, position INTEGER NOT NULL,
+ elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms>=0), PRIMARY KEY(owner,oid,field,position),
+ FOREIGN KEY(owner,oid,field) REFERENCES watches(owner,oid,field) ON DELETE CASCADE
+) STRICT;
+CREATE VIEW IF NOT EXISTS field_index AS
+ SELECT owner,oid,field,kind FROM properties
+ UNION ALL SELECT owner,oid,field,kind FROM schedules
+ UNION ALL SELECT owner,oid,field,'contact' FROM contacts
+ UNION ALL SELECT owner,oid,field,kind FROM entries
+ UNION ALL SELECT owner,oid,field,'stopwatch' FROM watches;
+CREATE TABLE IF NOT EXISTS pending(
+ owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL, kind TEXT NOT NULL,
+ fire_ms INTEGER NOT NULL, installed_ms INTEGER NOT NULL,
+ PRIMARY KEY(owner,oid,field), FOREIGN KEY(owner,oid) REFERENCES objects(owner,oid) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS next_fire ON pending(fire_ms);
+CREATE TABLE IF NOT EXISTS completed_reminders(
+ owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL,
+ civil_day INTEGER NOT NULL, completed_ms INTEGER NOT NULL,
+ PRIMARY KEY(owner,oid,field,civil_day),
+ FOREIGN KEY(owner,oid,field) REFERENCES schedules(owner,oid,field) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS notices(
+ owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL, kind TEXT NOT NULL,
+ fire_ms INTEGER NOT NULL, visible_ms INTEGER NOT NULL, silent INTEGER NOT NULL CHECK(silent IN (0,1)),
+ ping INTEGER NOT NULL CHECK(ping IN (0,1)), dismissed INTEGER NOT NULL CHECK(dismissed IN (0,1)),
+ PRIMARY KEY(owner,oid,field,fire_ms), FOREIGN KEY(owner,oid) REFERENCES objects(owner,oid) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS notice_page ON notices(owner,dismissed,visible_ms DESC);
+CREATE INDEX IF NOT EXISTS notice_ping ON notices(owner,ping,visible_ms);
+)SQL";
+inline constexpr const char importTimers[]=R"SQL(
+INSERT OR IGNORE INTO pending(owner,oid,field,kind,fire_ms,installed_ms)
+ SELECT owner,oid,field,kind,deadline_ms,0 FROM properties WHERE kind='timer' AND deadline_ms IS NOT NULL;
+)SQL";
+} // namespace aios::personal::sql

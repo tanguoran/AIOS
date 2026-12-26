@@ -41,6 +41,7 @@ public:
 #ifdef AIOS_ORBIT
     // A surface packet wakes the compositor even if evdev is idle.
     bool next(Input& ev, int timeoutMs, int wakeFd);
+    bool next(Input& ev, int timeoutMs, const int* wakeFds, int count);
 #endif
 
 private:

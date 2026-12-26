@@ -3,8 +3,12 @@
 #ifndef AIOS_ORBIT_TEST
 #error Compile the transport and this test with -DAIOS_ORBIT_TEST.
 #endif
+#ifdef NDEBUG
+#error This test requires assertions.
+#endif
 
 #include "surface.hpp"
+#include "surface_group.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -243,6 +247,100 @@ void reject(const char* path) {
     assert(!client.poll());
 }
 
+// Exercise the real seqpacket + memfd path. Each source has its own
+// connection, configuration, slots, frame numbering and input stream.
+void compositedCard(const std::string& path) {
+    Server base, top;
+    Client a, b;
+    const auto other=path+".top";
+    assert(base.listen(path.c_str(),geteuid()) && top.listen(other.c_str(),geteuid()));
+    assert(base.configure(8,6) && top.configure(5,4));
+    assert(a.connect(path.c_str(),geteuid()) && b.connect(other.c_str(),geteuid()));
+    assert(base.poll() && top.poll() && a.poll() && b.poll());
+    uint32_t blue[48], red[20];
+    std::fill_n(blue,48,0x3366cc);
+    std::fill_n(red,20,0xe04736);
+    red[1]=0x884411;
+    assert(a.submit(blue,8,6) && b.submit(red,5,4) && base.poll() && top.poll());
+    canvas::SurfaceGroup group;
+    canvas::Raster dst(12,10);
+    dst.clip={1,1,10,8};
+    const canvas::Rect body{2,2,8,6}, overlay{6,4,5,4};
+    auto pixel=[&](int x,int y){return dst.pixels[y*dst.W+x];};
+    auto paint=[&](bool second) {
+        group.begin(body);
+        assert(group.draw(dst,base,body));
+        if (second) assert(group.draw(dst,top,overlay));
+    };
+    paint(false);
+    assert(pixel(6,4)==blue[0] && !pixel(1,2));
+    assert(!group.input({Input::Down,4,4}));
+    group.presented(true);
+    assert(a.poll() && a.presented()==1 && b.poll() && !b.presented());
+    paint(true);
+    assert(pixel(5,4)==blue[0] && pixel(7,4)==red[1] && !pixel(10,4));
+    group.presented(false);
+    assert(b.poll() && !b.presented() && !group.input({Input::Down,7,4}));
+    paint(true);
+    // A newly arrived frame must not be acknowledged for a previous draw.
+    red[1]=0x226699;
+    assert(b.submit(red,5,4) && top.poll());
+    group.presented(true);
+    assert(b.poll() && b.presented()==1 && pixel(7,4)==0x884411);
+    paint(true);
+    group.presented(true);
+    assert(b.poll() && b.presented()==2 && a.poll() && a.presented()==1);
+    assert(pixel(7,4)==red[1] && pixel(5,4)==blue[0]);
+    assert(!group.input({Input::Down,10,4}));
+    assert(group.input({Input::Down,7,4}) && group.captured());
+    assert(group.input({Input::Move,3,3}) && group.input({Input::Up,3,3}));
+    assert(!group.captured() && group.input({Input::KeyDown,0,0,30}));
+    Input e;
+    assert(b.poll() && b.input(e) && e.type==Input::Focus && e.value);
+    assert(b.input(e) && e.type==Input::Down && e.x==1 && e.y==0);
+    assert(b.input(e) && e.type==Input::Move && e.x==-3 && e.y==-1);
+    assert(b.input(e) && e.type==Input::Up && e.x==-3 && e.y==-1);
+    assert(b.input(e) && e.type==Input::KeyDown && e.value==30 && !b.input(e));
+    assert(a.poll() && !a.input(e));
+    // Transparent input margins fall through even when the pixels overlap.
+    group.begin(body);
+    assert(group.draw(dst,base,body));
+    assert(group.draw(dst,top,overlay,canvas::Rect{7,4,2,2},128));
+    assert(pixel(7,4)==canvas::blend(blue[0],red[1],128));
+    group.presented(true);
+    assert(group.input({Input::Down,6,4}) && group.input({Input::Up,6,4}));
+    assert(a.poll() && a.input(e) && e.type==Input::Focus && e.value);
+    assert(a.input(e) && e.type==Input::Down && e.x==4 && e.y==2);
+    assert(a.input(e) && e.type==Input::Up && !a.input(e));
+    assert(b.poll() && b.input(e) && e.type==Input::Cancel);
+    assert(b.input(e) && e.type==Input::Focus && !e.value && !b.input(e));
+    // No input or receipts for a superseded layout, even after an ABA resize.
+    assert(group.input({Input::Down,7,4}));
+    paint(true);
+    assert(top.configure(6,4) && top.configure(5,4) && b.poll());
+    assert(b.submit(red,5,4) && top.poll());
+    group.presented(true);
+    assert(!group.captured() && !group.input({Input::Up,7,4}));
+    assert(!group.input({Input::Down,7,4}) && b.poll() && b.presented()==2);
+    paint(true);
+    group.presented(true);
+    assert(b.poll() && b.presented()==3);
+    assert(group.input({Input::Down,7,4}));
+    const auto old=top.snapshot().generation;
+    b.disconnect();
+    assert(top.poll() && !top.connected());
+    assert(b.connect(other.c_str(),geteuid()) && top.poll() && b.poll());
+    assert(b.submit(red,5,4) && top.poll() && top.snapshot().generation!=old);
+    assert(!group.input({Input::Up,5,4}) && !group.input({Input::KeyDown,0,0,30}));
+    assert(b.poll() && !b.input(e) && !b.presented());
+    paint(false);
+    group.presented(true);
+    assert(group.input({Input::Down,7,4}) && group.input({Input::Up,7,4}));
+    group.clear();
+    assert(!group.focused() && !group.input({Input::Down,7,4}));
+    std::puts("SurfaceGroup: independent frames, clipping, capture, focus, resize and reconnect passed");
+}
+
 void waitPacket(int fd) {
     pollfd p{fd,POLLIN,0};
     assert(::poll(&p,1,2000) == 1 && (p.revents & POLLIN));
@@ -312,6 +410,7 @@ int main() {
     reject(path.c_str());
     freshSession(path.c_str());
     largeFrame(path.c_str());
+    compositedCard(path);
     acrossProcesses(path.c_str());
     assert(descriptorCount() == original);
     assert(rmdir(dir) == 0);

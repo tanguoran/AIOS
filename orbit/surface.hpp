@@ -1,6 +1,7 @@
 #pragma once
 
 #include "api.hpp"
+#include "surface_source.hpp"
 #include <cstring>
 #include <memory>
 #include <new>
@@ -55,14 +56,15 @@ public:
     }
 };
 
-class Server {
+class Server final : public canvas::SurfaceSource {
     struct State;
     std::unique_ptr<State> state;
 public:
     Server();
-    ~Server();
+    ~Server() override;
     bool listen(const char* path, int peerUid);
-    bool configure(int width, int height); // Can precede connection.
+    bool configure(int width, int height) override; // Can precede connection.
+    canvas::SurfaceFrame snapshot() const override;
     int fd() const;                        // Current accept or packet descriptor.
     bool poll();                           // True on a change requiring repaint.
     bool connected() const;
@@ -72,11 +74,11 @@ public:
     const uint32_t* pixels() const;         // Private snapshot until next poll.
     uint64_t frame() const;
     const std::string& frameLabel() const;
-    bool input(const Input&);
+    bool input(const Input&) override;
     void presented();                      // After successful output only.
-    void presented(uint64_t frame);        // Nested compositor, acknowledge the exact source.
-    void visibility(bool visible);
-    void closeRequest();
+    void presented(uint64_t frame) override;
+    void visibility(bool visible) override;
+    void closeRequest() override;
     // Forward one confirmed initial destination to a new standalone UI.
     bool openAddress(const std::string&);
     bool send(const std::string&);

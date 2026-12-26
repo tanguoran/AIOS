@@ -81,7 +81,7 @@ TOOLBAR_REPLIES = {
 }
 ORBIT_OPEN = "open https://example.org/orbitfixture"
 ORBIT_UI = {
-    "open": ("open targetA", "AI error: orbit_target_not_selected"),
+    "open": ("open targetA", "AI error: orbit_unexpected_ui"),
     "custom": ("Arrange the address field and buttons above the page.", "Applied the new controls."),
     "style": ("Keep the positions and change only the colors.", "Updated the colors."),
     "describe": ("Where is the address bar?", "The address bar is above the page, left of Go."),
@@ -233,20 +233,16 @@ class OrbitUIHandler(checks.ContextHandler):
         require(not tools and names <= {"system_status", "system_time"}, "Unexpected Orbit tools or receipts")
         self.check_browser(ctx, test.ui_previous)
         if case == "open":
-            attempt = len(test.events)
             system = request["messages"][0]["content"]
             users = [m["content"] for m in request["messages"] if m["role"] == "user"]
             require(not names and request["response_format"] == {"type": "json_object"}
-                    and phase == ("tool" if attempt else "initial") and attempt <= 2
+                    and phase == "initial" and not test.events
                     and users == [ORBIT_UI["open"][0]] and "targetA" in system
-                    and system.count("[AIOS Orbit validation]") == attempt
-                    and ("missing_initial_ui" in system) == (attempt > 0)
-                    and ("node_overlap" in system) == (attempt == 2),
-                    "Missing layout feedback or a changed Orbit target")
-            # Missing UI and overlap both fail before any grant. The last
-            # response explicitly declines the target and cannot bind either.
-            answer = json.dumps(dict(open=None if attempt == 2 else "targetA",
-                                     ui=orbit_ui_plan("custom", overlap=attempt == 1) if attempt else None))
+                    and "ui MUST be null" in system and "missing_initial_ui" not in system,
+                    "Navigation lost the initial binding")
+            # A visit with surplus layout authority must fail before issuing
+            # a grant. The separate layout test checks repair of overlaps.
+            answer = json.dumps(dict(open="targetA", ui=orbit_ui_plan("custom")))
         else:
             require(phase == "initial" and "response_format" not in request and test.ui_previous == "style",
                     "Read-only address question re-entered planning or missed the styled layout")
@@ -1171,7 +1167,7 @@ def check_toolbar(console, monitor, fixture):
         canvas.pop("display_input", None)
         return canvas
 
-    original = state("none")
+    original = state("daily")
     for case, reply in TOOLBAR_REPLIES.items():
         fixture.toolbar_case = case
         start = len(fixture.events)
@@ -1181,7 +1177,7 @@ def check_toolbar(console, monitor, fixture):
                 "Model response replaced or obscured by a canvas receipt")
         require(fixture.events[start:] == ["layout-initial"] + ["layout-final"] * calls,
                 "Unexpected layout requests")
-        require(state("custom" if calls else "none") == original, "Toolbar change altered the whiteboard")
+        require(state("custom" if calls else "daily") == original, "Toolbar change altered the whiteboard")
         if calls:
             # The moved content starts at (4,184) px. The two model scenes
             # put a teal panel at y=57 or y=0 VU, then a white address field.
@@ -1203,7 +1199,7 @@ def check_orbit_ui(console, monitor, fixture):
     run("ai context default", "Default context policy restored.")
     monitor.move(16, 16)
     fixture.orbit_bounds = [2, 12, 117, 72]
-    fixture.ui_previous = "none"
+    fixture.ui_previous = "daily"
     mode = "B" if fixture.prefab else "A"
 
     def state(layout):
@@ -1221,17 +1217,17 @@ def check_orbit_ui(console, monitor, fixture):
         # Content starts at (2.5, 17) VU. Sample half a VU inside each x cell.
         return window_pixels(monitor, rgb, (3+x, 17+y, w, h))
 
-    state("none")
+    state("daily")
     for case, (question, reply) in fixture.ui_cases.items():
         fixture.ui_case = case
         start = len(fixture.events)
         if case == "open":
             run("ask " + ORBIT_OPEN, reply)
-            run("ai status", "last_requests=4", "last_tools=0", "last_commits=0", "feedback_rounds=2",
+            run("ai status", "last_requests=2", "last_tools=0", "last_commits=0", "feedback_rounds=0",
                 "action=orbit_open")
-            require(fixture.events == [("open", "initial"), ("open", "tool"), ("open", "tool")] and not fixture.errors,
-                    "Expected two corrections before the declined navigation")
-            state("none")
+            require(fixture.events == [("open", "initial")] and not fixture.errors,
+                    "Unexpected retry after rejected navigation")
+            state("daily")
             continue
         if case == "describe":
             run("ask " + question, reply, "AI done. tools=0")
@@ -1541,7 +1537,7 @@ def check_edits(console, monitor, fixture):
         require(time.monotonic() < end, "Clock stopped ticking after edits")
         time.sleep(.25)
     status = run("ai orbit status").decode().split()
-    require({"layout=none", "bound=0", "actions=0", "document=0", "shown_document=0"} <= set(status),
+    require({"layout=daily", "bound=1", "actions=0", "document=0", "shown_document=0"} <= set(status),
             "Native edit changed Orbit")
     run("ai off", "Key and history cleared.")
     run("ai status", "cloud=off key=missing")
@@ -1632,7 +1628,7 @@ def check_dismiss_clocks(console, monitor, fixture):
             len(boxes) == 2 and boxes == fixture.created_boxes and created["browser"] == after["browser"]
             and titles(frame(monitor))[0] == visible[0], "Partial creation or changed recipe and Orbit")
     status = run("ai orbit status").decode().split()
-    require({"layout=none", "bound=0", "actions=0", "document=0", "shown_document=0"} <= set(status),
+    require({"layout=daily", "bound=1", "actions=0", "document=0", "shown_document=0"} <= set(status),
             "Clock operations changed Orbit state")
     run("ai off", "Key and history cleared.")
     run("ai status", "cloud=off key=missing")
@@ -1711,7 +1707,7 @@ def check_clock(console, monitor, fixture):
 
     def orbit_unchanged():
         status = run("ai orbit status").decode().split()
-        require({"mode=A", "layout=none", "bound=0", "actions=0", "document=0",
+        require({"mode=A", "layout=daily", "bound=1", "actions=0", "document=0",
                  "shown_document=0"} <= set(status), "Clock request affected Orbit")
 
     orbit_unchanged()
@@ -1865,7 +1861,7 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False, cont
             with initrd.open("ab") as out:
                 out.write(b"\0" * (-out.tell() % 4))
                 out.write(guard.data)
-        with guest(arch, "WB" if prefab else "WA", initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
+        with guest(arch, "WB" if prefab else "WA", initrd=initrd, logs=tmp, accelerate=True, staged=True) as (_, monitor, serial):
             console = Console(serial, fixture)
             if clock or dismiss or edit or recipe or content or orbit_ui:
                 console.wait(0, b"Protocol ready 1280x800 uid=1000", b"AIOS: eth0 ready ip=",

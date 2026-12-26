@@ -179,10 +179,18 @@ bool contains(const Node& root, Id id) {
     return false;
 }
 
-// A displayed manual root can be edited in place only under an explicit
-// turn grant. Ordinary protocol inspection and automatic layout keep it reserved.
+// The direct tool catalog exposes all displayed roots. Inspection alone
+// does not select any of them for a write or allow automatic reflow.
+bool selected(const LayoutPolicy* p,Id root){
+    return p&&p->explicitViews&&p->restrictEdits&&p->shareGeometry&&
+           layout::has(p->editable,root)&&layout::has(p->selected,root);
+}
+
 bool editable(const Workbench& s,const Node& root,const LayoutPolicy* policy){
-    if(!owned(s,root.id)||root.pinned||root.internal)return false;
+    if(root.internal)return false;
+    if(policy&&policy->explicitViews&&policy->restrictEdits)
+        return policy->shareGeometry&&root.visible&&layout::has(policy->editable,root.id);
+    if(!owned(s,root.id)||root.pinned)return false;
     if(!policy||!policy->restrictEdits)return !s.runtime.manual(root.id);
     return policy->shareGeometry&&root.visible&&root.prefab.empty()&&!layout::has(policy->frozen,root.id)&&
            layout::has(policy->editable,root.id);
@@ -205,7 +213,7 @@ void describe(Json& out,const Node& n,Id parent,bool adaptive) {
     if(adaptive&&n.type=="text"){
         if(allowed(styles,n.style))out.back()["style"]=n.style;
         auto source=n.bindings.find("text");
-        out.back()["text_source"]=source==n.bindings.end()?"literal":
+        out.back()["text_source"]=!n.data.empty()?"bound":source==n.bindings.end()?"literal":
             source->second=="timeA.hms"?"timeA.hms":"bound";
     }
     if(!n.marks.empty())out.back()["mark_count"]=n.marks.size();
@@ -237,6 +245,7 @@ Json inspect(const Workbench& s,Drawing scope,const LayoutPolicy* policy) {
             const auto index=nodes.size();
             describe(nodes,n,0,policy!=nullptr);
             if(s.runtime.manual(n.id))nodes[index]["manual"]=true;
+            if(selected(policy,n.id))nodes[index]["geometry_editable"]=true;
         } else {
             string kind = "reserved";
             if (n.name == "clock" || n.name == "explorer")
@@ -359,17 +368,21 @@ bool parseOp(const Workbench& s,const Json& src,cp::Op& op,unsigned& count,bool 
     const auto area=s.runtime.discover().area;
     if (!line(src, "kind", op.kind, 12, true) ||
         !number(src, "target", op.target, 0, maxId, op.kind != "create")) return false;
+    // Structural edits to explicitly selected AI views use the same policy
+    // as patches. permitted() still checks rendered nodes and app ownership.
+    const auto* explicitAccess=policy&&policy->explicitViews?policy:nullptr;
     if (op.kind == "create") {
         auto node = src.find("node");
         v2::Names scope;
         if(extended&&op.target&&!ancestors(s.view.root,op.target,scope))return false;
         return only(src, {"kind", "target", "node"}) && node != src.end() &&
-               (!op.target || (writable(s,op.target)&&s.view.get(op.target)->prefab.empty())) &&
+               (!op.target || (writable(s,op.target,explicitAccess)&&s.view.get(op.target)->prefab.empty())) &&
                parseNode(*node,op.node,1,count,op.target==0,field,area,extended?s.next:0,scope);
     }
     // The trusted protocol can still explicitly close a manually arranged
     // view. Adaptive calls additionally pass through permitted() below.
-    if (!writable(s,op.target,op.kind=="patch"?policy:nullptr)&&
+    const bool selectedRoot=selected(policy,op.target);
+    if (!writable(s,op.target,op.kind=="patch"?policy:explicitAccess)&&
         !(op.kind=="remove"&&owned(s,op.target)&&s.runtime.manual(op.target)))
         return false;
     if (op.kind == "remove") return only(src, {"kind", "target"});
@@ -378,10 +391,19 @@ bool parseOp(const Workbench& s,const Json& src,cp::Op& op,unsigned& count,bool 
             !number(src, "parent", op.parent, 0, maxId) ||
             !number(src, "x", op.node.box.x, 0, area.w-1, true) ||
             !number(src, "y", op.node.box.y, 0, area.h-1, true)) return false;
+        if(selectedRoot){
+            if(op.parent)return false;
+            // Move in place. Reparenting would also change the stacking order.
+            op.kind="patch";
+            op.fields={"x","y"};
+            return true;
+        }
         // Never reparent a local subtree into model ownership or the reverse.
-        return owned(s, op.target) ? !op.parent : op.parent && writable(s, op.parent)&&s.view.get(op.parent)->prefab.empty();
+        return owned(s, op.target) ? !op.parent : op.parent && writable(s,op.parent,explicitAccess)&&s.view.get(op.parent)->prefab.empty();
     }
-    if(!s.view.get(op.target)->prefab.empty())return false;
+    const auto* target=s.view.get(op.target);
+    if(!target->prefab.empty()&&(!selectedRoot||op.kind!="patch"||!src.contains("set")||
+       !only(src.at("set"),{"x","y","w","h"})))return false;
     if(extended&&(op.kind=="bind"||op.kind=="unbind"))return rebind(s,src,op);
     auto change = src.find("set");
     if(extended&&op.kind=="patch"&&only(src,{"kind","target","set"})&&change!=src.end()&&
@@ -393,7 +415,7 @@ bool parseOp(const Workbench& s,const Json& src,cp::Op& op,unsigned& count,bool 
         !attributes(*change, op.node, field, area)) return false;
     if ((change->contains("text") || change->contains("style")) &&
         s.view.get(op.target)->type != "text") return false;
-    if(change->contains("text")&&s.view.get(op.target)->bindings.count("text"))return false;
+    if(change->contains("text")&&(!target->data.empty()||target->bindings.count("text")))return false;
     for (auto field = change->begin(); field != change->end(); ++field) op.fields.push_back(field.key());
     return true;
 }
@@ -454,7 +476,18 @@ bool permitted(const Workbench& s,const Assistance& a,const cp::Op& op) {
     const auto& p=a.layout;
     for(const auto& n:s.view.root.children){
         if(!contains(n,op.target)&&!contains(n,op.parent))continue;
-        if(!editable(s,n,&p)||layout::has(p.frozen,n.id))return false;
+        if(!editable(s,n,&p))return false;
+        if(p.explicitViews){
+            if(!selected(&p,n.id)||!p.rendered.count(op.target)||
+               (op.parent&&!p.rendered.count(op.parent)))return false;
+            if(op.target==n.id&&op.kind=="remove")return false;
+            // The template's own state and business ports remain opaque.
+            // Native cards accept user-directed placement and text styling
+            // without transferring ownership or exposing their actions.
+            if(!owned(s,n.id)&&!(op.target==n.id&&geometryOnly(op))&&!contentPatch(op))return false;
+            continue;
+        }
+        if(layout::has(p.frozen,n.id))return false;
         if(s.runtime.manual(n.id)&&!contentPatch(op))return false;
         if(op.target!=n.id)continue;
         if(op.kind=="remove"&&!layout::has(p.removable,n.id))return false;
@@ -687,8 +720,9 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
         }
     }
     for(auto& alias:aliases)if(!catalog->used(alias.get<string>()))return error("invalid_request");
+    const bool explicitEdit=a&&a->layout.explicitViews&&!a->layout.selected.empty();
     std::vector<Id> manualEdits;
-    if(a)for(const auto& root:s.view.root.children){
+    if(a&&!explicitEdit)for(const auto& root:s.view.root.children){
         if(s.runtime.manual(root.id)&&editable(s,root,&a->layout)&&
            std::any_of(req.ops.begin(),req.ops.end(),[&](const auto& op){return contains(root,op.target);}))
             manualEdits.push_back(root.id);
@@ -803,7 +837,8 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
         if(a&&(!a->active()||!current(s,req,catalogVersion,a->inputEpoch)))
             return error("interaction_changed");
         auto candidate=s.runtime;
-        auto receipt=a?candidate.applyLayout(trial,shifts,manualEdits):candidate.apply(trial);
+        auto receipt=explicitEdit?candidate.applySelected(trial,a->layout.selected):
+                     a?candidate.applyLayout(trial,shifts,manualEdits):candidate.apply(trial);
         if(receipt.status=="rejected")return error(receipt.error.c_str());
         if(receipt.status!="committed")return a&&receipt.status=="suppressed"?
             suppressed(s,"protected"):response(s,receipt.status);
@@ -815,17 +850,21 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
         count=0;
         for(const auto& n:scene.root.children){
             auto* old=s.view.get(n.id);
-            if(!owned(s,n.id)&&old)continue;
-            if(!fits(n,1,count))return a?(planner.nodes>=maxNodes?
+            const bool mine=!old||owned(s,n.id);
+            const bool requested=explicitEdit&&selected(&a->layout,n.id);
+            if(!mine&&!requested)continue;
+            if(mine&&!fits(n,1,count))return a?(planner.nodes>=maxNodes?
                 suppressed(s,"node_limit"):correction(*a,"node_limit")):error("limit_exceeded");
             const auto b=n.bounds;
             if(!planner.inside(b)||b.w<8||b.h<4)return error("layout_unsatisfied");
             const bool repositioned=!old||!old->visible||!layout::same(b,old->bounds);
             layoutChanged|=repositioned;
+            const int gap=requested?0:layout::gap;
             if(a&&repositioned&&std::any_of(a->layout.exclusions.begin(),a->layout.exclusions.end(),
-               [&](Box exclusion){return layout::close(b,exclusion);}))return suppressed(s,"protected");
+               [&](Box exclusion){return layout::close(b,exclusion,gap);}))
+                return requested?correction(*a,"layout_unsatisfied"):suppressed(s,"protected");
             for(const auto& other:scene.root.children){
-                if(other.id==n.id||!other.visible||!layout::close(b,other.bounds,a&&repositioned?2:0))
+                if(other.id==n.id||!other.visible||!layout::close(b,other.bounds,a&&repositioned?gap:0))
                     continue;
                 // A user can stack windows. In-place edits must not undo or
                 // veto that choice. Both original outer boxes must be intact.
@@ -833,9 +872,10 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
                     auto* prior=s.view.get(other.id);
                     if(prior&&prior->visible&&layout::same(other.bounds,prior->bounds))continue;
                 }
+                if(explicitEdit)return correction(*a,"layout_unsatisfied");
                 return a?suppressed(s,"protected"):response(s,"suppressed");
             }
-            roots.push_back(n.id);
+            if(mine)roots.push_back(n.id);
             bool autoSized=old?std::find(s.adaptedRoots.begin(),s.adaptedRoots.end(),n.id)!=s.adaptedRoots.end():
                                a&&!a->precise;
             if(autoSized){adapted.push_back(n.id);area+=b.w*b.h;}
@@ -845,7 +885,7 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
             }))continue;
             changed.push_back(n.id);
             if(!old)additions.push_back(n.id);
-            if(old&&repositioned){
+            if(old&&repositioned&&!requested){
                 if(!autoSized||!a->layout.direct||!a->layout.explicitGeometry||a->reflowed||
                    !layout::has(a->layout.movable,n.id)||
                    !geometry.empty()||!shifts.empty()||a->created||fresh||trial.ops.size()!=1||
@@ -856,13 +896,13 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
             }
             if(!substantive(n))return correction(*a,"incomplete_view");
             const bool preserved=old&&!autoSized&&b.w<=old->bounds.w&&b.h<=old->bounds.h;
-            if(!a->precise&&!preserved&&(b.w>maxWidth||b.h>maxHeight||b.w*b.h>maxFootprint))
+            if(!requested&&!a->precise&&!preserved&&(b.w>maxWidth||b.h>maxHeight||b.w*b.h>maxFootprint))
                 return correction(*a,"size_limit");
         }
         if(a){
             // The planner counts overlapping windows once. An unchanged
             // layout consumes no additional area, even if the box sum is larger.
-            if(layoutChanged&&area>std::max(planner.used,planner.capacity)){problem="area_limit";continue;}
+            if(!explicitEdit&&layoutChanged&&area>std::max(planner.used,planner.capacity)){problem="area_limit";continue;}
             if(args.contains("series")&&(changed.size()!=1||
                !proportional(args.at("series"),*scene.get(changed.front()))))
                 return correction(*a,"series_scale_or_sum");
@@ -888,7 +928,9 @@ Json batch(Workbench& s, const Json& args, bool extended, Assistance* a) {
             }
             a->created+=fresh;
             a->confirmedRoots=changed;
-            a->movedOnly=!changed.empty()&&std::all_of(trial.ops.begin(),trial.ops.end(),geometryOnly);
+            // Incidental reflow cannot fulfil a request for new content.
+            // An explicit placement edit is itself the requested outcome.
+            a->movedOnly=!explicitEdit&&!changed.empty()&&std::all_of(trial.ops.begin(),trial.ops.end(),geometryOnly);
             if(!geometry.empty()||!shifts.empty())a->reflowed=true;
             for(const auto& shift:shifts)a->shiftedRoots.push_back(shift.root);
             if(!changed.empty())a->focus=changed.back();
@@ -1100,7 +1142,7 @@ Json combineOperations(const Json& calls){
             }else if(op.at("kind")=="patch"){
                 Id target;
                 if(!number(op,"target",target,1,maxId,true)||!op.contains("set")||
-                   !only(op.at("set"),{"text","style","marks"})||op.at("set").empty())return {};
+                   !only(op.at("set"),{"text","style","marks","x","y","w","h"})||op.at("set").empty())return {};
                 for(auto it=op.at("set").begin();it!=op.at("set").end();++it)
                     if(!writes.emplace(target,it.key()).second)return {};
             }else return {};
@@ -1269,7 +1311,7 @@ string adaptivePrompt(const Intent& p,Box area){
         "For existing content use kind=patch with target and set. Patch a literal text node's text or style, "
         "or replace the marks of a graphic. For bound text keep the source and patch only the style or "
         "a separate title. Text styles include heading, strong, note, value and subtle. "
-        "Combine all requested edits in one ops array and preserve outer bounds. "
+        "Combine all requested edits in one ops array. Preserve bounds unless explicitly asked to change them. "
         "For several new windows use one create per window in one ops array. Keep edits and creations "
         "separate. Limits are 8 ops and 24 nodes total. No presets. "
         "Available containers are window and group with relative positions, and column and row for flow. "

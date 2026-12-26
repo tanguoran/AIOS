@@ -16,6 +16,10 @@ struct TurnRecovery {
     bool resumed = false;
     bool verify = false;
     bool canvasProposal = false;
+    bool inspectCorrection = false, inspectCorrected = false;
+    std::string catalogIssue;
+    bool dismissCorrection = false;
+    std::string dismissIssue;
     bool textRecovery = false;
     bool textBlocked = false;
     bool revisionPending = false, revisionReminder = false;
@@ -31,7 +35,8 @@ struct TurnRecovery {
 
     void receipt(const std::string& tag, const std::string& status) {
         used.insert(tag);
-        if (tag != "canvas_apply" && tag != "canvas_dismiss" && tag != "canvas_layout") return;
+        if (tag != "canvas_apply" && tag != "canvas_dismiss" && tag != "canvas_layout" &&
+            tag != "canvas_window" && tag != "canvas_web_apply" && tag != "system_object_apply") return;
         if(!applies)firstApply=status;
         ++applies;
         lastApply = status;
@@ -102,7 +107,7 @@ struct TurnRecovery {
             const auto& name = item.at("function").at("name").get_ref<const std::string&>();
             // The dispatcher validates these parallel fragments as one
             // atomic operation. A previously attempted group stays spent.
-            const bool grouped=name=="canvas_dismiss"||name=="canvas_apply";
+            const bool grouped=name=="canvas_dismiss"||name=="canvas_apply"||name=="canvas_web_apply";
             if (commits || used.count(name) || (!grouped&&!seen.insert(name).second) ||
                 std::none_of(req.tools.begin(), req.tools.end(), [&](const Json& tool) {
                     return tool.at("function").at("name") == name;

@@ -304,7 +304,12 @@ void Shell::dispatch(std::string_view line) {
     if (line == "help") {
         std::puts("Commands: help version status uptime clear reboot poweroff\n"
                   "          caps | put KEY VALUE | get KEY | list | watch | unwatch | admin");
-        if (guest_questions) std::puts("          ask TEXT | ai help");
+        if (guest_questions) std::puts("          ask TEXT | ai help\n"
+            "          objects list | create timer SECONDS | create memo/check/counter\n"
+            "          objects info/open/delete KEY | timer.pause/timer.start/timer.reset KEY [FIELD]");
+    } else if(guest_questions&&line.substr(0,8)=="objects ") {
+        if(!demo::Questions::valid(line,demo::Questions::maxQuestion))std::puts("Invalid object command.");
+        else if(!ask_canvas("@"+std::string(line)))std::puts("System service unavailable.");
     } else if(guest_questions&&(line=="ai"||line=="ai help")) {
         std::puts("ai status | ai probe | ai endpoint HTTPS_BASE | ai model NAME | ai timeout MS\n"
                   "ai key (hidden prompt) | ai on | ai off | ai forget | ai cancel\n"

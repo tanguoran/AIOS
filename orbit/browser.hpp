@@ -20,6 +20,7 @@ public:
     bool userVisit(const std::string& url);
     auto visibility()const{return ui_.visibility();}
     bool ready() const { return mode_ != 0; }
+    bool idleStart() const { return fresh_ && ui_.view.focus.empty() && !hasFrame(); }
     canvas::Rect pageRect() const { return ui_.bounds(portId(Part::Page)); }
     bool hasFrame() const { return ui_.hasFrame(portId(Part::Page)); }
     std::string headerNotice() const;

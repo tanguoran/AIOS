@@ -302,6 +302,21 @@ void removeView(){
     assert(!ui.frame().views.count(memo)&&ui.frame().views.at(other).placed);
     for(const auto& hit:ui.hits)assert(hit.owner!=memo);
     assert(!s.removeView(memo)&&!s.dismissed&&!s.runtime.suppressed());
+
+    // The displayed selection can span manual, pinned and non-AI views.
+    // A stale or hidden member must not release a pin or remove a subset.
+    const auto current=s.view.revision;
+    const auto system=id("system");
+    for(auto invalid:{cp::Id{0},fixed,child,id("hidden"),id("bound")}){
+        assert(!s.removeViews({system,other,fixed,invalid},true));
+        assert(s.view.revision==current&&s.view.get(fixed)->pinned&&s.view.get(system)&&s.view.get(other));
+    }
+    s.runtime.suppress(true);
+    assert(!s.removeViews({system,fixed},true));
+    s.runtime.suppress(false);
+    assert(s.removeViews({system,other,fixed},true));
+    assert(s.view.revision==current+1&&!s.view.get(fixed)&&!s.view.get(system)&&!s.view.get(other));
+    assert(s.view.get(id("hidden"))&&s.view.get(id("bound"))&&s.adaptedRoots.empty());
 }
 
 void removeViews(){

@@ -19,8 +19,8 @@ namespace {
 
 constexpr std::size_t max_clients = 16;
 constexpr std::size_t max_line = 512;
-constexpr std::size_t max_output = 32 * 1024;
-constexpr std::size_t runtime_line = prefab_wire::max_data + 64;
+constexpr std::size_t max_output = 64 * 1024;
+constexpr std::size_t runtime_line = 48 * 1024 + 32;
 static_assert(runtime_line < max_output, "One complete prefab must fit in the reply queue");
 volatile sig_atomic_t stopping = 0;
 
@@ -252,6 +252,7 @@ void flush(Core& core, Client& client) {
 bool run(Core& core, int listener, Clients& clients) {
     std::array<pollfd, max_clients + 1> fds{};
     while (!stopping) {
+        core.tick();
         fds.back() = {listener, POLLIN, 0};
         for (std::size_t i = 0; i < clients.size(); ++i) {
             const Client& client = clients[i];

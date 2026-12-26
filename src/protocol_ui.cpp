@@ -1,8 +1,12 @@
 #include "board_controls.hpp"
+#include "board_motion.hpp"
 #include "protocol_ui.hpp"
 #include "workspace.hpp"
 #ifdef AIOS_ORBIT
 #include "host.hpp"
+#endif
+#ifdef AIOS_WEB_CARDS
+#include "cards-host.hpp"
 #endif
 #include <cstdio>
 #include <set>
@@ -214,7 +218,11 @@ Rect UI::physical(cp::Box b) const {
 }
 #ifdef AIOS_ORBIT
 std::vector<cp::Box> UI::externalAreas() const {
-    return appHost ? appHost->areas() : std::vector<cp::Box>{};
+    auto areas=appHost ? appHost->areas() : std::vector<cp::Box>{};
+#ifdef AIOS_WEB_CARDS
+    if(cardsHost&&!checks)cardsHost->appendAreas(areas);
+#endif
+    return areas;
 }
 #endif
 void UI::label(string s,int x,int y,double vu,RGB color,int align,bool bold) {
@@ -734,16 +742,30 @@ void UI::toolbar() {
     const bool layout=layoutPending&&!working;
     const bool assist=!working&&(model.quiet||model.dismissed);
     const bool offer=!typing&&!reading&&!drag.owner&&panel==Panel::None&&(layout||assist);
+    const bool librarySlot=personal&&!offer&&!drag.owner;
+    const int statusStart=librarySlot?74:personal?62:50;
+    if(personal){
+        const auto count=dueCount>99?"99+":to_string(dueCount);
+        if(!working&&!typing&&panel==Panel::None)
+            action(50,12,dueCount?"到期  "+count:"提醒   F4","inbox",dueCount>0);
+        else statusText(50,12,dueCount?"到期  "+count:"提醒   F4",dueCount?blue:dim);
+        if(librarySlot){
+            if(!working&&!typing&&panel==Panel::None)action(62,12,"资料   F5","library",false);
+            else statusText(62,12,"资料   F5",dim);
+        }
+    }
     if(offer){
         if(layout)action(75+extra,17,"预览布局   G","layout",true);
         else action(75+extra,17,"允许辅助绘图","resume-visuals",true);
     }
-    if(drag.owner)
-        statusText(50,42+extra,"网格吸附   "+to_string(drag.target.x)+", "+to_string(drag.target.y)+
+    if(arrival&&!drag.owner&&!offer)
+        statusText(statusStart,92-statusStart+extra,"新提醒   ·   F4",blue);
+    else if(drag.owner)
+        statusText(statusStart,92-statusStart+extra,"网格吸附   "+to_string(drag.target.x)+", "+to_string(drag.target.y)+
                    " VU   ·   Esc 取消",blue);
     else if(!working&&!offer&&model.notice.empty()&&selectedView&&model.view.get(selectedView))
-        statusText(50,42+extra,"已选中窗口",blue);
-    else statusText(50,(offer?24:42)+extra,model.notice,ink);
+        statusText(statusStart,92-statusStart+extra,"已选中窗口",blue);
+    else statusText(statusStart,(offer?74:92)-statusStart+extra,model.notice,ink);
     if(enabled&&!working&&!typing&&panel==Panel::None)
         action(93+extra,13,"上下文   K","context",false);
     statusText(106+extra,18,enabled?modelName:date,dim);
@@ -884,7 +906,7 @@ void UI::cloudControls() {
     if(typing||panel!=Panel::None)return;
     if(!reading){
         if(!answer.empty()||working){
-            auto rows=wrap(answer.empty()?"正在回答…":answer,25,1.74);
+            auto rows=wrap(expandAnswer?"回答后自动展开":answer.empty()?"正在回答…":answer,25,1.74);
             Rect preview=physical(answerPreview());
             box(preview,white,px(3),226);
             label((working?rows.back():rows.front())+(rows.size()>1?"…":""),preview.x+px(2),preview.cy(),1.74,dim);
@@ -919,6 +941,11 @@ void UI::cloudControls() {
     button({95,78,20,6},working?"stop":"prompt",working?"停止":"继续提问",true);
 }
 
+void UI::showRecord(int index,const string& text){
+    library.index=index;
+    library.page=0;
+    library.lines=wrapGlyphs(*this,text,px(99),px(2.03));
+}
 void UI::overlay() {
     if(panel==Panel::None){
         if(cloud)return;
@@ -935,13 +962,14 @@ void UI::overlay() {
         return;
     }
     hits.clear();
-    box({0,0,W,H},0x0c1f40,113);
+    box({0,0,W,H},0x0c1f40,0,113);
     const auto desktop=model.runtime.discover().area;
-    const int dx=(desktop.w-work::width)/2,dy=(desktop.h-work::bottom)/2;
+    const int trim=panel==Panel::Inbox&&!month.visible()?10*(5-std::clamp(int(inbox.size()),1,5)):0;
+    const int dx=(desktop.w-work::width)/2,dy=(desktop.h-work::bottom+trim)/2;
     const int panelX=px(dx),panelY=px(dy);
     auto popup=[&](cp::Box b){b.x+=dx;b.y+=dy;return physical(b);};
     Rect pane=popup({50,29,60,42});
-    surface(pane);
+    if(panel!=Panel::Inbox&&panel!=Panel::Library)surface(pane);
     auto title=[&](string t){label(t,W/2,panelY+px(35),2.9,ink,1,true);};
     auto button=[&](cp::Box area,string t,string a,bool primary) {
         auto r=popup(area);
@@ -950,16 +978,6 @@ void UI::overlay() {
         add(r,a);
     };
     auto sub=[&](string t,int y){label(t,W/2,panelY+px(y),2.1,dim,1);};
-#ifdef AIOS_ORBIT
-    if(panel==Panel::OrbitClose){
-        title("End this Orbit session?");
-        sub("Only the empty address bar will remain.",44);
-        sub("History and unsaved input will be lost.",50);
-        button({55,61,24,6},"Cancel","cancel",true);
-        button({81,61,24,6},"End session","orbit/close",false);
-        return;
-    }
-#endif
     if(panel==Panel::Context||panel==Panel::Layout){
         const bool privacy=panel==Panel::Context;
         surface(popup({32,19,96,62}));
@@ -1027,6 +1045,203 @@ void UI::overlay() {
         button({67,73,26,5},"返回","cancel",false);
         return;
     }
+    if(panel==Panel::Library){
+        auto& p=library;
+        surface(popup({22,9,116,82}));
+        auto textAt=[&](const string& s,int x,double y,double size,RGB color,bool strong=false){
+            label(s,panelX+px(x),panelY+px(y),size,color,0,strong);
+        };
+        auto single=[&](const string& s,int width,double size,bool strong=false){
+            auto lines=wrapGlyphs(*this,s,px(width-2),px(size),strong);
+            if(lines.empty())return string{};
+            return lines.front()+(lines.size()>1?"…":"");
+        };
+        if(p.details()){
+            const auto& row=p.rows[p.index];
+            button({28,13,12,6},"返回","cancel",false);
+            textAt(single(row.title,63,2.62,true),43,16,2.62,ink,true);
+            auto del=popup({113,13,19,6});
+            box(del,0xffeef0,px(1.6));
+            label("删除数据",del.cx(),del.cy(),1.95,0xba243d,1,true);
+            add(del,"lib-delete");
+            textAt(single(row.types,71,1.9),28,23,1.9,blue,true);
+            textAt("仅在本机查看   ·   此刻快照",105,23,1.78,dim);
+            box(popup({27,27,106,51}),0xf4f7fc,px(1.7));
+            for(int n=0;n<Library::perPage;++n){
+                int index=p.page*Library::perPage+n;
+                if(index>=int(p.lines.size()))break;
+                textAt(p.lines[index],30,30.6+3.36*n,2.03,ink);
+            }
+            if(p.page)button({28,81,13,6},"上一页","lib-prev",false);
+            if(p.page+1<p.pages())button({119,81,13,6},"下一页","lib-next",false);
+            label(p.status.empty()?to_string(p.page+1)+"  /  "+to_string(p.pages()):p.status,
+                  W/2,panelY+px(84),1.87,dim,1);
+            return;
+        }
+        textAt("本机资料库",28,16,2.9,ink,true);
+        const auto search=popup({49,13,55,6});
+        box(search,0xf1f5fc,px(1.8));
+        if(p.query.empty())textAt("直接输入，搜索标题或正文",51,16,1.86,dim);
+        else{
+            string text=p.query;
+            while(!text.empty()&&runWidth(*this,text,px(1.95),false)>px(42))text.erase(0,1);
+            textAt(text+"|",51,16,1.95,ink);
+            auto clear=popup({95,13,9,6});
+            label("清空",clear.cx(),clear.cy(),1.78,blue,1,true);
+            add(clear,"lib-clear");
+        }
+        button({106,13,12,6},"刷新","lib-refresh",false);
+        button({120,13,12,6},"关闭","cancel",true);
+        int x=28;
+        for(const auto& c:Library::categories){
+            const auto r=popup({x,22,8,5});
+            const bool chosen=p.kind==c.kind;
+            if(chosen||r.contains(mx,my))box(r,chosen?blue:pale,px(1.6));
+            label(c.name,r.cx(),r.cy(),1.77,chosen?white:dim,1,true);
+            add(r,string("lib-kind/")+c.kind);
+            x+=8;
+        }
+        if(p.rows.empty()){
+            label(p.query.empty()&&p.kind.empty()?"本机还没有资料":"没有匹配的资料",W/2,panelY+px(51),2.5,ink,1,true);
+            label("保存的资料会留在这里，关闭卡片不影响数据",W/2,panelY+px(57),1.9,dim,1);
+        }
+        for(size_t i=0;i<p.rows.size();++i){
+            const auto& row=p.rows[i];
+            const int y=30+int(i)*10;
+            box({panelX+px(28),panelY+px(y),px(104),1},0xe0e8f4);
+            auto suffix=to_string(i);
+            const auto area=popup({28,y,64,10});
+            if(area.contains(mx,my))box(area,0xf4f7fc,px(1.6));
+            textAt(single(row.title,62,2.22,true),29,y+3.3,2.22,ink,true);
+            textAt(single(row.types,62,1.77),29,y+6.9,1.77,dim);
+            add(area,"lib-view/"+suffix);
+            if(row.view&&!row.open)button({101,y+2,15,6},"重开卡片","lib-open/"+suffix,true);
+            else textAt(row.open?"白板上":"已保存",105,y+5,1.77,row.open?green:dim,true);
+            button({119,y+2,13,6},"查看","lib-view/"+suffix,false);
+        }
+        if(p.offset)button({28,81,13,6},"上一页","lib-prev",false);
+        if(p.more)button({119,81,13,6},"下一页","lib-next",false);
+        label(p.status.empty()?"搜索仅在本机进行    ·    F5 关闭":p.status,W/2,panelY+px(84),1.82,dim,1);
+        return;
+    }
+    if(panel==Panel::Inbox){
+        surface(popup({30,14,100,72-trim}));
+        auto textAt=[&](string t,int x,double y,double size,RGB color,bool bold=false){
+            label(t,panelX+px(x),panelY+px(y),size,color,0,bold);
+        };
+        if(month.visible()){
+            textAt(month.first.substr(0,7),35,19,2.9,ink,true);
+            textAt("东京时间   ·   月历",35,22.3,1.7,dim);
+            button({55,17,9,6},"上年","year-prev",false);
+            button({66,17,9,6},"上月","month-prev",false);
+            button({77,17,9,6},"本月","month-today",false);
+            button({88,17,9,6},"下月","month-next",false);
+            button({99,17,10,6},"下年","year-next",false);
+            button({112,17,13,6},"关闭","cancel",true);
+            constexpr const char* week[]={"一","二","三","四","五","六","日"};
+            for(int i=0;i<7;++i)label(week[i],panelX+px(41+13*i),panelY+px(26),1.95,i<5?dim:blue,1,true);
+            constexpr RGB orange=0xa24a0b;
+            for(size_t i=0;i<month.days.size();++i){
+                const auto& d=month.days[i];
+                int index=month.weekday-1+int(i),col=index%7,row=index/7;
+                auto r=popup({35+13*col,29+8*row,12,7});
+                const bool today=d.date==month.today,chosen=d.date==inboxDay;
+                const bool hover=r.contains(mx,my)||focus=="date/"+d.date;
+                RGB bg=today?blue:hover?0xdce7ff:chosen?pale:col<5?0xf6f8fc:0xedf2fb;
+                if(!today&&chosen){
+                    box(r,blue,px(1.3));
+                    box({r.x+1,r.y+1,r.w-2,r.h-2},bg,px(1.3)-1);
+                }else box(r,bg,px(1.3));
+                const bool marked=d.events||d.pending||d.alarms;
+                label(to_string(i+1),r.cx(),marked?r.y+px(2.05):r.cy(),2.18,today?white:ink,1,true);
+                auto count=[&](int value,int offset,RGB fg,RGB tint){
+                    if(!value)return;
+                    Rect tag={r.cx()+px(offset)-px(1.7),r.y+px(3.73),px(3.4),px(2.65)};
+                    box(tag,tint,px(.88));
+                    label(value>99?"99+":to_string(value),tag.cx(),tag.cy(),1.55,fg,1,true);
+                };
+                count(d.events,-4,blue,0xdce6ff);
+                count(d.pending,0,green,0xd6f4ec);
+                count(d.alarms,4,orange,0xffe8d4);
+                add(r,"date/"+d.date);
+            }
+            if(inboxStatus.empty()){
+                textAt("日程",35,80,1.9,blue,true);
+                textAt("待办",42,80,1.9,green,true);
+                textAt("闹钟",49,80,1.9,orange,true);
+                textAt("点日期查看安排",61,80,1.85,dim);
+            }else textAt(inboxStatus,35,80,1.95,dim);
+            button({99,77,11,6},"今天","day-today",false);
+            button({112,77,13,6},"已到期","inbox-due",false);
+            return;
+        }
+        const bool day=!inboxDay.empty();
+        if(day){
+            textAt(inboxDay,35,19,2.55,ink,true);
+            textAt(inboxWeekday+"   ·   东京时间",35,22.3,1.7,dim);
+            button({54,17,8,6},"月历","month-open",false);
+            button({64,17,10,6},"前一天","day-prev",false);
+            button({76,17,9,6},"今天","day-today",false);
+            button({87,17,10,6},"后一天","day-next",false);
+            button({99,17,11,6},"已到期","inbox-due",false);
+        }else{
+            textAt("已到期",35,20,2.9,ink,true);
+            textAt("东京时间   ·   "+to_string(dueCount)+" 项",47,20,1.75,dim);
+            button({66,17,14,6},"月历","month-open",false);
+            button({82,17,14,6},"日历","day-today",false);
+            button({98,17,12,6},"刷新","inbox-refresh",false);
+        }
+        button({112,17,13,6},"关闭","cancel",true);
+        if(inbox.empty()){
+            label(day?"这一天没有安排":"暂无到期提醒",W/2,panelY+px(28),2.5,ink,1,true);
+            label(day?"按左右方向键切换日期，Home 回到今天":"关机期间错过的提醒会安静地保存在这里",
+                  W/2,panelY+px(33),1.95,dim,1);
+        }
+        for(size_t i=0;i<inbox.size()&&i<5;++i){
+            const auto& row=inbox[i];
+            const auto y=25+int(i)*10;
+            const string suffix=to_string(i);
+            box({panelX+px(35),panelY+px(y),px(90),1},0xe0e8f4);
+            if(day){
+                textAt(row.when,35,y+3.25,2.04,ink,true);
+                textAt(row.kind,35,y+6.75,1.65,row.done?green:blue,true);
+                auto names=wrapGlyphs(*this,row.title,px(45),px(2.12));
+                if(!names.empty())textAt(names[0]+(names.size()>1?"…":""),60,y+5,2.08,row.done?dim:ink,true);
+                if(row.canFinish)button({109,y+2,16,6},"完成","finish/"+suffix,true);
+                else if(row.canReopen)button({109,y+2,16,6},"撤销完成","reopen/"+suffix,false);
+                continue;
+            }
+            auto names=wrapGlyphs(*this,row.title,px(41),px(2.2));
+            if(!names.empty())textAt(names[0]+(names.size()>1?"…":""),35,y+3.25,2.1,ink,true);
+            textAt(row.kind,35,y+6.75,1.65,blue,true);
+            textAt(row.when,43,y+6.75,1.75,dim);
+            if(row.canFinish)button({80,y+2,11,6},"完成","finish/"+suffix,true);
+            button({93,y+2,19,6},"稍后 9 分钟","later/"+suffix,false);
+            button({114,y+2,11,6},"忽略","ack/"+suffix,false);
+        }
+        if(inboxOffset)button({35,77-trim,13,6},"上一页","inbox-prev",false);
+        if(inboxMore)button({112,77-trim,13,6},"下一页","inbox-next",false);
+        if(!inboxStatus.empty()||!inbox.empty())
+            label(inboxStatus.empty()?(day?"左右键切换日期    ·    Home 回到今天":"忽略只移除这次提醒，原记录保留"):inboxStatus,
+                  W/2,panelY+px(80-trim),1.82,dim,1);
+        return;
+    }
+    if(panel==Panel::ObjectDelete){
+        title("删除本机数据？");
+        auto lines=wrapGlyphs(*this,objectDeleteTitle,px(50),px(2.1));
+        if(!lines.empty())sub(lines[0],41);
+        if(lines.size()>1)sub(lines[1]+(lines.size()>2?"…":""),45);
+        auto counts=wrapGlyphs(*this,objectDeleteContents,px(52),px(1.8));
+        for(size_t i=0;i<counts.size()&&i<2;++i)
+            label(counts[i],W/2,panelY+px(49+int(i)*3),1.8,ink,1,true);
+        sub("将删除此记录和关联视图。无法撤销",56);
+        button({55,61,24,6},"取消","cancel",false);
+        auto del=popup({81,61,24,6});
+        box(del,0xc02736,px(1.6));
+        label("删除数据",del.cx(),del.cy(),2,white,1,true);
+        add(del,"delete-object");
+        return;
+    }
     bool single=panel==Panel::Help||panel==Panel::Reminder;
     if(single)button({68,61,24,6},"知道了","cancel",true);
     else{
@@ -1068,7 +1283,7 @@ void UI::guides(Rect r) {
     for(int y=cloud?work::top:legacyTop;y<=(cloud?model.runtime.discover().area.h:legacyBottom);y+=pitch)
         box({r.x-stroke/2,top+px(y)-px(.7),stroke,px(1.4)},blue,0,144);
 }
-void UI::draw() {
+void UI::draw(canvas::BoardMotion* motion,std::chrono::steady_clock::time_point stamp) {
     pixels=background;
     hits.clear();
     draftFrame={};
@@ -1078,19 +1293,49 @@ void UI::draw() {
     draftFrame.interaction=model.interactionSerial;
     draftFrame.sheet=reading;
     draftFrame.typing=typing;
+    draftFrame.modal=panel!=Panel::None;
     liveSeconds=false;
     if(slider.revision!=model.view.revision||panel!=Panel::None)slider={};
     const cp::Node* active=nullptr;
     const auto target=physical(drag.target);
     if(drag.owner)guides(target);
+    // Trial renderers and pointer captures always use exact logical geometry.
+    if(checks||drag.owner)motion=nullptr;
+    const auto shown=[&](const cp::Node& n){return n.visible&&binding(n,"visible",1);};
+#ifdef AIOS_ORBIT
+    bool surfaceVisible=false;
+#endif
+    if(motion){
+        std::vector<canvas::BoardMotion::Item> stack;
+        for(const auto& n:model.view.root.children)if(shown(n)){
+            const auto& roots=model.adaptedRoots;
+            const bool adapted=std::find(roots.begin(),roots.end(),n.id)!=roots.end();
+            stack.push_back({{n.id,n.generation},n.bounds,physical(n.bounds),px(adapted?2:3)});
+        }
+#ifdef AIOS_WEB_CARDS
+        if(cardsHost&&!checks)cardsHost->appendMotion(*this,stack);
+#endif
+#ifdef AIOS_ORBIT
+        const auto areas=appHost&&!checks ? appHost->areas() : std::vector<cp::Box>{};
+        if(!areas.empty()){
+            surfaceVisible=true;
+            const auto b=areas.front();
+            stack.push_back({{0,appHost->compact()?2u:1u},b,physical(b),px(2)});
+        }
+#endif
+#ifdef AIOS_WEB_CARDS
+        if(cardsHost&&!checks)cardsHost->appendMotion(*this,stack,true);
+#endif
+        motion->begin(*this,stack,unit,stamp,panel==Panel::None);
+    }
     for(auto& n:model.view.root.children){
-        if(cloud&&!drag.owner&&panel==Panel::None&&n.visible&&
-           std::find(model.aiRoots.begin(),model.aiRoots.end(),n.id)!=model.aiRoots.end()){
+        if(cloud&&!drag.owner&&panel==Panel::None&&n.visible&&!n.internal){
             observing=&draftFrame.views[n.id];
             observing->id=ai::ViewIdentity::from(n);
             observing->clear=true;
         }
         if(n.id==drag.owner)active=&n;
+        else if(motion&&shown(n))motion->paint(*this,[&]{element(n,n.id);});
         else element(n,n.id);
         observing=nullptr;
     }
@@ -1101,9 +1346,17 @@ void UI::draw() {
         const int inner=std::max(1,px(.54));
         box({target.x-inner,target.y-inner,2*inner,2*inner},blue,inner);
     }
-#ifdef AIOS_ORBIT
-    if(appHost&&!checks)appHost->draw(*this);
+#ifdef AIOS_WEB_CARDS
+    if(cardsHost&&!checks)cardsHost->draw(*this,motion);
 #endif
+#ifdef AIOS_ORBIT
+    if(surfaceVisible)motion->paint(*this,[&]{appHost->draw(*this);});
+    else if(appHost&&!checks)appHost->draw(*this);
+#endif
+#ifdef AIOS_WEB_CARDS
+    if(cardsHost&&!checks)cardsHost->draw(*this,motion,true);
+#endif
+    if(motion)motion->end(*this);
     controls();
     if(cloud)cloudControls();
     overlay();

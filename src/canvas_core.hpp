@@ -19,6 +19,21 @@ namespace canvas {
 
 class CoreClient {
 public:
+    std::string personal(const std::string& packet){
+        std::string wire(64*1024,'\0');
+        auto result=request("1 system.objects "+packet+"\n",1200,&wire);
+        if(result.substr(0,5)!="OK 1 ")return {};
+        return std::string(result.substr(5));
+    }
+#ifdef AIOS_WEB_CARDS
+    std::string widgetProgress(const std::string& command){
+        std::string wire(aios::prefab_wire::max_data+16,'\0');
+        auto result=request("1 widget.progress "+command+"\n",500,&wire);
+        if(result=="OK 1")return "empty";
+        if(result.substr(0,5)!="OK 1 ")return {};
+        return std::string(result.substr(5));
+    }
+#endif
 #ifdef AIOS_ORBIT
     bool webAccess(char mode, const std::string& requestText, const std::string& expected) {
         return request(std::string("1 web.access ")+mode+" "+requestText+"\n",250)

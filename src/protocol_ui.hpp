@@ -2,18 +2,32 @@
 #include "protocol_scenes.hpp"
 #include "raster.hpp"
 #include "result_verification.hpp"
+#include "library.hpp"
+#include <chrono>
+namespace canvas { class BoardMotion; }
+namespace aios { class PersonalClient; }
 
 #ifdef AIOS_ORBIT
 namespace orbit { class Host; }
+#endif
+#ifdef AIOS_WEB_CARDS
+namespace orbit { class CardsHost; }
 #endif
 
 namespace demo {
 using canvas::Rect;
 using canvas::RGB;
-enum class Panel { None, Confirm, Settings, Help, Power, Reminder, Context, Layout
-#ifdef AIOS_ORBIT
-    , OrbitClose
-#endif
+enum class Panel { None, Confirm, Settings, Help, Power, Reminder, Context, Layout, ObjectDelete, Inbox, Library };
+struct InboxRow {
+    string title,when,kind;
+    bool canFinish=false,done=false,canReopen=false;
+};
+struct InboxMonth {
+    struct Day {string date;int events,pending,alarms;};
+    string first,today;
+    int weekday=1;
+    std::vector<Day> days;
+    bool visible()const{return !days.empty();}
 };
 struct Alarm {
     bool enabled=false, ready=false;
@@ -32,6 +46,18 @@ struct Hit {
 struct UI : canvas::Raster {
     explicit UI(int width,int height);
     cp::Box answerPreview() const;
+#ifdef AIOS_WEB_CARDS
+    orbit::CardsHost* cardsHost=nullptr;
+#endif
+    aios::PersonalClient* personal=nullptr;
+    string objectDeleteTitle,objectDeleteContents;
+    Library library;
+    void showRecord(int index,const string& text);
+    std::vector<InboxRow> inbox;
+    InboxMonth month;
+    int inboxOffset=0,dueCount=0;
+    bool inboxMore=false,arrival=false;
+    string inboxStatus,inboxDay,inboxWeekday;
 #ifdef AIOS_ORBIT
     orbit::Host* appHost=nullptr; // Live UI only. Trial renderers have no connection.
     std::vector<cp::Box> externalAreas() const;
@@ -39,6 +65,7 @@ struct UI : canvas::Raster {
     Workbench model;
     bool cloud=false,connected=false,enabled=false,working=false,typing=false,reading=false;
     bool localReceipt=false,offlineCanvas=false;
+    bool expandAnswer=false;
     string answer,draft,modelName,answerNotice;
     string contextInfo, destinationInfo, layoutInfo;
     bool layoutPending=false;
@@ -65,7 +92,8 @@ struct UI : canvas::Raster {
     string focus;
     double unit;
     int left,top;
-    void draw();
+    void draw(canvas::BoardMotion* motion=nullptr,
+              std::chrono::steady_clock::time_point stamp=std::chrono::steady_clock::now());
     // Called only by the display owner after present() returns.
     void recordFrame(bool success);
     const ai::FrameEvidence& frame() const {return written;}

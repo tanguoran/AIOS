@@ -14,11 +14,11 @@ BUILD = Path("build/cross")
 ZIG = CACHE / "ziglang/zig.exe"
 MACHINES = {"x86_64": 62, "aarch64": 183}
 PROGRAMS = {
-    "aios-core": "main core server store",
+    "aios-core": "main core server store personal_store",
     "aios-shell": "shell",
     "aios-canvas": "canvas raster media display",
-    "aios-protocol": ("protocol_main inference ai_tools conversation conversation_context "
-                      "protocol protocol_scenes protocol_ui raster display"),
+    "aios-protocol": ("protocol_main inference ai_tools conversation conversation_context conversation_mcp "
+                      "protocol protocol_scenes protocol_ui personal_client raster display"),
 }
 LIBS = ("ssl", "crypto", "z")
 
@@ -96,16 +96,19 @@ def verify_elf(arch, data):
 
 
 def compile_guest(arch):
+    from sqlite_guest import compile_sqlite
     root = BUILD / arch
     root.mkdir(parents=True, exist_ok=True)
     os.environ["ZIG_GLOBAL_CACHE_DIR"] = str((CACHE / "zig-cache").resolve())
     extract_libs(arch)
     curl = build_curl(arch)
+    sqlite = compile_sqlite(arch)
     base = [ZIG, "c++", "-target", f"{arch}-linux-musl", "-static", "-O2", "-g",
             "-std=c++17", "-fno-exceptions", "-fno-rtti", "-DNDEBUG", "-Isrc",
-            "-I.cache/win/json-3.12.0/include", "-I.cache/win/curl-8.23.0/include"]
+            "-I.cache/win/json-3.12.0/include", "-I.cache/win/curl-8.23.0/include", "-I.cache/sqlite"]
     inputs = sorted(Path("src").glob("*.hpp")) + [Path("src/stb_image.h"), Path(__file__),
-                                                 Path("tools/cross/packages.json"), Path("tools/cross/setup.py")]
+                                                 Path("tools/cross/packages.json"), Path("tools/cross/setup.py"),
+                                                 Path("tools/sqlite_source.py")]
     common = hashlib.sha256(str(base).encode())
     for path in inputs:
         common.update(path.read_bytes())
@@ -126,6 +129,8 @@ def compile_guest(arch):
     for name, sources in PROGRAMS.items():
         objs = [root / f"{unit}.o" for unit in sources.split()]
         libs = [curl, *(root / "usr/lib" / f"lib{lib}.a" for lib in LIBS)] if name == "aios-protocol" else []
+        if name == "aios-core":
+            libs.append(sqlite)
         binary = root / name
         print("LINK", arch, name, flush=True)
         subprocess.run([*base, *objs, *libs, "-o", binary], check=True)

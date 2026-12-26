@@ -178,9 +178,12 @@ def assemble(arch, output, orbit=False):
         from orbit_web import verify_web
         binaries = BUILD / arch / "orbit"
         sources = {"aios-shell": BUILD / arch, **dict.fromkeys(browser, binaries)}
-        data = (binaries / "web-runtime").read_bytes()
-        verify_web(arch, data)
-        root.add("usr/bin/web-runtime", data, 0o100755)
+        for runtime in ("web-runtime", "cards-runtime"):
+            data = (binaries / runtime).read_bytes()
+            verify_web(arch, data)
+            root.add("usr/bin/" + runtime, data, 0o100755)
+        root.add("etc/cards-passwd", b"root:x:0:0:root:/:/bin/false\n"
+                                     b"cards:x:1004:1000:Cards:/tmp/home:/bin/false\n")
         shutil.copyfile(binaries / "web.img", output / "web.img")
         shutil.copyfile(lock_path(arch), output / "packages.lock")
         files += ("web.img", "packages.lock")

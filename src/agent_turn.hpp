@@ -16,7 +16,8 @@ struct AgentTurn {
     static constexpr size_t maxLookups=2;
     std::vector<Text> queries;
     Json knowledge;
-    std::map<Text,ViewIdentity> candidates;
+    std::map<Text,ViewIdentity> candidates,previous;
+    cp::Id offeredTurn=0;
     std::map<cp::Id,ViewIdentity> edits;
 
     bool select(const Json& refs,std::map<Text,ViewIdentity>& selected)const{
@@ -63,12 +64,24 @@ struct AgentTurn {
         return touched.size()==edits.size();
     }
 
+    // A read-only POST does not invalidate a live window. Only the preceding
+    // published set can provide names, never old, withdrawn or replaced roots.
+    void refresh(cp::Id turn,bool continuous){
+        previous.clear();
+        if(continuous&&turn==offeredTurn)previous.swap(candidates);
+        candidates.clear();
+        offeredTurn=turn;
+    }
     Text offer(cp::Id turn,const cp::Node& node){
+        for(const auto& entry:previous)if(turn==offeredTurn&&entry.second.matches(node)){
+            candidates.emplace(entry);
+            return entry.first;
+        }
         auto ref="d"+std::to_string(turn)+"_"+std::to_string(rounds)+"_"+std::to_string(candidates.size()+1);
         candidates.emplace(ref,ViewIdentity::from(node));
         return ref;
     }
-    void bind(Json& projection){
+    void bind(Json& projection,bool explicitViews=false){
         auto board=projection.find("board");
         if(board==projection.end()||!board->value("complete",false)||!board->value("frame_ready",false)){
             candidates.clear();
@@ -84,7 +97,7 @@ struct AgentTurn {
         })==1;
         std::set<Text> present;
         for(const auto& row:board->at("windows"))
-            if(row.contains("ref")&&!row.value("pinned",false)&&!row.value("obscured",false))
+            if(row.contains("ref")&&(explicitViews||(!row.value("pinned",false)&&!row.value("obscured",false))))
                 present.insert(row.at("ref").get<Text>());
         for(auto it=candidates.begin();it!=candidates.end();)
             if(!present.count(it->first))it=candidates.erase(it);

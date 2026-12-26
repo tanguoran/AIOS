@@ -2,7 +2,15 @@
 
 [项目交接与当前边界](docs/project-brief.md) · [Windows 双架构虚拟机](docs/learning/33-windows-cross.md) · [Mac 日常机](docs/learning/32-daily-aios.md)
 
+**[下一版 v0.0.7 · 独立 WebView 卡片](docs/web-cards.md)**　应用提供能力，AI 创造界面，操作系统管理运行环境。Windows 的 Orbit 开发镜像已接入 [AI 直接编写 HTML、CSS 和 SVG 的交互卡片](docs/html-cards.md)。构建后双击已配置 DeepSeek 的 `AIOS.cmd`，点输入球或按 `/`，试试 `show me a checklist recipe for huiguorou in Chinese and a 15 minute timer`。勾选两步，拖动菜谱，再点输入球说 `make the remaining steps larger`。Orbit 启动时自带日常导航栏。`.\AIOS.cmd run-cards` 可另开 [P0 固定十卡离线实验](docs/learning/42-surface-cards.md)。
+
+**[个人对象服务](docs/system-objects.md)**　基础版和 Orbit 共用 Core 与 SQLite，关掉模型或卡片也能工作。用 WA 时可以说 `show me an editable packing memo and a five minute timer`。在备忘录中打字，改外观后关掉，按 `F3` 重新打开。已绑定的正文、清单文字和勾选自动保存在当前虚拟机。运行中的倒计时跨关窗和重启继续走，删除记录需另行确认。[实测截图与调试入口](docs/learning/46-personal-core.md)。
+
+**[本机系统服务](docs/local-services.md)**　试试 `Schedule a 30 minute review at 10am on 2030-01-16 in Tokyo. Show it with a live New York clock.`。`F4` 打开到期列表，点「月历」选日期或点「日历」看当天安排，`F5` 按类型和正文查本机资料。时区默认为东京，关机期间错过的提醒静默入列。另有闹钟、秒表与分圈、通讯录、手记、纯文稿、计算器、单位换算和来宾资源读数。见[服务能力、调用链和绑定](docs/local-services.md)及[双架构验证方法](docs/learning/47-local-services.md)。
+
 **The entire computer is a whiteboard.** 直接在 AIOS 的 ARM64 Linux 来宾中提问。简单问题可以只回答，适合图解时由模型提出结构化操作，本地按体素（VU）布局并绘制。文字和精确输入保留原生精度。参见[愿景](docs/vision.md)、[系统架构](docs/architecture.md)、[上下文机制](docs/context-engine.md)与[实测进度](docs/progress.md)。
+
+**当前默认模型入口**　模型可以连续查询系统、Canvas 和 Orbit，再根据真实回执决定下一步。可先看[架构与调用过程](docs/agent-architecture.md)、[Canvas 和系统工具的 JSON Schema](docs/learning/evidence/40-system-capabilities.json)、[个人对象与 Web 卡片的实际工具参数](docs/learning/evidence/46-tools.json)、[本机六项服务工具](docs/learning/evidence/47-tools.json)、[Orbit 控件与预制件](docs/learning/evidence/37-orbit-capabilities.json)。用 `.\AIOS.cmd orbit-build all` 和 `.\AIOS.cmd test-mcp all` 在临时来宾复现[端到端实验](docs/learning/37-mcp.md)。
 
 ## Windows 双架构开发
 
@@ -14,7 +22,9 @@
 
 双击 [AIOS-Display.cmd](AIOS-Display.cmd) 选择分辨率或输入自定义宽高。默认 1280×800，下次启动生效。也可用 `.\AIOS.cmd resolution 1920x1080` 保存，或用 `.\AIOS.cmd run aarch64 --resolution 2560x1440` 只改本次启动。
 
-[全屏白板与 Orbit 操作](docs/learning/36-workspace.md)　点标题栏的方框可铺满系统顶栏下方。减号保留网页，点 × 确认会清空临时会话，原位留下可拖动的空地址框。普通卡片悬停或选中后可点 ×。对模型说 `Use the reading preset in Orbit` 可以切换阅读版，也有[日常](docs/learning/evidence/36-daily.png)和[紧凑](docs/learning/evidence/36-compact.png)版。
+[通过 AI 操作白板](docs/learning/39-window-actions.md)　可以说 `close orbit`、`minimize orbit`、`把右侧食谱移到左上角` 或 `关闭被挡住的时钟`。拖动、固定和遮挡不影响明确指定对象。**关闭 Orbit 会直接结束会话，清除浏览历史和未提交的输入。** 想保留网页和草稿，请用 `minimize orbit`。
+
+[全屏白板与 Orbit 操作](docs/learning/36-workspace.md)　点标题栏的方框可铺满系统顶栏下方。点减号保留网页，点 × [直接关闭](docs/learning/40-board-motion.md)，原位留下可拖动的空地址框。普通卡片悬停或选中后可点 ×。卡片和应用在[左上网格点展开与收回](docs/learning/40-board-motion.md#从网格点展开)。对模型说 `Use the reading preset in Orbit` 可以切换阅读版，也有[日常](docs/learning/evidence/36-daily.png)和[紧凑](docs/learning/evidence/36-compact.png)版。
 
 ## 在 Mac 开启 AI
 
@@ -81,7 +91,7 @@ python3 -B tools/utm-orbit.py WB console 'ask 帮我打开 Debian 官网，浏�
 python3 -B tools/utm-orbit.py WB console 'ai off'
 ```
 
-`ai off` 清理推理凭据与历史。已安装的控件可以继续使用。F2 收起，F1 恢复，收起后网页仍可联网。确认关闭后旧会话结束，输入新网址才会启动下一次会话。
+`ai off` 清理推理凭据与历史。已安装的控件可以继续使用。F2 收起，F1 恢复，收起后网页仍可联网。点 × 或让 AI 关闭 Orbit 会直接结束会话，在小地址框提交新网址才会启动下一次会话。
 
 首次打包或更新只对**已关机**的对应实例执行以下命令。打开包后在 UTM 启动该来宾。
 
@@ -103,7 +113,7 @@ open -a UTM "$PWD/out/AIOS-OrbitWebB.utm"
 | 跟随链接、滚动 | 直接在网页上点击、使用滚轮 |
 | 后退、前进、刷新、停止加载 | 顶部按钮，或 Alt+左、Alt+右、Ctrl+R、Esc |
 | 收起、恢复 | F2、F1。Mac 可配合 fn 键。收起仍保留页面，会话可继续联网 |
-| 清空本次浏览状态 | 点 Orbit 右上角 ×，确认后只保留空地址框。输入网址后按 Enter 或点箭头开启新会话 |
+| 清空本次浏览状态 | 点 Orbit 右上角 ×，直接结束会话并留下空地址框。输入网址后按 Enter 或点箭头开启新会话 |
 | 把键盘交还画布 | Ctrl+Esc |
 
 地址栏接受英文键盘输入，中文网页可以正常阅读。裸域名补全为 HTTPS，搜索词按回车后发给 DuckDuckGo。标题栏标注已提交网页的域名。W 只访问公网域名的 HTTPS 443，使用 IPv4。局域网、纯 HTTP、下载和多标签暂不支持。音频输出请使用上面的 Media 包。实验版适合查资料，暂勿用于账号登录、支付或敏感数据。
@@ -126,7 +136,7 @@ make utm-orbit ORBIT_MODE=C
 open -a UTM "$PWD/out/AIOS-OrbitC.utm"
 ```
 
-在 UTM 启动 **AIOS Orbit C**。点击 **Open local site**，试用 **Explore buffers**、**Advance frame**、输入框和左上角后退。F2 收起，F1 恢复。确认关闭后，在小地址框输入 `127.0.0.1:8777/` 并回车开启新会话。Ctrl+L 编辑地址，Ctrl+Esc 把焦点交回画布。测试页只在浏览服务内部的 `http://127.0.0.1:8777/`，允许 `/buffers`、`/slow`、`/redirect`、`/missing`。A、B、C 均只使用本地站点。C 不需要模型。
+在 UTM 启动 **AIOS Orbit C**。点击 **Open local site**，试用 **Explore buffers**、**Advance frame**、输入框和左上角后退。F2 收起，F1 恢复。点 × 直接关闭后，在小地址框输入 `127.0.0.1:8777/` 并回车开启新会话。Ctrl+L 编辑地址，Ctrl+Esc 把焦点交回画布。测试页只在浏览服务内部的 `http://127.0.0.1:8777/`，允许 `/buffers`、`/slow`、`/redirect`、`/missing`。A、B、C 均只使用本地站点。C 不需要模型。
 
 B 让模型选预绑定导航栏，A 让模型选择原生控件、业务动作与排列。以下以 A 为例，替换成 B 时同时替换包名和模式字母。先启动新虚拟机，待网络就绪后再连接。真实推理会使用项目运行期凭据，可能计费。
 

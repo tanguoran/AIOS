@@ -80,7 +80,7 @@ utm-orbit: out/orbit/.built
 connect-orbit:
 	@python3 -B tools/utm-orbit.py "$(ORBIT_MODE)" connect
 
-INPUTS := Config.in external.desc external.mk tools/builder.sh tools/build-linux.sh \
+INPUTS := Config.in external.desc external.mk tools/builder.sh tools/build-linux.sh tools/sqlite_source.py \
 	tools/versions.sh $(wildcard src/*.cpp src/*.hpp src/*.h prototype/media/*.jpg prototype/media/*.mp4) tools/type-atlas.mm tools/prepare-media.py src/Makefile \
 	$(shell find board configs package -type f)
 
@@ -100,12 +100,31 @@ run: out/images/.built
 debug: out/images/.built
 	@tools/run.sh debug
 
-test-host: test-protocol-cli test-ai test-planning
+test-host: test-protocol-cli test-ai test-planning test-mcp test-web-card
 	@python3 -B tools/test-utm-text.py
 	@$(MAKE) -C src test OUT="$(CURDIR)/out/host"
 
 .PHONY: test-ai test-cloud test-online test-live run-cloud connect test-canvas02 utm02 test-composition dial02 connect02
 AI_CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Wpedantic -fno-exceptions -fno-rtti -I.cache/json/include -Isrc
+.PHONY: test-web-card
+test-web-card:
+	@test -r .cache/json/include/nlohmann/json.hpp || bash tools/setup-json.sh
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) -UNDEBUG -DAIOS_WEB_CARDS tools/test-web-card.cpp src/core.cpp src/store.cpp src/personal_store.cpp -lsqlite3 -o out/host/test-web-card
+	@out/host/test-web-card
+
+.PHONY: test-mcp
+test-mcp:
+	@test -r .cache/json/include/nlohmann/json.hpp || bash tools/setup-json.sh
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) tools/test-mcp.cpp -o out/host/test-mcp
+	@out/host/test-mcp
+	@python3 -B tools/test-mcp-stdio.py out/host/test-mcp
+	$(CXX) $(AI_CXXFLAGS) -Iorbit orbit/controls.cpp src/native_binding.cpp orbit/test-mcp-tools.cpp -o out/host/test-orbit-mcp-tools
+	@out/host/test-orbit-mcp-tools
+	$(CXX) $(AI_CXXFLAGS) -Iorbit src/ai_tools.cpp src/protocol.cpp src/protocol_scenes.cpp orbit/controls.cpp src/native_binding.cpp tools/test-capabilities.cpp -o out/host/test-capabilities
+	@out/host/test-capabilities
+
 test-ai: test-composition
 	@python3 -B tools/test-ai-start.py
 	@bash tools/setup-json.sh
@@ -185,13 +204,18 @@ test-live: out/images/.built
 connect:
 	@python3 tools/utm-connect.py
 
-.PHONY: test-protocol-cli test-protocol test-render test-board-controls
+.PHONY: test-protocol-cli test-protocol test-render test-board-controls test-board-motion
+test-board-motion:
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) tools/test-board-motion.cpp src/protocol.cpp src/protocol_scenes.cpp src/protocol_ui.cpp src/raster.cpp -o out/host/test-board-motion
+	@out/host/test-board-motion
+
 test-board-controls:
 	@mkdir -p out/host
 	$(CXX) $(AI_CXXFLAGS) tools/test-board-controls.cpp src/protocol.cpp src/protocol_scenes.cpp src/protocol_ui.cpp src/raster.cpp -o out/host/test-board-controls
 	@out/host/test-board-controls
 
-test-render: out/images/.built test-board-controls
+test-render: out/images/.built test-board-controls test-board-motion
 	@mkdir -p out/host
 	$(CXX) -O2 -std=c++17 -Wall -Wextra -Wpedantic -fno-exceptions -fno-rtti -Isrc tools/test-protocol-render.cpp src/protocol.cpp src/protocol_scenes.cpp src/protocol_ui.cpp src/raster.cpp -o out/host/test-render
 	@out/host/test-render

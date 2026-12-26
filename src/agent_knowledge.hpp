@@ -58,13 +58,14 @@ public:
                 "analog hands to timeA.hour, timeA.minute and timeA.second. Static sample digits do not tick.");
             add("canvas.edit",1,"Edit 修改 颜色 文字. canvas_inspect exposes visible editable node aliases and parents. "
                 "Use canvas_apply to patch editable content in place using the current revisions. "
-                "Manual placement locks position only. Use goal=default for ordinary content changes.");
+                "Preserve placement unless the user requests an explicit change. Use goal=default for ordinary content changes.");
             add("canvas.create",1,"Draw 创建 图形 控件. Use native text, marks and controls in a new view. "
                 "Select graphic for drawings, control for interactive components, schematic for labeled maps. "
                 "Check rendered evidence before claiming success.");
         }
         if(dismiss)add("canvas.dismiss",1,"Dismiss close remove 删除 关闭. Choose exactly the requested whole "
-            "windows by ref, across tasks and languages. A batch is atomic. Stored data stays intact. "
+            "windows by ref, across tasks and languages. Group cards. Close an app separately via its window "
+            "action. Stored data stays intact. "
             "Use an edit for a child of a window.");
         if(layout)add("canvas.layout",1,"Window layout 布局 样式 颜色 控件. Use canvas_layout to compose "
             "the internal scene of the window marked layout_provider. Use its viewport_vu, displayed scene "

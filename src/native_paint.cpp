@@ -1,4 +1,5 @@
 #include "native_paint.hpp"
+#include "surface_group.hpp"
 
 namespace canvas::native {
 namespace {
@@ -285,11 +286,7 @@ void surface(Raster& r, Rect box, const Item& item, const View& view) {
     // Stale buffers must never be sampled at a new size. Use only the
     // intersection of the current frame, the host clip and the target box.
     if (source.pixels && source.width == box.w && source.height == box.h) {
-        const auto clip = r.clip;
-        for (int y=clip.y; y<clip.y+clip.h; ++y) {
-            const auto* row = source.pixels + size_t(y-box.y)*box.w + (clip.x-box.x);
-            std::copy_n(row,clip.w,r.pixels.data()+size_t(y)*r.W+clip.x);
-        }
+        canvas::surface::blit(r,box,r.clip,source.pixels,source.width,source.height);
         return;
     }
 

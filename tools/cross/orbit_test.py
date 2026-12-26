@@ -1,4 +1,4 @@
-"""Exercise Orbit C and its local test site on disposable Windows QEMU guests."""
+"""Exercise the built-in Orbit controls on disposable Windows QEMU guests."""
 import argparse
 import gzip
 import importlib.util
@@ -10,7 +10,7 @@ import time
 from types import SimpleNamespace
 
 from image import Archive
-from orbit_test_vm import guest
+from orbit_test_vm import frame, guest
 from smoke import check_unavailable, inspect_canvas
 import vm
 
@@ -23,7 +23,7 @@ spec.loader.exec_module(extra)
 orbit = extra.orbit
 
 # Read /proc only, in the disposable guest. Unlike the fault-injection test
-# we leave the WebKit process alive and exercise a normal, confirmed close.
+# we leave the WebKit process alive and exercise a normal, single-click close.
 PROBE = b"""#!/bin/sh
 (
     set -e
@@ -78,10 +78,10 @@ class Lifecycle(extra.Trial):
     def wait(self, predicate, name=None, timeout=45):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            frame = self.monitor.snapshot(name or "confirm", .4)
+            frame = self.monitor.snapshot(name or "frame", .4)
             if predicate(frame):
                 return frame, time.monotonic_ns()
-        raise RuntimeError(f"Frame timeout: {name or 'close confirmation'}")
+        raise RuntimeError(f"Frame timeout: {name or 'Orbit'}")
 
 
 def console(serial):
@@ -98,7 +98,7 @@ def console(serial):
 
 def check_window(serial, state, bounds=None):
     data = inspect_canvas(serial.command)
-    expected = {"state": state, "protected": True}
+    expected = {"state": state}
     if bounds:
         expected["bounds"] = bounds
     if data.get("browser") != expected:
@@ -175,7 +175,43 @@ def check_named_widgets(monitor, serial):
     print("PASS manual placement preserved, offline queries and removal blocked", flush=True)
 
 
+def first_visit(arch, mode):
+    """A and B must be usable on the very first frame without AI setup."""
+    with tempfile.TemporaryDirectory(dir="build") as tmp:
+        with guest(arch, mode, logs=tmp, accelerate=True, resources=(4, 4096)) as (_, monitor, serial):
+            def status(*fields):
+                until = time.monotonic() + 65
+                while True:
+                    reply = serial.command("ai orbit status", "AIOS > ")
+                    if all(field.encode() in reply.split() for field in fields):
+                        return
+                    if time.monotonic() >= until:
+                        raise RuntimeError(f"{mode} expected {fields}. Last status {reply[-490:]!r}")
+            serial.command("ai status", "cloud=off key=missing")
+            status("layout=daily", "bound=1", "displayed=1", "service=1", "actions=0", "document=0")
+            monitor.click(276, 164)
+            orbit.type_address(monitor, "127.0.0.1:8777/")
+            status("actions=0", "document=0")
+            if b"Orbit submit" in serial.path.read_bytes():
+                raise RuntimeError("Startup or typing triggered navigation")
+            if mode == "A":
+                monitor.key("ret")
+            else:
+                monitor.click(913, 164)
+            status("actions=1", "document=1", "content=1", "busy=0", "error=none")
+            deadline = time.monotonic() + 20
+            while not orbit.page_visible(frame(monitor)):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("The local site did not reach the display")
+                time.sleep(.25)
+            monitor.click(148, 164)
+            status("actions=2", "document=2", "content=1", "busy=0", "error=none")
+    print("PASS", arch, mode, "daily prefab, manual address, first navigation and reload", flush=True)
+
+
 def test(arch):
+    for mode in ("A", "B"):
+        first_visit(arch, mode)
     with tempfile.TemporaryDirectory(dir="build") as tmp:
         with guest(arch, "C", initrd=with_probe(arch, Path(tmp))) as (process, monitor, serial):
             extra.canvas.SERIAL = serial.path
@@ -198,7 +234,8 @@ def test(arch):
             orbit.check_fresh_visit(serial.path.read_bytes()[start:], "C")
             check_window(serial, "visible", [2, 12, 117, 72])
             check_named_widgets(monitor, serial)
-            trial.close(cancel=True)
+            trial.close()
+            check_window(serial, "collapsed", [2, 12, 42, 6])
             serial.command("ai status", "cloud=off key=missing")
     print("PASS", arch, "offline Orbit C, sandbox and fresh session", flush=True)
 

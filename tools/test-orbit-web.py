@@ -167,8 +167,6 @@ def exercise(vm, monitor):
 
     start = canvas.SERIAL.stat().st_size
     monitor.click(924, 116)
-    time.sleep(.45)
-    monitor.click(744, 512)
     canvas.expect(vm, b"remaining=0 rss_kib=0 fds=0", start, timeout=25)
     if not orbit.collapsed(monitor.snapshot("04-collapsed", .6)):
         raise RuntimeError("Missing empty address field after closing Orbit")

@@ -55,7 +55,7 @@ struct Workbench {
     bool expand(bool open);
     bool close(const string& name);
     bool removeView(Id id);
-    bool removeViews(const std::vector<Id>& ids);
+    bool removeViews(const std::vector<Id>& ids,bool explicitSelection=false);
     bool clear();
     bool reset();
     bool move(Id id,int x,int y);

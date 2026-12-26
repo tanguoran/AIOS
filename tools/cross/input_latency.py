@@ -97,7 +97,7 @@ def exercise(monitor, browser, serial):
         send(reset)
         until(cleared, time.perf_counter())
     # At 10.8 px/VU the same 117 x 72 VU window gains a pixel in both
-    # dimensions. Check the unbound A frame and the separately rendered C UI.
+    # dimensions. Check the default A toolbar and the separately rendered C UI.
     monitor.move(700, 157)
     monitor.button(True)
     monitor.move(992, 222)

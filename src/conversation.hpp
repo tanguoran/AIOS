@@ -9,6 +9,8 @@
 #include "presentation_plan.hpp"
 #include "agent_turn.hpp"
 #include "native_provider.hpp"
+#include "capability_registry.hpp"
+#include "contact_inputs.hpp"
 
 #include <mutex>
 #include <pthread.h>
@@ -16,7 +18,7 @@
 namespace ai {
 
 struct Boot {
-    bool network=false,compat=false,canvas02=false,hostCursor=false,deepseek=false;
+    bool network=false,compat=false,staged=false,canvas02=false,hostCursor=false,deepseek=false;
     std::string key;
     void load();
 };
@@ -58,6 +60,47 @@ private:
     IInferenceBackend& backend;
     const bool compat;
     const bool networkEnabled;
+    const bool staged;
+    bool direct=false,listing=false,plannedWrite=false;
+    unsigned mcpCalls=0;
+    CapabilityRegistry registry;
+    Json latestProjection;
+    Json frameOffer;
+    // Tool execution is suspended, never repeated, while waiting for the
+    // compositor to publish the resulting frame.
+    struct WindowOperation {
+        bool waiting=false,launcher=false;
+        std::string action;
+        cp::Box bounds{};
+        std::uint64_t serial=0;
+        Json receipt;
+    } windowOp;
+    struct ScopedOperation {
+        bool waiting=false;
+        ContactInputs inputs;
+        Json scope,receipt,webData,isolatedWrite;
+        std::string tool,issues,attachRef;
+        bool attaching()const{return !attachRef.empty();}
+    } toolOp;
+    const char* toolReceipt(Json);
+#ifdef AIOS_WEB_CARDS
+    const char* dispatchWeb(const Json&);
+    bool settleWeb();
+#endif
+#ifdef AIOS_ORBIT
+    std::string frameRef()const;
+    Json requestWindow(const Json&);
+    bool settleWindow();
+#endif
+    Intent canvasIntent;
+    std::string navigationPrompt;
+    bool discoverTools(const Json&);
+    const char* boardBlocker();
+    bool liveBoard(){return !boardBlocker();}
+    Json runSystemTool(const std::string&,const Json&);
+    Json runCanvasTool(const std::string&,Json);
+    Json beginNavigation(const Json&);
+    Json executeCanvas(const std::string&,Json);
     Request request;
     Result result;
     ContextEngine context;
@@ -77,7 +120,7 @@ private:
     void buildKnowledge(const Json&,long long);
     void systemTools();
     bool dismissalVerified() const;
-    Json dismissViews(const Json& calls);
+    Json dismissViews(const Json& arguments);
     bool boardReady() const;
     bool beginQuestion(long long);
 #ifdef AIOS_ORBIT

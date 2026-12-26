@@ -77,7 +77,10 @@ void checkPreviewAndSelection() {
     ui.selectedView=clock;
     present(ui);
     assert(ui.frame().views.at(id).clear && !closeFor(ui,id).owner);
-    assert(closeFor(ui,clock).owner==clock && !ui.frame().views.count(clock));
+    // A local clock has the same displayed identity as any other root.
+    // Registering it must not change the AI-owned set.
+    assert(closeFor(ui,clock).owner==clock && ui.frame().views.at(clock).placed);
+    assert(ui.frame().views.at(clock).id.matches(*s.view.get(clock)) && s.aiRoots==std::vector<cp::Id>{id});
     assert(ui.hit(bubble.cx(),bubble.cy()).action=="read");
     assert(s.move(id,11,15));
     present(ui);
@@ -139,7 +142,7 @@ void exercise(int width,int height) {
     assert(s.runtime.pin(id,true));
     s.view=s.runtime.inspect();
     present(ui);
-    assert(!s.removeView(id)); // AI cannot close the pinned root
+    assert(!s.removeView(id)); // No explicit selection grant on this path.
     assert(!BoardControls::release(ui,close)); // superseded by pin
     close=closeFor(ui,id);
     point(ui,close.rect);

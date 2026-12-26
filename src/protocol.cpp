@@ -521,8 +521,12 @@ Receipt Runtime::applyLayout(const Request& req,const std::vector<Shift>& shifts
     return commit(req,shifts,0,&manualEdits);
 }
 
+Receipt Runtime::applySelected(const Request& req,const std::vector<Id>& selected) {
+    return commit(req,{},0,nullptr,&selected);
+}
+
 Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id nowMs,
-                        const std::vector<Id>* manualEdits) {
+                        const std::vector<Id>* manualEdits,const std::vector<Id>* selected) {
     Receipt result;
     result.status = "rejected";
     result.revision = scene_.revision;
@@ -542,7 +546,8 @@ Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id n
     if (req.turn != turn_) return reject("cancelled");
     if (expired()) return reject("expired");
     Key key{catalog_};
-    if (shifts.size()>catalog_.maxOps||(manualEdits&&manualEdits->size()>catalog_.maxNodes)||!key.build(req)) {
+    if (shifts.size()>catalog_.maxOps||(manualEdits&&manualEdits->size()>catalog_.maxNodes)||
+        (selected&&selected->size()>catalog_.maxOps)||!key.build(req)) {
         // Do not cache unbounded input. A malformed submission still consumes
         // its sequence number and cannot be replaced by a smaller operation.
         if (cache_.count(req.request)) return reject("id_conflict");
@@ -554,6 +559,11 @@ Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id n
     if(manualEdits){
         key.number(manualEdits->size());
         for(Id id:*manualEdits)key.number(id);
+    }
+    key.number(selected!=nullptr);
+    if(selected){
+        key.number(selected->size());
+        for(Id id:*selected)key.number(id);
     }
     key.number(shifts.size());
     for(const auto& move:shifts) {
@@ -582,7 +592,34 @@ Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id n
         }
         Node candidate = scene_.root;
         std::set<Id> released,editable;
-        if(busy_&&(!shifts.empty()||(manualEdits&&!manualEdits->empty())))return reject("busy");
+        if(busy_&&(selected||!shifts.empty()||(manualEdits&&!manualEdits->empty())))return reject("busy");
+        // The grant is for displayed roots only. Validate the complete set
+        // before editing a private copy. Do not let a descendant cross roots,
+        // or allow a removal to smuggle in edits to a different window.
+        if(selected){
+            if(!req.assist||selected->empty()||manualEdits||!shifts.empty())return reject("denied");
+            for(Id id:*selected){
+                auto root=std::find_if(candidate.children.begin(),candidate.children.end(),
+                                       [&](const Node& n){return n.id==id;});
+                if(root==candidate.children.end()||!root->visible||root->internal||
+                   !released.insert(id).second)return reject("denied");
+                root->pinned=false;
+            }
+            const bool closing=req.ops.front().kind=="remove"&&released.count(req.ops.front().target);
+            std::set<Id> touched;
+            for(const auto& op:req.ops){
+                auto root=std::find_if(candidate.children.begin(),candidate.children.end(),
+                                       [&](const Node& n){return byId(n,op.target);});
+                if(root==candidate.children.end()||!released.count(root->id)||
+                   (op.parent&&!byId(*root,op.parent)))return reject("denied");
+                const auto* node=byId(*root,op.target);
+                if(!node->visible||node->internal||(op.kind=="remove"&&op.target==root->id)!=closing)
+                    return reject("denied");
+                if(op.kind=="move"&&(!op.parent||byId(*root,op.parent)->internal))return reject("denied");
+                touched.insert(root->id);
+            }
+            if(touched!=released)return reject("denied");
+        }
         if(manualEdits)for(Id id:*manualEdits){
             const auto* root=scene_.get(id);
             if(!req.assist||!manual(id)||!root||!root->visible||root->pinned||root->internal||
@@ -612,6 +649,8 @@ Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id n
             error = Validation{catalog_}.tree(candidate);
             if (!error.empty()) return reject(error);
         }
+        if(selected)for(auto& root:candidate.children)
+            if(released.count(root.id))root.pinned=scene_.get(root.id)->pinned;
         // Only a trusted, position-only shift of an otherwise untouched root
         // can free an old rectangle. Preserve order, bindings and all state.
         for(const auto& m:shifts){
@@ -633,6 +672,7 @@ Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id n
         }
         // Auto-sized pinned windows may also move indirectly via child edits.
         for (const auto& n : scene_.root.children) {
+            if (selected&&released.count(n.id)) continue;
             if (!n.pinned&&!((req.assist||manualEdits)&&manual(n.id))) continue;
             const auto* kept = byId(candidate, n.id);
             if(!manualEdits&&!n.pinned&&!kept&&std::any_of(req.ops.begin(),req.ops.end(),[&](const Op& op){

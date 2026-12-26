@@ -26,6 +26,8 @@
 
 ## 进展及下一步
 
+[v0.0.7 计划](web-cards.md)已在 Windows 双架构临时机验证 [P0 统一显示与十卡白板](learning/42-surface-cards.md)和 [P1 动态卡片与首批绑定](learning/43-ai-web-cards.md)。日常 AI 入口可创建、检查、编辑和批量安排卡片。`.\AIOS.cmd run-cards` 仍只运行 P0 固定文档。下一步做 [Orbit 控件与网页分离](orbit.md#混合卡片验证)，Linux 原生窗口兼容单独验收。
+
 | 范围 | 有证据的进展 | 仍需验证 |
 | --- | --- | --- |
 | 系统与 Core | Mac 自编内核、Buildroot、BusyBox、进程降权、对象盘。Windows 已在两种架构验证图形启动、身份、读写、冷启动及 GDB | 实体板卡、板级驱动以及新内核配置的长期回归 |

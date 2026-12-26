@@ -103,6 +103,9 @@ public:
     // for manually placed roots are fields in the model's request.
     Receipt applyLayout(const Request& request,const std::vector<Shift>& shifts,
                         const std::vector<Id>& manualEdits={});
+    // Local grant for an exact set of displayed whiteboard roots. Not a
+    // request field. User-directed changes preserve pin and placement flags.
+    Receipt applySelected(const Request&,const std::vector<Id>& selected);
     bool markManual(Id root);
     bool manual(Id root) const {return manual_.count(root)!=0;}
     void turn(Id current); // invalidate earlier turns
@@ -115,7 +118,8 @@ public:
     bool resize(Box area);
     bool localEvent(Id target,double value); // trusted input only, no scene revision
 private:
-    Receipt commit(const Request&,const std::vector<Shift>&,Id,const std::vector<Id>*);
+    Receipt commit(const Request&,const std::vector<Shift>&,Id,const std::vector<Id>*,
+                   const std::vector<Id>* selected=nullptr);
     Catalog catalog_;
     Snapshot scene_;
     Id turn_=1, busy_=0, next_=1, high_=0;

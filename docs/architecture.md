@@ -1,6 +1,14 @@
 # 系统架构
 
-Windows 的[全屏工作区和窗口生命周期](learning/36-workspace.md)已接入共享 Canvas。[当前进程图](agent-architecture.md)标出窗口关闭、浏览会话重建和模型上下文的边界。时钟和日历共享时间服务处于设计阶段。
+**[v0.0.7 卡片架构](web-cards.md)**　[应用](application-framework.md#下一版的应用分工)发布业务能力和可选界面。L4 Core 管理授权并核实业务结果，L5 通过 MCP 按最新状态设计界面，L6 维护 Card 的身份、VU 外框、焦点和可用动作，按[统一显示契约](app-surface.md#统一显示契约)合成各 Surface 提交的画面。[P0 测试镜像](learning/42-surface-cards.md)已接入十张 Web 卡片，每卡一个独立的 UI WebView。[Orbit](orbit.md#混合卡片验证) 将尝试在同一卡片内组合控件与独立网页。Linux 应用通过 Wayland 适配原型保留原生窗口，沿用白板的外框与格点。[P1 开发镜像](learning/43-ai-web-cards.md)在 Orbit 之外增加了独立的离线卡片服务。无 WPE 基础版保留。
+
+[个人对象服务](system-objects.md)同时编入基础版与 Orbit 版的 Core。没有 WebKit 或推理服务也能经受信串口操作。L5 通过 `system.canvas` 提交 HTML、CSS、内联 SVG 或旧版元素声明，调用 `system.personal` 申请对象操作。L6 处理真实键鼠和绑定刷新，重画只能引用已有字段。来宾内的 L4 Core 使用 SQLite 保存正文、清单、计时状态、计数和视图定义。关闭移除视图，删除需要本机用户单独确认。
+
+[本机系统服务](local-services.md)共用同一条业务记录。`system.local` 暴露时间、日程、计算与设备汇总。月历汇总、当天明细、到期列表和卡片中的完成按钮都从 Core 读取。`F4` 处理本机日历和通知，`F5` 查询当前用户资料。关机时没有进程在运行，开机后 [Core 的调度器](../src/service_agenda.hpp)按持久截止时间补记错过的提醒。用户点击和模型提交都要检查对象修订。断开模型后，手输、时间更新和提醒照常工作。
+
+[白板合成与动效](learning/40-board-motion.md)由 L6 在本地按视图身份检测出入场。模型决定窗口操作，无需发送逐帧指令。应用负责完成会话动作，合成器按原堆叠顺序短时保留退场像素。只有稳定帧才发布命中、场景证据和应用操作结果。
+
+Windows 的[全屏工作区和窗口生命周期](learning/36-workspace.md)已接入共享 Canvas。[当前进程图](agent-architecture.md)标出窗口关闭、浏览会话重建和模型上下文的边界。[本机系统服务](local-services.md)以 `system.local` 提供时间、日程、计算与设备汇总。Core 定时推进到期队列，`system.personal` 接受对 12 类业务字段的变更。`F4` 与 `F5` 是模型断开后仍能使用的本机入口。
 
 [当前 Agent 架构、进程关系与故障定位](agent-architecture.md) 展示 Windows 正式会话的实际调用顺序、检索和校验边界。下文的分层也包含尚未实现的长期设计。
 
@@ -170,20 +178,19 @@ L4 AIOS Core          授权投影与动作结果 ← 核权、确认、去重�
 ### 模型接入和工具边界
 
 ```text
-小球或串口 ─→ Conversation ─→ Context Engine 与呈现计划
-                │                ├─ 已验证的原题复用 ──────────┐
-                │                └─ 本次获准数据与工具目录       │
-                │                          ↓                  │
-                │                IInferenceBackend → DeepSeek │
-                │                          ↓ 流式函数请求       │
-                └─ 工具回执与续轮 ← 本地派发与权限检查             │
-                                   ├─ 业务查询 → Core          │
-                                   └─ 画布申请 → 试排与试绘       │
-                                                  ↓           ↓
-                                         事务提交 → 帧与命中核验
+小球或串口 → Conversation ↔ Context Engine（本帧、权限、任务）
+                ├─ IInferenceBackend ↔ DeepSeek（tools、tool_calls、role=tool）
+                └─ CapabilityRegistry → MCP Host → 每个提供方的 Client
+                                             ├─ system.canvas → 试排、提交、命中核验
+                                             ├─ system.runtime → 时钟、检索、Core 状态
+                                             └─ app.orbit → 公开控件、绑定状态、导航申请
 ```
 
-当前在线连接由来宾的 CloudAPIBackend 建立，采用兼容 OpenAI 的工具调用格式。Canvas Protocol 约定原生场景语义。未来接入 MCP 时，可用本机适配器把获准服务加入工具目录，复用授权与结果核验。具体差异与规范链接见[模型连接、画布和服务](learning/25-context-planning.md)。
+[默认模型入口](learning/37-mcp.md)把当前帧允许的能力放入第一个模型请求。每次可继续决策时重新发现工具。应用 UI 经系统 Canvas 0.3 布局，原生视图经 Canvas 0.2 事务更新。工具发现、调用与错误返回在图形进程内使用 MCP 的 JSON-RPC 消息。模型后端只处理兼容 OpenAI 的函数调用。Core 继续独立授权对象和浏览操作。试排、绘制与业务权限分开核验。
+
+[窗口操作](learning/39-window-actions.md)由系统 Canvas 提供。应用窗口是否能移动、最小化或关闭由宿主当前状态决定，独立于应用是否已安装工具栏。卡片可以指定目标进行编辑和关闭。手动放置、固定或遮挡限制自动重排，保留显式操作。
+
+[关闭窗口](learning/38-selective-close.md)时，一次提问内的只读检查保留连续有效的窗口引用。回答展开请求等到本次操作结束再显示。关闭结果按场景树、显示帧和命中区核验，模型收到本次结果及操作后的白板。
 
 ## 从问题到画布
 
@@ -209,7 +216,7 @@ L5 负责判断何时画、画什么、需要多少细节。L6 在提交时复�
 
 ### 协议与执行边界
 
-- **面向 AI**　提供类似 MCP 的可发现工具。AI 能查询组件和当前授权场景，提交创建、修改、移除、绑定等意图。MCP 适配器是候选入口，上层业务不依赖某家模型或工具格式。
+- **面向 AI**　通过进程内 MCP 适配器发现获准工具。AI 能查询组件和当前授权场景，提交创建、修改、移除、绑定等意图。上层业务不依赖某家模型或工具格式。
 - **面向运行时**　Canvas Protocol 描述可保留的场景、增量变更、受控资源引用和语义事件。一次回答可以不生成场景，也可以连续修改同一场景。逐帧绘制、视频缓冲区和原始输入留在本地。
 - **面向软件**　App 提供 Object、Capability 及可选 Prefab。Core 核定来源、可见目录、依赖和业务访问，Canvas Runtime 校验定义并创建 View。AI 可以混用系统图元、系统预制件和多个 App 的公开组件，或临时组合并经用户选择保存。当前可直接提交五种图元、三种独立控件和任务内定义。跨来源契约在本地受信测试中验证。详见[开放范围](canvas-0.2-runtime.md)。
 - **面向 Core**　普通 IPC 请求仍限 512 字节，普通对象值仍限 256 字节。仅受信图形运行时可使用扩展报文访问独立模板库，定义上限 16 KiB。场景树不写入 `object.put`，模型不继承 Shell 或运行时的 UID 权限。

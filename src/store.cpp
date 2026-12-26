@@ -42,7 +42,7 @@ bool valid_key(std::string_view key) {
 }
 
 bool valid_value(std::string_view value, Store::Kind kind) {
-    if (kind == Store::Kind::prefab) return prefab_wire::data(value);
+    if (kind != Store::Kind::ordinary) return prefab_wire::data(value);
     return !value.empty() && value.size() <= max_value && valid_text(value);
 }
 
@@ -145,7 +145,7 @@ std::string load(int dir, const std::string& name, std::string& value, uint64_t&
     if (fstatat(dir, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) < 0) {
         return errno == ENOENT ? "not_found" : "storage";
     }
-    const size_t limit = kind == Store::Kind::prefab ? prefab_wire::max_data : max_value;
+    const size_t limit = kind == Store::Kind::ordinary ? max_value : prefab_wire::max_data;
     if (!private_file(st) || st.st_size <= static_cast<off_t>(header + trailer) ||
         st.st_size > static_cast<off_t>(header + limit + trailer)) return "corrupt";
 
@@ -279,6 +279,14 @@ std::string Store::list(uid_t uid, std::string& keys) {
         keys += name;
     }
     return {};
+}
+
+bool Store::retireWidget(uid_t uid, const std::string& key) {
+    if (!ready() || kind_!=Kind::widget || !valid_key(key)) return false;
+    const auto name=filename(uid,key);
+    struct stat st{};
+    if (fstatat(directory_,name.c_str(),&st,AT_SYMLINK_NOFOLLOW)<0) return errno==ENOENT;
+    return private_file(st) && unlinkat(directory_,name.c_str(),0)==0 && fsync(directory_)==0;
 }
 
 } // namespace aios

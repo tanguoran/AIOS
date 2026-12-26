@@ -133,8 +133,10 @@ public:
         }
         if (result.error == "protocol") {
             result.detail = detail_;
-            result.malformedCanvas = done_ && finished_ && count_ == 1 &&
-                detail_ == "args_json" && calls_[0].name == "canvas_apply";
+            if (done_ && finished_ && count_ == 1 && detail_ == "args_json") {
+                result.malformedCanvas = calls_[0].name == "canvas_apply";
+                result.malformedInspection = calls_[0].name == "canvas_inspect";
+            }
         }
         result.testDropped = dropped_;
     }

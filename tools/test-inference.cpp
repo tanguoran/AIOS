@@ -87,6 +87,11 @@ void drawingRecovery(){
     assert(result.detail=="args_json"&&result.malformedCanvas&&result.message.is_null());
     assert(!decode(one).malformedCanvas);
     assert(!decode(event({{"tool_calls",Json::array({bad,other})}},"tool_calls")+done).malformedCanvas);
+    bad["function"]["name"]="canvas_inspect";
+    const auto inspect=event({{"tool_calls",Json::array({bad})}},"tool_calls");
+    assert(decode(inspect+done).malformedInspection&&!decode(inspect+done).malformedCanvas);
+    assert(!decode(inspect).malformedInspection);
+    assert(!decode(event({{"tool_calls",Json::array({bad,other})}},"tool_calls")+done).malformedInspection);
     bad["function"]["name"]="canvas_dismiss";
     assert(!decode(event({{"tool_calls",Json::array({bad})}},"tool_calls")+done).malformedCanvas);
     ai::Request base;

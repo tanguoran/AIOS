@@ -103,7 +103,7 @@ public:
 
     static std::string boardPrompt(){
         return "\nUse the latest board.windows as the whiteboard inventory, including application surfaces, "
-            "protected windows and manually placed views. Only frame_ready=true, complete=true "
+            "overlapping windows and manually placed views. Only frame_ready=true, complete=true "
             "and zero windows establish an empty board. Explain gaps in unavailable or partial data. "
             "Bounds are [x,y,w,h] in VU from the top left. A mention is a local title or label match "
             "in the user's question, numbered from 1. A match can identify an untitled view. "
@@ -121,11 +121,13 @@ public:
             "Use the current frame and canvas_inspect. ai_nodes lists editable nodes only. "
             "Optional layout.views covers related views only. Neither list is an inventory. "
             "A window with editable=true permits content edits across tasks. manual and position_locked "
-            "protect its position. Match a mention or bounds, then follow parent links to the target. "
+            "constrain automatic reflow. Match a mention or bounds, then follow parent links to the target. "
             "Use only numeric aliases from this turn's inspection. K controls context sharing only. "
-            "Respect available space and nodes_left. Never move or remove roots through canvas_apply. "
+            "Respect available space and nodes_left. Use canvas_dismiss for closing whole views. "
             "A committed transaction still needs display verification.";
         if(explicitEdit)p+=" Patch the requested nodes in place, including manually placed views. "
+                          "For explicitly requested positioning or resizing of a root with geometry_editable=true, "
+                          "patch its parent=0 alias and set the requested x,y,w,h in VU. "
                           "Do not substitute a new window. If the target is ambiguous, ask which one.";
         if(requiresNew)p+=" Create a separate view and preserve the original.";
         if(newContent())p+=

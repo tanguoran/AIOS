@@ -1,11 +1,13 @@
 #pragma once
 
 #include "surface.hpp"
+#include "surface_group.hpp"
 #include "quickbar.hpp"
 #include "display.hpp"
 #include "protocol.hpp"
 #include "raster.hpp"
 #include <chrono>
+#include <cstdint>
 #include <optional>
 
 namespace demo { struct UI; }
@@ -17,6 +19,7 @@ class Host {
     using Rect = canvas::Rect;
     enum class Capture { None, Content, Drag, Resize, Hide, Restore, Fit, Close };
     Server client;
+    canvas::SurfaceGroup surfaces;
     std::optional<QuickBar> launcher;
     cp::Box expanded{};
     std::string submitted;
@@ -28,7 +31,9 @@ class Host {
         cp::Box vu{};
         Rect window{}, content{}, grip{}, hide{}, fit{}, close{}, restore{};
         bool compact = false, bridge = false, ready = false, visible = false, scene = false;
+        bool maximized = false, reopen = false;
     } staged{}, written{};
+    std::uint64_t windowEpoch = 0;
     Capture capture = Capture::None;
     int sx = 0, sy = 0, modifiers = 0;
     unsigned heldMods = 0;
@@ -37,6 +42,7 @@ class Host {
     bool online = false, placementChanged = false;
     Layout layout(const demo::UI& ui) const;
     void configure(const demo::UI& ui);
+    void finishPlacement(const demo::UI& ui, cp::Box previous);
     void show(bool open);
     bool route(const Input& ev);
     void focus(bool enabled);
@@ -46,8 +52,19 @@ public:
     struct Window {
         std::string state;
         cp::Box bounds{};
+        bool maximized = false, launcher = false;
+        std::uint64_t epoch = 0;
     };
+    const char* windowTitle() const { return "Orbit"; }
+    const char* windowRole() const { return "browser"; }
     Window window() const;
+    std::vector<std::string> windowActions() const;
+    cp::Box minimumSize(const demo::UI& ui) const;
+    // Actions apply to the trusted frame only. Close ends a live session,
+    // while minimize preserves it for restore.
+    std::string manageWindow(demo::UI& ui, const std::string& action, cp::Box target = {});
+    bool closingSession() const { return closing; }
+    bool compact() const { return launcher.has_value(); }
     bool placing() const { return capture == Capture::Drag || capture == Capture::Resize; }
     bool takePlacementChange();
     void start(demo::UI&);
@@ -58,7 +75,6 @@ public:
     void presented(bool success);
     bool input(demo::UI&, const canvas::Input&, bool& redraw);
     void cancel();
-    void closeConfirmed();
     std::vector<cp::Box> areas() const;
 };
 } // namespace orbit

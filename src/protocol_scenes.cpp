@@ -308,7 +308,7 @@ bool Workbench::close(const string& name) {
 bool Workbench::removeView(Id id) {
     return removeViews({id});
 }
-bool Workbench::removeViews(const std::vector<Id>& ids) {
+bool Workbench::removeViews(const std::vector<Id>& ids,bool explicitSelection) {
     // Check the whole selection against one displayed scene. Never split
     // a dismissal into batches or substitute a workspace clear.
     const auto& catalog=runtime.discover();
@@ -320,18 +320,29 @@ bool Workbench::removeViews(const std::vector<Id>& ids) {
     std::vector<Op> ops;
     ops.reserve(ids.size());
     for(Id id:ids){
-        if(!id||!targets.insert(id).second||
-           std::find(aiRoots.begin(),aiRoots.end(),id)==aiRoots.end())return false;
+        if(!id||!targets.insert(id).second)return false;
         auto root=std::find_if(roots.begin(),roots.end(),[id](const Node& n){return n.id==id;});
-        if(root==roots.end()||!root->visible||root->internal||root->pinned)return false;
+        if(root==roots.end()||!root->visible||root->internal)return false;
+        if(!explicitSelection&&(root->pinned||std::find(aiRoots.begin(),aiRoots.end(),id)==aiRoots.end()))
+            return false;
         auto visible=root->bindings.find("visible");
         if(visible!=root->bindings.end()&&!localValue(visible->second))return false;
         ops.push_back(target("remove",id));
     }
-    // A user may dismiss manually placed views. Runtime commits all removals
-    // together and releases manual-placement state only on success.
-    if(!submit(std::move(ops)))return false;
+    // A pin controls automatic reflow. One exact, user-selected removal
+    // transaction may close it without first changing the live pin state.
+    if(explicitSelection){
+        if(quiet||dismissed||runtime.suppressed())return false;
+        Request req;
+        req.base=view.revision;req.viewport=view.viewport;req.request=next++;
+        req.turn=turn;req.assist=true;req.ops=std::move(ops);req.purpose="dismiss";
+        auto receipt=runtime.applySelected(req,ids);
+        if(receipt.status!="committed"||receipt.replay)return false;
+        view=runtime.inspect();
+    }else if(!submit(std::move(ops)))return false;
     for(Id id:targets)if(view.get(id))return false;
+    if(targets.count(explorerId)){explorerId=0;explorerIndex=0;}
+    if(selected.chart&&!view.get(selected.chart))selected={};
     for(auto cache:{&aiRoots,&adaptedRoots})
         cache->erase(std::remove_if(cache->begin(),cache->end(),
             [&](Id id){return targets.count(id);}),cache->end());

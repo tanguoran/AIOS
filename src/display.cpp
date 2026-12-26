@@ -61,6 +61,15 @@ struct Device {
     bool pressed = false;
     bool dropped = false;
     int64_t dx = 0, dy = 0, wheel = 0;
+    input_event queued[batch]{};
+    int first=0,count=0;
+
+    bool before(const Device& other) const {
+        const auto& a=queued[first];
+        const auto& b=other.queued[other.first];
+        return a.input_event_sec!=b.input_event_sec?a.input_event_sec<b.input_event_sec:
+               a.input_event_usec<b.input_event_usec;
+    }
 
     void axes() {
         absolute = ioctl(fd, static_cast<int>(EVIOCGABS(ABS_X)), &ax) >= 0 && ax.maximum > ax.minimum &&
@@ -84,11 +93,10 @@ struct Display::State {
 
     Device devices[maxDevices];
     int64_t scanAt = 0;
-    int cursor = 0;
     bool accessWarning = false;
 
     // Each raw event produces at most a move, a button edge and a wheel delta.
-    Input pending[batch * 3];
+    Input pending[batch * 3 + maxDevices]; // also allow disconnect/cancel events
     int head = 0, tail = 0;
 
     ~State() {
@@ -206,6 +214,9 @@ void Display::State::scan() {
         }
         slot->fd = fd;
         slot->number = number;
+        // Use the same monotonic timestamp domain on keyboard and tablet.
+        const int clockId=CLOCK_MONOTONIC;
+        ioctl(fd,static_cast<int>(EVIOCSCLOCKID),&clockId);
         slot->axes();
         char name[128]{};
         ioctl(fd, static_cast<int>(EVIOCGNAME(sizeof(name) - 1)), name);
@@ -287,11 +298,11 @@ void Display::State::process(Device& d, const input_event& raw) {
 
 void Display::State::readDevice(Device& d, short events) {
     if (events & POLLIN) {
-        input_event raw[batch];
-        ssize_t n = read(d.fd, raw, sizeof(raw));
+        ssize_t n = read(d.fd, d.queued, sizeof(d.queued));
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
         if (n > 0) {
-            for (size_t i = 0; i < size_t(n) / sizeof(*raw); ++i) process(d, raw[i]);
+            d.first=0;
+            d.count=int(size_t(n)/sizeof(input_event));
             return;
         }
     }
@@ -371,8 +382,15 @@ bool Display::next(Input& ev, int timeoutMs) {
 }
 
 bool Display::next(Input& ev, int timeoutMs, int wakeFd) {
+    return next(ev,timeoutMs,&wakeFd,wakeFd>=0 ? 1 : 0);
+}
+
+bool Display::next(Input& ev, int timeoutMs, const int* wakeFds, int count) {
+    constexpr int maxWake=32;
+    if (count<0 || count>maxWake || (count && !wakeFds)) return false;
 #else
-    constexpr int wakeFd = -1;
+    constexpr int maxWake=0, count=0;
+    constexpr const int* wakeFds=nullptr;
 #endif
     if (!state_) return false;
     State& s = *state_;
@@ -381,22 +399,38 @@ bool Display::next(Input& ev, int timeoutMs, int wakeFd) {
         s.head = s.tail = 0;
         const auto now = nowMs();
         if (now >= s.scanAt) s.scan();
-        pollfd fds[maxDevices + 1];
-        for (int i = 0; i < maxDevices; ++i) fds[i] = {s.devices[i].fd, POLLIN, 0};
-        fds[maxDevices] = {wakeFd, POLLIN, 0};
+        pollfd fds[maxDevices + maxWake];
+        bool queued=false;
+        for (int i = 0; i < maxDevices; ++i) {
+            const auto& d=s.devices[i];
+            const bool ready=d.first<d.count;
+            queued|=ready;
+            fds[i] = {ready?-1:d.fd, POLLIN, 0};
+        }
+        for (int i=0;i<count;++i) fds[maxDevices+i]={wakeFds[i],POLLIN,0};
         auto wake = timeoutMs < 0 ? s.scanAt : std::min(s.scanAt, deadline);
-        int n = poll(fds, maxDevices + (wakeFd >= 0), int(std::max<int64_t>(0, wake - now)));
+        int n = poll(fds, maxDevices + count, queued?0:int(std::max<int64_t>(0, wake - now)));
         if (n < 0) return false;
         if (n > 0) {
-            for (int i = 0; i < maxDevices; ++i) {
-                int index = (s.cursor + i) % maxDevices;
-                if (!fds[index].revents) continue;
-                s.cursor = (index + 1) % maxDevices;
-                s.readDevice(s.devices[index], fds[index].revents);
-                break;
-            }
+            for (int i = 0; i < maxDevices; ++i)
+                if(fds[i].revents)s.readDevice(s.devices[i],fds[i].revents);
         }
-        if (s.tail == 0 && (fds[maxDevices].revents || (timeoutMs >= 0 && nowMs() >= deadline))) return false;
+        // A busy frame may queue a click on one fd and typing on another.
+        // Preserve the producer's order instead of delivering a later key to
+        // the previously focused surface. Refill a full batch before passing
+        // any unread events on that device.
+        for (int i=0;i<batch;++i) {
+            Device* first=nullptr;
+            for(auto& d:s.devices)
+                if(d.first<d.count&&(!first||d.before(*first)))first=&d;
+            if(!first)break;
+            s.process(*first,first->queued[first->first++]);
+            if(first->first==batch)break;
+        }
+        if (s.tail==0) {
+            for (int i=0;i<count;++i) if (fds[maxDevices+i].revents) return false;
+            if (timeoutMs>=0 && nowMs()>=deadline) return false;
+        }
     }
     ev = s.pending[s.head++];
     return true;
