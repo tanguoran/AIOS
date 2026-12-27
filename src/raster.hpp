@@ -28,6 +28,7 @@ inline RGB blend(RGB a,RGB b,int k) {
 struct Raster {
     explicit Raster(int width=1280,int height=800): W(width),H(height) {}
     const int W,H;
+    bool darkChrome=false; // read by system painters only, never by blit or pixel primitives
     Rect clip{0,0,W,H};
     std::vector<RGB> pixels=std::vector<RGB>(W*H);
     struct Glyph {uint16_t advance; uint8_t alpha[64*64];};

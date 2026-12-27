@@ -32,6 +32,9 @@ public:
         int64_t revision=0;
     };
     static Json service(const Json&);
+    // Only the trusted session calls changePreference on a completed gesture.
+    static bool readPreferences(demo::UI&);
+    static bool changePreference(demo::UI&,const string& key);
     void attach(PersonalViews& target){views=&target;}
     bool available()const{return deleteTicket.empty()&&(!views||views->objectPortReady());}
     bool hasViews()const{return views!=nullptr;}

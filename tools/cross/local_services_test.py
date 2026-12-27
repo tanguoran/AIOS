@@ -2,13 +2,14 @@
 import argparse
 import os
 import re
+import time
 
 import vm
 import web_cards_test as wc
 from cloud_fixture import require
 
 TOOLS = {"system_device", "system_clock", "system_calculate", "system_agenda",
-         "system_object_apply", "system_objects_list"}
+         "system_object_apply", "system_objects_list", "system_settings_read", "system_settings_show"}
 
 
 def exercise(ask, run, monitor, serial):
@@ -239,6 +240,48 @@ def exercise(ask, run, monitor, serial):
     require(len(re.findall(rb"\b[0-9a-f]{24}\b",run("objects list"))) == 3,
             "Refused or repaired proposals duplicated records")
     require(b"local-only" not in serial.path.read_bytes(), "Private fields in logs")
+
+    # This image has no WPE volume. The Settings provider and hit map must
+    # work here too, without offering calculator *WebView* bindings.
+    position = []
+    def prefs(cards, board, names, replies):
+        if not replies:
+            return "aios_retrieve", {"query": "settings WiFi dark mode calculator keypad"}
+        if len(replies)==1:
+            sources = {row["source"] for row in replies[0]["results"]}
+            require("system.settings" in sources and "widget.keypad" not in sources,
+                    "Retrieval offered the wrong settings or keypad capabilities")
+            return "system_settings_show", {"items": ["dark_mode"]}
+        row, = board["windows"]
+        result = replies[-1]
+        require(result["verified"] and not result["settings_changed"] and
+                result["values"]=={"dark_mode":False} and row["role"]=="system_settings"
+                and row["bounds"]==result["bounds"], "Wrong base settings projection")
+        position.extend(row["bounds"])
+    ask("Give me a dark mode switch", prefs)
+    x, y, w, _ = position
+    monitor.click((x+w)*8-55, y*8+36)
+    monitor.move(16,16)
+    time.sleep(.6)
+    def confirm_theme(cards, board, names, replies):
+        if not replies:
+            return "system_settings_read", {"items":["dark_mode"]}
+        require(replies[0]["values"]=={"dark_mode":True}, "Base switch did not commit")
+    ask("Which appearance is active", confirm_theme)
+    monitor.key("esc")
+    time.sleep(.6)
+    run("ai off", "Key and history cleared.")
+    run("ai status", "cloud=off key=missing")
+    monitor.key("f6")
+    time.sleep(.8)
+    monitor.key("spc")
+    monitor.move(16,16)
+    until = time.monotonic()+8
+    pixel = (9*monitor.width+300)*3
+    while wc.frame(monitor)[pixel:pixel+3].hex() != "fafcff":
+        require(time.monotonic()<until, "Offline F6 did not restore light appearance")
+        time.sleep(.2)
+    print("PASS base settings discovery, trusted control and offline keyboard", flush=True)
 
 
 if __name__ == "__main__":

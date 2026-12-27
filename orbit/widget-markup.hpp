@@ -23,7 +23,7 @@ inline constexpr char markupRuntime[]=R"MARKUP(
     'font-size font-family font-style font-weight letter-spacing gradientUnits gradientTransform offset stop-color '+
     'stop-opacity clip-path clip-rule vector-effect');
   const sharedAttrs=names('id class style dir lang title role aria-label aria-hidden aria-labelledby aria-describedby');
-  const bindingAttrs=names('data-action data-bind data-target data-offset data-seconds data-value data-zone data-format data-true data-false');
+  const bindingAttrs=names('data-action data-key data-bind data-target data-offset data-seconds data-value data-zone data-format data-true data-false');
   const allowedHTML={
     label:names('for'),input:names('type placeholder maxlength min max step autocomplete spellcheck'),
     textarea:names('placeholder maxlength rows cols autocomplete spellcheck'),
@@ -35,8 +35,11 @@ inline constexpr char markupRuntime[]=R"MARKUP(
     ['clock','clock'],['time.now','clock'],['date','date'],['timer.remaining','countdown'],['counter.value','counter'],
     ['timer.progress','derived'],['checks.done','derived'],['checks.total','derived'],['checks.percent','derived']
   ]);
-  const actionTypes=names('timer.toggle timer.reset counter.increment counter.decrement counter.reset progress.save '+
+  const actionTypes=names('calculator.press timer.toggle timer.reset counter.increment counter.decrement counter.reset progress.save '+
     'stopwatch.start stopwatch.pause stopwatch.lap stopwatch.reset');
+  const calcKeys=names('0 1 2 3 4 5 6 7 8 9 . + - * / ^ % ( ) = clear backspace sign sqrt square pi sin cos tan ln log');
+  const keyAliases=new Map([['×','*'],['÷','/'],['−','-'],['±','sign'],['AC','clear'],['C','clear'],
+    ['⌫','backspace'],['√','sqrt'],['x²','square'],['π','pi']]);
   const recordProperties=names('event.label event.start event.end event.zone event.repeat event.all_day event.until event.lead_minutes '+
     'reminder.label reminder.at reminder.zone reminder.done reminder.overdue reminder.repeat reminder.until reminder.all_day '+
     'reminder.completed_through alarm.label alarm.at alarm.zone alarm.repeat alarm.enabled alarm.until '+
@@ -150,6 +153,7 @@ inline constexpr char markupRuntime[]=R"MARKUP(
       }
       const d=el.dataset, id=el.id||'@'+count;
       if((d.action!==undefined)!==(tag==='button'))invalid('invalid_html_binding');
+      if((d.action==='calculator.press')!==(d.key!==undefined))invalid('invalid_html_binding');
       const editor=tag==='textarea'||tag==='input'&&el.type==='text';
       const toggle=tag==='input'&&el.type==='checkbox';
       const record=recordProperties.has(d.bind);
@@ -223,6 +227,10 @@ inline constexpr char markupRuntime[]=R"MARKUP(
         }else if(kind==='button'){
           if(!actionTypes.has(d.action))invalid('invalid_html_binding');
           spec.bind=d.action;spec.target=d.target;
+          if(d.action==='calculator.press'){
+            spec.press=keyAliases.get(d.key)??d.key;
+            if(!calcKeys.has(spec.press))invalid('invalid_html_binding');
+          }
           actions.add(d.action);
           if(d.action==='progress.save'){
             if(saveId||d.target!==undefined||src.childElementCount)invalid('invalid_html_binding');
@@ -275,6 +283,17 @@ inline constexpr char markupRuntime[]=R"MARKUP(
         if(n.kind==='checkEditor')rename.add(n.target);
       }
       if(n.kind!=='button'&&n.read!=='timer.progress')continue;
+      if(n.bind==='calculator.press'){
+        if(!n.target){
+          const targets=Array.from(records).filter(([,kind])=>kind==='calculator');
+          if(targets.length===1)n.target=targets[0][0];
+        }
+        if(records.get(n.target)!=='calculator'||!reads.some(([prop,id])=>id===n.target&&
+           (prop==='calculator.expression'||prop==='calculator.result')))invalid('invalid_html_binding');
+        routes.push([n.bind,n.target,n.press]);
+        n.text=!!(el.textContent.trim()||el.childElementCount);
+        continue;
+      }
       if(n.bind?.startsWith('stopwatch.')){
         if(!n.target){
           const targets=Array.from(records).filter(([,kind])=>kind==='stopwatch');

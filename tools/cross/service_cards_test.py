@@ -100,14 +100,14 @@ def exercise(ask, run, monitor, serial):
     agenda, watch, desk = [r[3] for r in data["cards"]]
 
     def click(box, x, y):
-        monitor.click(box[0]*8+x, (box[1]+3)*8+y)
+        monitor.click(box[0]*8+x, box[1]*8+y)
 
     def revision(box, n):
         wait(run, monitor, lambda d: any(r[3] == box and r[11] == n for r in d["cards"]),
              "Missing UI commit "+str(n), 12)
 
     def clip(box, y, h, guest=monitor):
-        return wc.ctx.window_pixels(guest, wc.frame(guest), (box[0]+1, box[1]+3+y, box[2]-2, h))
+        return wc.ctx.window_pixels(guest, wc.frame(guest), (box[0]+1, box[1]+y, box[2]-2, h))
 
     click(agenda, 26, 126)
     revision(agenda, 2)
@@ -129,7 +129,7 @@ def exercise(ask, run, monitor, serial):
     def footer():
         return clip(watch,19,3)
     def phase():
-        return wc.ctx.window_pixels(monitor,wc.frame(monitor),(watch[0]+2,watch[1]+22,6,3))
+        return wc.ctx.window_pixels(monitor,wc.frame(monitor),(watch[0]+2,watch[1]+19,6,3))
     idle=phase()
     stopped = footer()
     click(watch, 50, 125)
@@ -146,7 +146,7 @@ def exercise(ask, run, monitor, serial):
         shot=wc.frame(monitor)
         left,top,width,_=watch
         for n,x in enumerate((left+1,left+width-14)):
-            digits=wc.ctx.window_pixels(monitor,shot,(x,top+7,13,3))
+            digits=wc.ctx.window_pixels(monitor,shot,(x,top+4,13,3))
             if digits.count(b"\xff\xff\xff")>20 and all(p!=digits for _,p in changes[n]):
                 changes[n].append((round(time.monotonic()-start,2),digits))
         if all(len(zone)>=3 for zone in changes):

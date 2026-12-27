@@ -1,5 +1,12 @@
 #include "personal_store.hpp"
 #include "personal_data.hpp"
+#include "system_settings.hpp"
+#ifdef __linux__
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <sys/stat.h>
+#endif
 #include "local_services.hpp"
 #include "service_schema.hpp"
 #include "service_records.hpp"
@@ -349,9 +356,10 @@ PersonalStore::PersonalStore(const string& directory,Store* legacy):legacy_(lega
         sqlite3_busy_timeout(db_,100);
         int version=-1;
         {Statement q(db_,"PRAGMA user_version");if(q.step()==SQLITE_ROW)version=int(q.num(0));}
-        if(version>=0&&version<=3&&run(db_,startSchema)&&
+        if(version>=0&&version<=4&&run(db_,startSchema)&&
            (version!=1||run(db_,migrateV1))&&run(db_,schema)&&run(db_,personal::sql::services)&&
-           (version>=3||run(db_,personal::sql::importTimers))&&run(db_,"PRAGMA user_version=3;COMMIT;"))return;
+           (version>=3||run(db_,personal::sql::importTimers))&&
+           (version>=4||run(db_,personal::sql::removeTitleInset))&&run(db_,"PRAGMA user_version=4;COMMIT;"))return;
     }
     sqlite3_close(db_);db_=nullptr;
 }
@@ -374,6 +382,77 @@ bool PersonalStore::tick(Millis now,bool force){
     if(!personal::sql::collectDue(db_,now,started_))return false;
     lastPoll_=now;
     return true;
+}
+namespace {
+// Observe the guest's interfaces. Never enumerate host networks, perform
+// connectivity checks or expose names, addresses, SSIDs or credentials.
+void probeNetwork(settings::Snapshot& out){
+#ifdef __linux__
+    ifaddrs* list=nullptr;
+    if(getifaddrs(&list)!=0)return;
+    out.probe=true;
+    for(auto* i=list;i;i=i->ifa_next){
+        if(!i->ifa_name||(i->ifa_flags&IFF_LOOPBACK))continue;
+        const auto base=string("/sys/class/net/")+i->ifa_name;
+        struct stat st{};
+        if(stat((base+"/wireless").c_str(),&st)==0||stat((base+"/phy80211").c_str(),&st)==0)
+            out.values[settings::Wireless]=true;
+        if(!i->ifa_addr||!(i->ifa_flags&IFF_UP)||!(i->ifa_flags&IFF_RUNNING))continue;
+        if(i->ifa_addr->sa_family==AF_INET)
+            out.values[settings::Network]=true;
+        else if(i->ifa_addr->sa_family==AF_INET6){
+            const auto* addr=reinterpret_cast<sockaddr_in6*>(i->ifa_addr);
+            if(!IN6_IS_ADDR_LINKLOCAL(&addr->sin6_addr))out.values[settings::Network]=true;
+        }
+    }
+    freeifaddrs(list);
+#else
+    (void)out;
+#endif
+}
+}
+string PersonalStore::preferences(uid_t uid,std::string_view request){
+    const auto args=parse(request);
+    const auto op=field(args,"op");
+    if(op!="get"&&op!="set")return failure("invalid_operation");
+    const auto id=settings::identify(field(args,"key"));
+    const bool write=op=="set";
+    if(write){
+        if(args.size()!=4||id==settings::Count||!settings::catalog[id].editable||
+           !args.contains("value")||!args.at("value").is_boolean()||
+           !args.contains("rev")||!integer(args.at("rev"),0,INT64_MAX-1))return failure("invalid_arguments");
+    }else if(args.size()!=1)return failure("invalid_arguments");
+    if(!db_)return failure("storage");
+    settings::Snapshot out;
+    auto& v=out.values;
+    {
+        Statement get(db_,"SELECT revision,dark,grid,reduced FROM preferences WHERE owner=?1");
+        const int rc=get.put(1,uid).step();
+        if(rc==SQLITE_ROW){
+            out.revision=get.num(0);
+            v[settings::Dark]=get.num(1);
+            v[settings::Grid]=get.num(2);
+            v[settings::Reduce]=get.num(3);
+        }else if(rc!=SQLITE_DONE)return failure("storage");
+    }
+    if(write){
+        if(!expected(args,out.revision))return failure("stale");
+        const bool value=args.at("value").get<bool>();
+        if(value!=v[id]){
+            v[id]=value;
+            Statement put(db_,out.revision?
+                "UPDATE preferences SET revision=?2+1,dark=?3,grid=?4,reduced=?5 WHERE owner=?1 AND revision=?2":
+                "INSERT OR IGNORE INTO preferences(owner,revision,dark,grid,reduced) VALUES(?1,?2+1,?3,?4,?5)");
+            if(!put.put(1,uid).put(2,out.revision).put(3,v[settings::Dark]).put(4,v[settings::Grid])
+               .put(5,v[settings::Reduce]).done())return failure("storage");
+            if(sqlite3_changes(db_)!=1)return failure("stale");
+            ++out.revision;
+        }
+    }
+    probeNetwork(out);
+    Json answer={{"ok",true},{"rev",out.revision},{"network_probe",out.probe}};
+    for(int i=0;i<settings::Count;++i)answer[settings::catalog[i].key]=v[i];
+    return answer.dump();
 }
 string PersonalStore::call(uid_t uid,std::string_view request,Millis now){
     const auto args=parse(request);

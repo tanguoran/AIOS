@@ -1,5 +1,7 @@
 # v0.0.7 本机系统服务
 
+完整注册名、模型工具和可绑定端口见[能力全集](capabilities.md)。顶栏 **设置 F6** 与 [AI 按项展示](learning/48-settings-keypad.md)共用同一份本机偏好。切换外观不会重建业务对象。
+
 在 Windows 上双击已配置模型的 [AIOS.cmd](../AIOS.cmd)。用 `/` 提出需求，点顶栏的 **提醒 F4** 查看到期记录和本机日历，点 **资料 F5** 找回关闭的卡片或查看从未打开过的记录。输入框收起、模型断开时，顶栏仍可使用。当前虚拟机如果还在运行，先正常关机。换架构或换模式会使用另一块对象盘。
 
 | 入口 | 适用场景 |
@@ -107,7 +109,7 @@ flowchart TB
 
 ## 模型看到的能力
 
-[目录定义](../src/personal_tools.hpp)和[运行中截取的六项 JSON Schema](learning/evidence/47-tools.json)供调试。样本截于 WA 首次请求，尚无卡片。出现可操作视图后，目录还会按本轮授权加入可用的 `target`。均为进程内 MCP，由系统注册，通过标准工具调用、工具回执和探测到的目录与模型对接。没有新增外部 MCP 进程。
+[目录定义](../src/personal_tools.hpp)和[本次 8 项 JSON Schema 样本](learning/evidence/48-tools.json)供调试，另保留[学习记录 47 的旧目录](learning/evidence/47-tools.json)。样本截于 WA 首次请求，尚无卡片。出现可操作视图后，目录还会按本轮授权加入可用的 `target`。均为进程内 MCP，由系统注册，通过标准工具调用、工具回执和探测到的目录与模型对接。没有新增外部 MCP 进程。
 
 | 服务 | 工具 | 使用方式 |
 | --- | --- | --- |
@@ -116,7 +118,7 @@ flowchart TB
 | system.local | `system_calculate` | 必填 `expression`。换算同时传 `from` 和 `to`。本地解析四则、括号、乘方、百分号、开根、三角、对数和舍入等。支持长度、面积、质量、体积、时间、温度、速度、数据量、能量、压强、角度，共 60 种单位 |
 | system.local | `system_device` | 无参数。CPU 为来宾两次采样的忙碌占比，数据不足时缺省。`load_1m` 是平均负载。分开显示物理内存和对象盘空间 |
 | system.personal | `system_objects_list` | 按 `kind`、对象标题子串 `query`、`offset` 查，包括无视图和已关闭的对象。也可按当前可见卡片 `target` 单独查 |
-| system.personal | `system_object_apply` | `create`、`add`、`request_delete`、下表 28 个动作。存在卡片渲染器时可用 `open` 恢复已有视图。一次只提交一个业务动作 |
+| system.personal | `system_object_apply` | `create`、`add`、`request_delete`、下表 29 个动作。存在卡片渲染器时可用 `open` 恢复已有视图。一次只提交一个业务动作 |
 | system.canvas | `canvas_web_apply` | 可在创建时同时声明新业务数据和视图。载入已有数据时使用 `object_ref`。修改界面不改业务字段。卡片操作见 [HTML 说明](html-cards.md) |
 
 查整月分布时，`system_agenda` 的 `month` 模式一次读取完整月份。例子 `{"mode":"month","date":"2030-01-16","zone":"America/New_York"}` 返回月首 `date`、月首星期 `weekday`（周一为 1）、当地今天 `today` 和逐日数组 `days`。每项有 `day`、`events`、`pending`、`alarms`，没有名称、正文或对象引用。跨日事件每天计一次，恰好在午夜结束时不计入下一天。查询整月不会把月初当作后续追问的“那天”。
@@ -139,7 +141,7 @@ flowchart TB
 | `memo`、`check` | `memo.set`、`memo.append`、`check.set`、`check.rename` | 替换或追加备忘，勾选或改名。业务顺序独立于 CSS 排列 |
 | `contact` | `contact.update` | 只替换显式提供的字段 |
 | `journal`、`document` | `journal.set`、`journal.append`、`document.set`、`document.append` | 分别修改日记和普通文稿的正文 |
-| `calculator` | `calculator.set` | 保存表达式，Core 实时推导结果。单次换算用 `system_calculate` |
+| `calculator` | `calculator.set`、`calculator.press` | 保存表达式或输入一个合法键。Core 实时推导结果，保留按等号后的输入状态。单次换算用 `system_calculate` |
 | `counter` | `counter.increment`、`counter.decrement`、`counter.reset` | 加一、减一、还原初值 |
 | 到期记录 | `notice.dismiss`、`notice.snooze` | 用原始 `fire_ms` 精确操作一条通知，不改变重复规则 |
 
@@ -204,7 +206,7 @@ flowchart TB
 
 ## 持久化与可见范围
 
-- [SQLite 迁移](../src/service_schema.hpp) 维护 `user_version=3`，自动升级旧对象盘。`objects` 管身份和修订，`properties` 管备忘、清单、计时器与计数器，`views` 保存视图定义和布局，`field_index` 是跨表类型索引视图。`schedules`、`completed_reminders`、`contacts`、`entries`、`watches`、`laps` 由各业务类型持有。`pending` 管下次触发，`notices` 管已到期记录。升级后不要用旧程序写回新版数据库。
+- [SQLite 迁移](../src/service_schema.hpp) 维护 `user_version=4`，自动升级旧对象盘。旧视图只在升级时减去 3 VU 标题栏，保留原内容高度。`preferences` 保存各所有者的系统开关和修订，`calculator_totals` 保存等号后的状态。`objects` 管身份和修订，`properties` 管备忘、清单、计时器与计数器，`views` 保存视图定义和布局，`field_index` 是跨表类型索引视图。`schedules`、`completed_reminders`、`contacts`、`entries`、`watches`、`laps` 由各业务类型持有。`pending` 管下次触发，`notices` 管已到期记录。升级后不要用旧程序写回新版数据库。
 - F5 本机搜索可以检查正文、联系人和标签。模型查询只支持对象标题和类型等筛选。对象标题、字段 ID、日程时刻与状态、勾选、秒表分圈、计时和计数等可在获准查询中共享。手输正文、联系人字段、标签、算式、数据库键和确认票据不随工具摘要发送。不要把私有内容填入标题或字段 ID。直接在提问中写的姓名、单位、电话或正文等会随该次提问发送。
 - 默认 MCP 入口先用 [ContactInputs](../src/contact_inputs.hpp) 识别单独的常见 ASCII 邮箱，如 `sample+lab@example.test`。在写入历史和发送推理请求前换成 `emailRef…`。只有 `contact` 的 `value.email` 可在来宾的执行副本里解析本轮引用，含新卡片的 `data`。过期引用被拒绝，没有提供网站时不开放主页导航。带协议、账号密码、路径的 URL 仍由 Orbit 校验。这里没有通用脱敏功能，粘贴复杂地址或敏感文稿前仍要检查内容。
 - 卡片只收到其绑定的属性，`device.*` 只投影系统汇总。卡片定义和手输值分开。跨进程输入、重启恢复、移除和布局不会触发导航或重复业务提交。遇到局部连接中断，其他卡片仍各自接收数据。断开的视图重连后按当前权限从 Core 重新读取。恢复一组卡片的访问权限时，全部读回成功后才重新公开对应的本机投影。

@@ -65,6 +65,7 @@ class CardsHandler(Handler):
                 and "challenge" not in str(request) and "personal.sqlite3" not in str(request),
                 "Private input or a service secret was shared")
         data = json.loads(system.split("[AIOS context] ")[1].splitlines()[0])
+        require("board" in data, "Missing board in request")
         board = data["board"]
         require(board["frame_ready"] and board["complete"], "Missing complete display")
         names = {row["function"]["name"] for row in request.get("tools", [])}
@@ -80,7 +81,7 @@ class CardsHandler(Handler):
         require([t["tool_call_id"] for t in tools] == [f"step_{i}" for i in range(len(f.events))],
                 "Unpaired tool receipt")
         if getattr(f, "base", False):
-            require("web_cards" not in board and not board["windows"] and
+            require("web_cards" not in board and all(w["role"] == "system_settings" for w in board["windows"]) and
                     not any(n.startswith(("canvas_web_", "orbit_")) for n in names),
                     "Base test unexpectedly has a renderer")
             if "system_object_apply" in names:
@@ -88,11 +89,22 @@ class CardsHandler(Handler):
                               if row["function"]["name"]=="system_object_apply")
                 require("open" not in action["parameters"]["properties"]["action"]["enum"],
                         "Open offered without a renderer")
+        elif f.catalog_probe and "system_status" in names:
+            require("canvas_layout" not in names and not any(n.startswith("orbit_") for n in names),
+                    "Storage sharing exposed an app capability")
         else:
-            browser = next(w for w in board["windows"] if w["role"] == "browser")
-            require(browser["controls_displayed"] and browser["toolbar"] == "daily", "Default controls unavailable")
+            browser = next((w for w in board["windows"] if w["role"] == "browser"), {})
+            require(browser.get("controls_displayed") and browser.get("toolbar") == "daily", "Default controls unavailable")
+        if f.catalog_probe:
+            f.catalog_probe(request.get("tools", []), board["windows"])
         cards = {w["title"]: w for w in board["windows"] if w["role"] == "web_card"}
         if os.environ.get("AIOS_CARD_EVIDENCE") and not replies and not cards and not getattr(f, "base", False):
+            # Save only static function descriptions, never prompts or runtime references.
+            prefs = [r for r in request.get("tools", []) if r["function"]["name"] in
+                     {"system_settings_read", "system_settings_show"}]
+            if len(prefs)==2:
+                (Path("build") / "settings-tools.json").write_text(
+                    json.dumps(prefs, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
             subset = {"system_object_apply", "system_objects_list", "system_clock",
                       "system_calculate", "system_device", "system_agenda"}
             if subset <= names:
@@ -120,7 +132,7 @@ class CardsHandler(Handler):
             self.event({"role": "assistant", "tool_calls": calls}, "tool_calls")
         else:
             f.last = cards
-            if replies and any(event in f.events for event in ("canvas_web_apply", "canvas_dismiss", "system_object_apply")):
+            if replies and any(event in f.events for event in ("canvas_web_apply", "canvas_dismiss", "system_object_apply", "system_settings_show")):
                 require(not names and data["phase"] == "final", "Write reopened after terminal result")
             self.headers_for(200, "text/event-stream")
             self.event({"content": "Verified."}, "stop")
@@ -143,12 +155,13 @@ def state(run):
     return json.loads(match.group(1))
 
 
-def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None):
+def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog_probe=None):
     scratch = tempfile.TemporaryDirectory(dir="build")
     with scratch as tmp, Fixture(Path(tmp)) as fixture:
         fixture.http.RequestHandlerClass = CardsHandler
         cloud = ctx.checks.cloud
         fixture.base = mode is None
+        fixture.catalog_probe = catalog_probe
         image = vm.verify(arch, orbit=not fixture.base)
         cloud.canvas.ROOTFS = image / "rootfs.cpio.gz"
         initrd = cloud.test_initrd(Path(tmp), fixture.ca)
@@ -268,7 +281,7 @@ def exercise(ask, run, monitor, serial):
 
     def sample_area(box, offset=0, height=None):
         x, y, w, h = box
-        return ctx.window_pixels(monitor, frame(monitor), (x+1, y+3+offset, w-2, height or h-4-offset))
+        return ctx.window_pixels(monitor, frame(monitor), (x+1, y+offset, w-2, height or h-1-offset))
 
     def create(cards, board, names, replies):
         if not replies:
@@ -305,7 +318,7 @@ def exercise(ask, run, monitor, serial):
     require(recipe == pair["回锅肉"]["bounds"] and timer == pair["倒计时"]["bounds"], "Wrong geometry")
     require(not views[0][8] and not views[0][5] and b"WIDGET_SAVE" not in serial.path.read_bytes(),
             "Trial or first paint saved data")
-    x, y = recipe[0]*8, (recipe[1]+3)*8
+    x, y = recipe[0]*8, recipe[1]*8
     initial, running = views[1][12][0]
     require(running and 0 < initial <= 1200, "Timer did not start in Core")
     digits = sample_area(timer, 4, 6)
@@ -332,7 +345,7 @@ def exercise(ask, run, monitor, serial):
     ticked = expect_tick(initial, digits)
     print("PASS countdown projection and pixels", initial, "->", ticked, flush=True)
     for paused in (True, False):
-        monitor.click(timer[0]*8+54, (timer[1]+3)*8+116)
+        monitor.click(timer[0]*8+54, timer[1]*8+116)
         monitor.move(16, 16)
         current = wait_state(lambda v: v[1][12][0][1] == (not paused), "Timer toggle did not reach Core", timeout=5)
         remaining = current[1][12][0][0]
@@ -358,7 +371,7 @@ def exercise(ask, run, monitor, serial):
         nonlocal previous
         offset = v[0][6]
         center = 437 - offset
-        if not v[0][4] or center < 21 or center + 21 >= (recipe[3] - 3)*8:
+        if not v[0][4] or center < 21 or center + 21 >= recipe[3]*8:
             previous = None
             return False
         rgb = frame(monitor)
@@ -377,9 +390,10 @@ def exercise(ask, run, monitor, serial):
     monitor.click(x+85, y+437-scroll)
     for k in "privatedraft":
         monitor.key(k)
-    monitor.move(x+45, y-12)
+    grab_x = x + recipe[2]*4
+    monitor.move(grab_x, y+7)
     monitor.button(True)
-    monitor.move(x+21, y+12)
+    monitor.move(grab_x-24, y+31)
     monitor.button(False)
     monitor.move(16, 16)
     moved = wait_state(lambda v: v[0][3][:2] == [recipe[0]-3, recipe[1]+3], "Drag did not snap")
@@ -522,7 +536,7 @@ def exercise(ask, run, monitor, serial):
         # One composed frame for the entire board. Reading each window
         # separately can span the transition from trial surfaces to content.
         pixels = frame(monitor)
-        return tuple(ctx.window_pixels(monitor, pixels, (x+1, y+3, w-2, 4)) for x, y, w, _ in boxes)
+        return tuple(ctx.window_pixels(monitor, pixels, (x+1, y+2, w-4, 2)) for x, y, w, _ in boxes)
 
     def ink_counts(areas):
         return [sum(c < 100 for c in area[::3]) for area in areas]
@@ -541,7 +555,7 @@ def exercise(ask, run, monitor, serial):
     wait_state(stable_counters, "Missing ten distinct counter values before interaction")
     before = previous
     capture(monitor, "ten-before")
-    monitor.click((first[0]+8)*8, (first[1]+3)*8+50)
+    monitor.click((first[0]+8)*8, first[1]*8+50)
     monitor.move(16, 16)
     # SQLite acknowledgement and the WPE paint happen independently. Do
     # not re-send the click or infer failure from one fixed-delay snapshot.

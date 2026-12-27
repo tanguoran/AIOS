@@ -188,7 +188,6 @@ void Conversation::userClosed(Id id){
     context.sync(ui.model.aiRoots);
 }
 
-#ifdef AIOS_ORBIT
 void Conversation::surfaceChanged(){
     // A change to the external exclusion invalidates pending layouts and any
     // previous native selection, even though the Canvas scene did not change.
@@ -199,6 +198,7 @@ void Conversation::surfaceChanged(){
     dropPreview();
 }
 
+#ifdef AIOS_ORBIT
 Json Conversation::browserWindow()const{
     if(!ui.appHost)return nullptr;
     const auto window=ui.appHost->window();
@@ -211,6 +211,7 @@ Json Conversation::browserWindow()const{
 #endif
 
 bool Conversation::boardReady()const{
+    if(ui.prefs.dragging)return false;
 #ifdef AIOS_WEB_CARDS
     if(ui.cardsHost&&(ui.cardsHost->busy()||ui.cardsHost->captured()))return false;
 #endif
@@ -312,6 +313,13 @@ Json Conversation::boardState(){
     const auto& s=ui.model;
     const auto& frame=ui.frame();
     state["revision"]=frame.revision;
+    if(direct&&ui.prefs.visible()){
+        const auto& p=ui.prefs;
+        Json items=Json::array();
+        for(auto id:p.rows)items.push_back(aios::settings::catalog[id].key);
+        windows.push_back({{"role","system_settings"},{"title","Settings"},{"items",items},
+            {"bounds",{p.box.x,p.box.y,p.box.w,p.box.h}},{"full",p.full},{"tool","system_settings_show"}});
+    }
     if(!dismissal.removed.empty()){
         state["dismissal"]=dismissalVerified()?"verified":"unconfirmed";
         state["dismissed_count"]=dismissal.removed.size();
@@ -594,6 +602,8 @@ void Conversation::planLayout(){
 #ifdef AIOS_ORBIT
     for(const auto& external:ui.externalAreas())
         if(external.w>0&&external.h>0)policy.exclusions.push_back(external);
+#else
+    if(ui.prefs.visible())policy.exclusions.push_back(ui.prefs.box);
 #endif
 }
 
@@ -660,7 +670,13 @@ void Conversation::buildKnowledge(const Json& projection,long long now){
     if(projection.contains("board")&&boardReady()){
         const auto& board=projection.at("board");
         const auto& frame=ui.frame();
-        if(agent.canvas&&board.value("complete",false)&&!context.restricted()&&ui.personal&&ui.personal->available()){
+        const bool trusted=agent.canvas&&board.value("complete",false)&&!context.restricted()&&ui.personal;
+        if(trusted)
+            index.add("system.settings",1,"Settings preferences 设置 深色 黑暗模式 网络 无线网卡 WiFi theme grid motion. "
+                "system_settings_show presents real controls. Omit items for the full panel or choose dark_mode, "
+                "show_grid, reduce_motion, wifi and network. Wi-Fi includes guest connectivity. Only the user "
+                "can toggle a switch. system_settings_read reports availability and values.");
+        if(trusted&&ui.personal->available()){
             index.add("system.personal",1,"Saved memo note checklist timer object 备忘录 清单 后台 计时. "
                 "system_object_apply create with title and data works without a view. Use system_objects_list "
                 "then system_object_apply with object_ref for explicit changes. Use add for new fields and "
@@ -676,7 +692,12 @@ void Conversation::buildKnowledge(const Json& projection,long long now){
                 "canvas_web_inspect before patching with edits or append_css. Preserve stable ids. Use checked ids to distinguish "
                 "finished steps. Layout takes the current ref and revision. Close with canvas_dismiss by ref only. "
                 "A layout or close leaves stored values intact.");
-            if(board.at("web_cards").value("time_and_save",false)){
+            if(trusted&&ui.personal->available()&&board.at("web_cards").value("time_and_save",false)){
+                index.add("widget.keypad",1,"Calculator keypad digits buttons 计算器 按键 键盘 数字 运算. "
+                    "Create a calculator field q with an empty expression. Include a visible output bound to "
+                    "calculator.result or calculator.expression, data-target=q. For each key use a button "
+                    "data-action='calculator.press' data-target='q' data-key='7' (one allowed key). "
+                    "Core updates it on click. system_calculate is for one-off math.");
                 index.add("widget.bindings",2,"Widget HTML timer ring 时间 倒计时 勾选 保存 clock countdown progress. "
                     "canvas_web_apply html: data-bind='timer.remaining' id='t' with data:[{\"kind\":\"timer\",\"id\":\"t\",\"value\":900}] starts a timer. "
                     "SVG circle data-bind='timer.progress' data-target='t' drives remaining arc. "
@@ -801,6 +822,12 @@ bool Conversation::prepareRequest(long long now){
                 "Business data has been saved. If a visible card was requested, submit one create for the same "
                 "object_ref only. Bind the actual saved fields. No data, no other changes. Otherwise answer now.");
         }
+    }else if(request.tools.empty()&&toolOp.tool=="system_settings_show"&&toolOp.receipt.is_object()){
+        system="Report the trusted settings panel result in one short sentence in the user's language. "
+               "Only verified=true confirms the panel operation. This action did not change any setting. "
+               "For a switch, invite the user to tap it. wifi=false means no wireless adapter detected. "
+               "network=true means the guest has a connection, not necessarily Wi-Fi or Internet. "
+               "Never claim a switch was flipped or a connection made. No IDs or tools.\n[AIOS receipt] "+toolOp.receipt.dump();
     }else if(request.tools.empty()&&toolOp.tool=="system_object_apply"&&toolOp.receipt.is_object()){
         system="Report the system object result in one plain sentence in the user's language. "
                "awaiting_confirmation means NO deletion occurred. The user must choose in a separate system dialog. "
@@ -862,7 +889,7 @@ bool Conversation::prepareRequest(long long now){
         system+=string(revise)+"The previous proposal failed validation. Use the newest tool receipt "
             "and board to correct it now within the same scope. Submit the revision with "+
             (agent.action=="canvas_layout"?"canvas_layout":agent.action=="web_card"?"canvas_web_apply":
-             agent.action=="system_object"?"system_object_apply":"canvas_apply")+". "
+             agent.action=="settings"?"system_settings_show":agent.action=="system_object"?"system_object_apply":"canvas_apply")+". "
             "Do not repeat rejected arguments or claim success. Stop if clarification is essential.";
     if(direct&&reviewed&&plannedWrite&&!recovery.applies)
         system+="\n[AIOS pending] Your plan did not draw anything. Submit canvas_apply now, or ask for "
@@ -881,9 +908,9 @@ void Conversation::retireContext(long long now){
             outcome=!recovery.commits?"rejected":dismissalVerified()?"shown":"unconfirmed";
         }
         // An internal layout receipt never confers ownership of a whiteboard root.
-        if(windowOp.receipt.is_object()||agent.action=="web_card"){
+        if(windowOp.receipt.is_object()||agent.action=="web_card"||agent.action=="settings"){
             root=0;
-            outcome=agent.action=="web_card"?
+            outcome=(agent.action=="web_card"||agent.action=="settings")?
                 (toolOp.receipt.is_object()&&toolOp.receipt.value("verified",false)?"shown":
                  recovery.lastApply=="committed"?"unconfirmed":recovery.lastApply):
                 (recovery.commits?"shown":recovery.lastApply);

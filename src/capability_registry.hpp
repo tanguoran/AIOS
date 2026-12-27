@@ -11,7 +11,8 @@ public:
     using Run=std::function<Json(const std::string&,const Json&)>;
     static Json descriptor(const std::string& name,const std::string& description,Json schema){
         const bool read=name!="canvas_window"&&name!="canvas_apply"&&name!="canvas_layout"&&
-                        name!="canvas_web_apply"&&name!="canvas_dismiss"&&name!="orbit_open"&&name!="system_object_apply";
+                        name!="canvas_web_apply"&&name!="canvas_dismiss"&&name!="orbit_open"&&name!="system_object_apply"&&
+                        name!="system_settings_show";
         return {{"name",name},{"description",description},{"inputSchema",std::move(schema)},
                 {"annotations",{{"readOnlyHint",read}}}};
     }

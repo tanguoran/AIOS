@@ -93,7 +93,7 @@ def check_projection(run, monitor, *, visible=True, restarted=False):
         readings = []
         for row in current["cards"]:
             x, y, w, h = row[3]
-            pixels = wc.ctx.window_pixels(monitor, frame, (x+1, y+3, w-2, h-4))
+            pixels = wc.ctx.window_pixels(monitor, frame, (x+1, y+1, w-2, h-2))
             readings.append((row[0], row[1], row[4], row[11], pixels.count(bytes.fromhex("671499"))))
         if (len(readings) == 3 and not current["pending"] and current["ports"] == visible and
                 all(ready and (rev == 1 and ink > 60 if visible else rev == 0 and ink == 0)

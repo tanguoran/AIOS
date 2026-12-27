@@ -73,7 +73,7 @@ def settled_content(monitor, box, expected=None):
     previous = None
     end = time.monotonic() + 8
     while time.monotonic() < end:
-        pixels = box_pixels(monitor, box, top=1, height=box[3]-5)
+        pixels = box_pixels(monitor, box, top=1, height=box[3]-2)
         if pixels == previous and pixels.count(bytes.fromhex("753181")) > 16 and (
                 expected is None or pixels == expected):
             return pixels

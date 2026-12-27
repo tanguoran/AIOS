@@ -31,13 +31,13 @@ const char* markupHint(const string& issue){
     if(issue=="invalid_html_tag")return "Use standard section, div, label, span, p, headings, button, input, textarea, time and inline svg only. No custom tags, form, head or embedded content.";
     if(issue=="invalid_metadata")return "Send body CONTENT only. Remove title, meta, base and link tags. Style the card using the css argument.";
     if(issue=="invalid_memo_body")return "Use an empty <textarea id='m' data-bind='memo.body'></textarea>. For a new record put data:[{\"kind\":\"memo\",\"id\":\"m\",\"value\":\"requested text\"}] outside the markup.";
-    if(issue=="invalid_editor")return "Only empty input type=text, input type=checkbox and textarea with id. Do not set value, checked, name, autofocus, contenteditable or event attributes.";
+    if(issue=="invalid_editor")return "For display use output, not readonly input. Keypad: button data-action=calculator.press data-key=7 data-target=q with output data-bind=calculator.expression data-target=q. Only empty input type=text, input type=checkbox and textarea with id. Do not set value, checked, name, autofocus, contenteditable or event attributes.";
     if(issue=="invalid_attribute")return "Check the indicated attribute. Shared attributes: id class style dir lang title role aria-label aria-hidden aria-labelledby aria-describedby. Only documented data-* bindings. Style via CSS classes. Omit name, checked, autofocus, handlers and URLs.";
     if(issue=="invalid_css")return "Use ordinary CSS, @media or @keyframes. No external resources, imports, escaped names, host selectors or markup in CSS.";
     if(issue=="invalid_svg")return "Use inline SVG shapes, paths, gradients and text. Only local paint references url(#id). No script, image, use, foreignObject or SMIL.";
     if(issue=="invalid_graphic_bounds")return "An individual live SVG exceeds the viewport. Fit both dimensions and leave room for controls. Try a square wrapper with width:min(70vw,52vh);aspect-ratio:1 and svg at width:100%;height:100%.";
     if(issue=="invalid_html_id")return "Give each input, textarea, countdown and counter a unique id using 1-32 ASCII letters, digits, - or _. Keep IDs stable.";
-    if(issue=="invalid_html_binding")return "Use documented data-bind on display or editor, data-action on button, data-target pointing to a field ID. data-true/false only together on boolean text. Format date/hm only for timestamps, zh/en only for repeat or stopwatch.state. check.label targets a checkbox ID. progress.save needs checkboxes.";
+    if(issue=="invalid_html_binding")return "Use documented data-bind on display or editor, data-action on button, data-target pointing to a field ID. data-true/false only together on boolean text. Format date/hm only for timestamps, zh/en only for repeat or stopwatch.state. check.label targets a checkbox ID. progress.save needs checkboxes. Calculator buttons require data-action=calculator.press data-key (digit, + - * / . = clear backspace sign) and data-target matching calculator.expression or calculator.result.";
     if(issue=="invalid_zone")return "Use an IANA time zone such as Asia/Tokyo. Do not supply both data-offset and data-zone.";
     if(issue=="invalid_html_limit")return "Simplify the document. Max 256 elements, 20 nested levels, 64 controls and 128 CSS rules.";
     if(issue=="invalid_edits"||issue=="invalid_match")return "Each edit needs find matching exactly once in the current HTML and replace. Alternatively send the complete html with stable IDs.";
@@ -53,6 +53,7 @@ bool CardsHost::safeKey(const string& id){
 
 std::vector<cp::Box> CardsHost::exclusions(const UI& ui)const{
     auto boxes=ui.appHost?ui.appHost->areas():std::vector<cp::Box>{};
+    if(ui.prefs.visible())boxes.push_back(ui.prefs.box);
     for(const auto& node:ui.model.view.root.children)
         if(node.visible&&!node.internal)boxes.push_back(node.bounds);
     const auto area=ui.model.runtime.discover().area;
@@ -108,7 +109,7 @@ void CardsHost::describe(const UI& ui,Json& board,cp::Id turn,bool offer,const s
     if(offer){
         auto free=largest(area,occupied);
         board["web_cards"]={{"slots",remaining},{"largest_viewportVU",sizeOf(free)},
-            {"free_frame_vu",bounds(free)},{"bar_vu",bar},{"grid_vu",canvas::workspace::gridStep},
+            {"free_frame_vu",bounds(free)},{"bar_vu",bar},{"corner_radius_vu",1.6},{"controls_overlay_vu",{6,3}},{"grid_vu",canvas::workspace::gridStep},
             {"px_per_vu",ui.unit},{"time_and_save",ports}};
     }
 }
@@ -152,8 +153,8 @@ CardsHost::Json CardsHost::apply(UI& ui,cp::Id turn,const Json& args){
             out["largest_viewportVU"]=sizeOf(free);
             out["free_frame_vu"]=bounds(free);
             out["hint"]="Free frame [x,y,width,height] after reserving other views. Use smaller viewportVU. "
-                "Omit at for creation. For each extra card in a stack subtract 3 VU from total content height "
-                "for the title. Long content automatically scrolls.";
+                "Omit at for creation. Frame equals viewport. Allow 3 VU between cards, no title inset. "
+                "Long content automatically scrolls.";
         }else if(issue=="invalid_save"){
             out["hint"]="Include at least one check and at most one progress.save button. Omit its text and target.";
         }else if(issue=="invalid_style"){
@@ -341,7 +342,9 @@ bool CardsHost::send(Card& c,const Json& data){
 bool CardsHost::post(UI& ui,Card& c,View& view,unsigned rollback){
     const auto now=millis()/1000;
     c.lastTick=-1;
+    c.darkChrome=ui.darkChrome;
     Json data={{"type","document"},{"version",view.stamp},{"document",view.document.spec},
+        {"dark",c.darkChrome},
         {"checked",ports&&view.document.compiled?view.checked:Json::array()},{"ports",ports},{"saved",c.saved},
         {"state",ports?projection(view):Json::object()}};
     if(c.next&&!c.next->created)data["trial"]=true;
@@ -742,6 +745,11 @@ bool CardsHost::pump(UI& ui,int i){
             changed=true;
         }
     }
+    // A theme projection leaves the live document, focus, input, scroll
+    // and business revisions untouched. Reconnects receive it with post().
+    if(c.connected&&!c.next&&c.measured&&c.darkChrome!=ui.darkChrome&&
+       send(c,{{"type","theme"},{"version",c.stamp},{"dark",ui.darkChrome}}))
+        c.darkChrome=ui.darkChrome;
     const auto tick=millis()/1000;
     if(ports&&c.connected&&!c.next&&c.document.time&&c.measured&&tick!=c.lastTick){
         c.lastTick=tick;

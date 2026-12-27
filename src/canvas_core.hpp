@@ -19,6 +19,11 @@ namespace canvas {
 
 class CoreClient {
 public:
+    std::string settings(const std::string& packet){
+        auto result=request("1 system.settings "+packet+"\n",600);
+        if(result.substr(0,5)!="OK 1 ")return {};
+        return std::string(result.substr(5));
+    }
     std::string personal(const std::string& packet){
         std::string wire(64*1024,'\0');
         auto result=request("1 system.objects "+packet+"\n",1200,&wire);

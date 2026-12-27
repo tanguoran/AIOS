@@ -2,6 +2,10 @@
 
 AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建轻量级 AI 原生操作系统，同时通过可复现的实验学习内核、系统架构和 AI 工程。项目发起人有嵌入式相机、Middleware、HAL、ISP Pipeline 和部分驱动经验。解释系统行为时，优先给出实际调用链、数据所有权和调试入口。
 
+## 系统应用与能力登记
+
+每次新增、修改或撤下 App、Core 能力、模型工具、业务动作、设置项、卡片绑定或端口，都要在同一变更中更新[系统应用与 Core 能力全集](docs/capabilities.md)。写清参数、所有者、授权、可用模式与验证方法。新增注册形式时同步扩展 [索引脚本](tools/check-capabilities.py)。先更新正文，再用 `python3 -B tools/check-capabilities.py --write` 刷新索引。Windows 用项目的 `.\.cache\win\python\python.exe` 替代 `python3`。模型工具变更时按[更新流程](docs/capabilities.md#更新流程)同步[参数全集](docs/capabilities.tools.json)及[来宾检查](tools/cross/capability_probe.py)。运行 `.\AIOS.cmd test-capabilities` 或 `make test-capability-guide` 并核对受影响的来宾测试。
+
 ## 用户固定入口
 
 **v0.0.7 卡片。** [动态卡片与首批绑定](docs/learning/43-ai-web-cards.md)在 Orbit 开发镜像启用 `AIOS_WEB_CARDS`。WPE 浏览服务和离线 UI 服务分别运行，保留无 WPE 基础版。卡片接受[受检的 HTML、CSS 与内联 SVG](docs/html-cards.md)，兼容原有元素声明。只运行镜像自带的 WidgetSDK。模型脚本、私有草稿和凭证不得跨入其他通道。常规 A/B、WA/WB 首帧安装 daily 预制件，不导航。`.\AIOS.cmd test-mcp all` 包括临时机动态卡片与编辑回归。[P0 十卡白板](docs/learning/42-surface-cards.md)另加 `AIOS_CARDS` 测试开关。`.\AIOS.cmd run-cards` 试用，`.\AIOS.cmd test-cards all` 验证双架构传输、卡片契约、Core 写入及固定十卡交互。不得将测试页面或阻塞开关加入日常入口。

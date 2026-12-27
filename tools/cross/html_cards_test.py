@@ -80,7 +80,7 @@ def exercise(ask, run, monitor, serial):
     def pixels(box, ox=1, oy=0, width=None, height=None):
         x,y,w,h = box
         return wc.ctx.window_pixels(monitor, wc.frame(monitor),
-                                    (x+ox,y+3+oy,width or w-2,height or h-4))
+                                    (x+ox,y+oy,width or w-2,height or h-1))
 
     def ink(box, color):
         return pixels(box).count(bytes.fromhex(color))
@@ -114,7 +114,7 @@ def exercise(ask, run, monitor, serial):
     require(wc.state(run)["html_count"] == 2 and ink(plan,"f8f6ec")>500 and ink(dial,"103544")>500,
             "Card-local html, body or :root styles missing")
     require(b"WIDGET_SAVE" not in serial.path.read_bytes(), "Implicit save")
-    x, y = plan[0]*8, (plan[1]+3)*8
+    x, y = plan[0]*8, plan[1]*8
     monitor.click(x+48,y+94)
     monitor.click(x+48,y+134)
     monitor.move(16,16)
@@ -136,7 +136,7 @@ def exercise(ask, run, monitor, serial):
     live = digits()
     time.sleep(1.5)
     require(digits()!=live, "Timer did not advance")
-    monitor.click((dial[0]+17)*8, (dial[1]+3)*8+150)
+    monitor.click((dial[0]+17)*8, dial[1]*8+150)
     monitor.move(16,16)
     time.sleep(.4)
     paused=digits()
@@ -241,7 +241,7 @@ def exercise(ask, run, monitor, serial):
     wait(lambda v:v[0][3]==plan and v[0][4] and v[0][9],"Restore size")
     require(ink(plan,"f8f6ec")>500 and digits()==paused, "Restore size or timer failed")
     require(b"WIDGET_SAVE" not in serial.path.read_bytes(), "Trial, edit or reflow caused a write")
-    monitor.click(x+plan[2]*8-60, y+(plan[3]-3)*8-20)
+    monitor.click(x+plan[2]*8-60, y+plan[3]*8-20)
     wait(lambda v:v[0][8] and b"WIDGET_SAVE slot=0 verified=1" in serial.path.read_bytes(), "Verify save")
     run("ai canvas cards revoke","CP revoked")
     wait(lambda v:v[0][4] and not v[0][9] and v[1][4],"Revoke")

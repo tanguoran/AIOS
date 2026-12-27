@@ -1,4 +1,7 @@
 #include "board_controls.hpp"
+#include "shell_palette.hpp"
+#include "card_frame.hpp"
+#include <optional>
 #include "board_motion.hpp"
 #include "protocol_ui.hpp"
 #include "workspace.hpp"
@@ -167,15 +170,23 @@ string timeString(int minute) {
     return s;
 }
 UI::UI(int w,int h):Raster(w,h),model(work::extent(w,h)),unit(work::scale(w,h)),left(0),top(0){
+    wallpaper();
+}
+void UI::wallpaper(){
+    const int w=W,h=H;
+    const bool dark=prefs.dark();
     for(int y=0;y<h;y++)for(int x=0;x<w;x++){
         float a=float(x)/w, b=float(y)/h;
-        pixels[y*w+x]=blend(blend(0xe8effd,0xf3f6fc,int(a*245)),
+        pixels[y*w+x]=dark?blend(blend(0x18253a,0x121b2b,int(a*245)),
+                            blend(0x111925,0x13262c,int(a*a*255)),int(b*255)):
+                      blend(blend(0xe8effd,0xf3f6fc,int(a*245)),
                             blend(0xf6f9fd,0xe4f3f5,int(a*a*255)),int(b*255));
     }
     const auto area=model.runtime.discover().area;
     const int size=std::max(1,px(.26));
+    if(prefs.state.values[aios::settings::Grid])
     for(int y=gridY;y<area.h;y+=pitch)for(int x=gridX;x<area.w;x+=pitch)
-        box({left+px(x)-size/2,top+px(y)-size/2,size,size},0x92a6c1,size/2,90);
+        box({left+px(x)-size/2,top+px(y)-size/2,size,size},dark?0x6684a9:0x92a6c1,size/2,dark?100:90);
     background=pixels;
 }
 void UI::previewDrag(Id owner,int dxPixels,int dyPixels) {
@@ -222,13 +233,14 @@ std::vector<cp::Box> UI::externalAreas() const {
 #ifdef AIOS_WEB_CARDS
     if(cardsHost&&!checks)cardsHost->appendAreas(areas);
 #endif
+    if(prefs.visible()&&!checks)areas.push_back(prefs.box);
     return areas;
 }
 #endif
 void UI::label(string s,int x,int y,double vu,RGB color,int align,bool bold) {
     runText(s,x,y,px(vu),color,align,bold);
 }
-bool Hit::contains(int x,int y) const {
+static bool roundedContains(Rect rect,int radius,int x,int y) {
     if(!rect.contains(x,y))return false;
     if(!radius)return true;
     // Measure at pixel centers, including the end caps of a floating pill.
@@ -236,6 +248,9 @@ bool Hit::contains(int x,int y) const {
     const double dx=std::max(0.,r-.5-std::min(x-rect.x,rect.x+rect.w-1-x));
     const double dy=std::max(0.,r-.5-std::min(y-rect.y,rect.y+rect.h-1-y));
     return dx*dx+dy*dy<=r*r;
+}
+bool Hit::contains(int x,int y) const {
+    return roundedContains(rect,radius,x,y)&&(!cardRadius||roundedContains(cardBounds,cardRadius,x,y));
 }
 bool Hit::overlaps(Rect other) const {
     const auto common=clipTo(rect,other);
@@ -360,18 +375,20 @@ void UI::graphic(const cp::Node& n,Rect r,bool adaptive){
 }
 
 void UI::control(const cp::Node& n,Rect r,Id owner){
+    const auto& palette=canvas::chrome(cardDark);
+    const auto ink=palette.ink,dim=palette.dim,blue=palette.blue,pale=palette.pale;
     const bool hover=clip.contains(mx,my);
     const bool adapted=std::find(model.adaptedRoots.begin(),model.adaptedRoots.end(),owner)!=model.adaptedRoots.end();
     if(n.type=="switch"){
         const bool enabled=binding(n,"value")!=0;
         const int h=std::min(px(3.1),r.h),w=std::min(px(5.8),r.w);
         const int inset=std::max(1,px(.31)),d=h-inset*2;
-        box({r.x,r.cy()-h/2,w,h},enabled?blue:adapted?0x73849c:0xb7c5da,h/2);
+        box({r.x,r.cy()-h/2,w,h},enabled?palette.primary:adapted?0x73849c:0xb7c5da,h/2);
         box({r.x+(enabled?w-inset-d:inset),r.cy()-d/2,d,d},white,d/2);
         label(n.text,r.x+w+px(1.15),r.cy(),1.95,hover?blue:ink);
     }else if(n.type=="button"){
         const bool primary=n.style=="primary";
-        box(r,primary?(hover?0x254cce:blue):(hover?0xdce8ff:pale),px(1.45));
+        box(r,primary?(hover?0x254cce:palette.primary):(hover?palette.hover:pale),px(1.45));
         label(n.text,r.cx(),r.cy(),1.9,primary?white:blue,1,true);
     }else if(n.type=="slider"){
         double value=slider.target==n.id?slider.value:binding(n,"value");
@@ -429,11 +446,12 @@ bool UI::activate(Id target,int direction){
         static_cast<unsigned long long>(target),static_cast<unsigned long long>(scene.revision));
     return true;
 }
-void UI::surface(Rect r,int radiusVU) {
+void UI::surface(Rect r,int radiusVU,bool theme) {
+    const auto& shell=canvas::chrome(darkChrome&&theme);
     shade({r.x,r.y+px(.85),r.w,r.h},px(3.5),24);
-    box(r,0xdde6f0,px(radiusVU));
+    box(r,darkChrome&&theme?shell.edge:0xdde6f0,px(radiusVU));
     int b=std::max(1,px(.12));
-    box({r.x+b,r.y+b,r.w-2*b,r.h-2*b},white,px(radiusVU)-b);
+    box({r.x+b,r.y+b,r.w-2*b,r.h-2*b},shell.paper,px(radiusVU)-b);
 }
 void UI::icon(string t,int x,int y,RGB c){
     auto l=[&](double a,double b,double d,double e){
@@ -547,6 +565,10 @@ void UI::chart(Rect r,Id owner){
 #include "assist_proof.hpp"
 
 namespace demo {
+static bool authoredArtwork(const cp::Node& n){
+    return n.type=="graphic"||n.style=="sky"||
+        std::any_of(n.children.begin(),n.children.end(),authoredArtwork);
+}
 void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
     if(!n.visible||!binding(n,"visible",1))return;
     auto b=n.bounds;
@@ -556,16 +578,19 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
     bool topLevel=n.id==owner;
     const bool assistant=std::find(model.adaptedRoots.begin(),model.adaptedRoots.end(),owner)!=model.adaptedRoots.end();
     if(topLevel) {
-        if(n.style=="sky")sky(r);else surface(r,assistant?2:3);
-        add(r,"drag",owner);
+        cardDark=darkChrome&&!authoredArtwork(n);
+        if(n.style=="sky")sky(r);else surface(r,assistant?2:3,cardDark);
+        add(r,"drag",owner,0,px(assistant?2:3));
     }
+    const auto& palette=canvas::chrome(cardDark);
+    const auto ink=palette.ink,dim=palette.dim,muted=palette.muted,blue=palette.blue,pale=palette.pale;
     clip=clipTo(clip,r);
     if(observing&&(clip.w!=r.w||clip.h!=r.h))observing->clear=false;
     if(clip.w<=0||clip.h<=0){clip=previous;return;}
     if(observing&&!n.internal)observing->rendered.push_back(n.id);
     bool over=r.contains(mx,my);
     int x=r.x,y=r.cy();
-    if(n.style=="sunken")box(r,0xf3f7fc,px(1.8));
+    if(n.style=="sunken")box(r,cardDark?palette.field:0xf3f7fc,px(1.8));
     // The reference pass draws the same frame, separators and headings,
     // without any of the data, artwork or controls that must be visible.
     if(checks&&checks->decorationOnly&&
@@ -574,6 +599,11 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
         clip=previous;
         return;
     }
+    // A full-bleed graphic or control must respect its containing card even
+    // when the child has square corners. Keep the painted shell as backdrop.
+    const auto firstChildHit=hits.size();
+    std::optional<canvas::RoundedFrame> mask;
+    if(topLevel&&cloud&&!n.internal)mask.emplace(*this,r,px(assistant?2:3));
     if(observing&&(n.type=="text"||n.type=="button"||n.type=="switch"||n.type=="slider"))
         observing->caption(n);
     if(n.type=="graphic"){
@@ -582,7 +612,7 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
         control(n,r,owner);
     }else if(n.action.empty()&&(n.type=="button"||n.type=="switch"||n.type=="slider")){
         // An unbound control must never inherit the legacy alarm or chart behavior.
-        box(r,0xf3f7fc,px(1.35));
+        box(r,cardDark?palette.field:0xf3f7fc,px(1.35));
         label(n.text,r.cx(),y,1.85,muted,1);
     }else if(n.name=="explorerTitle"||n.name.rfind("explorerBody",0)==0){
         bool title=n.name=="explorerTitle";
@@ -665,7 +695,7 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
             icon(n.action,r.cx(),y,on?blue:dim);
         }else if(n.action.rfind("browse",0)==0){
             bool active=n.action=="browse"+to_string(model.explorerIndex);
-            box(r,active?blue:(over?0xdce8ff:pale),px(1.6));
+            box(r,active?palette.primary:(over?palette.hover:pale),px(1.6));
             auto rows=wrapGlyphs(*this,n.text,r.w-px(2.6),px(1.85));
             if(rows.size()>2){rows.resize(2);rows.back()+="...";}
             int first=y-(rows.size()==2?px(1.12):0);
@@ -697,27 +727,41 @@ void UI::element(const cp::Node& n,Id owner,int dxVU,int dyVU) {
         add(r,n.action,owner);
     }else if(n.type=="rule")box({x,y,r.w,std::max(1,px(.12))},edge);
     for(const auto& child:n.children)element(child,owner,dxVU,dyVU);
+    if(mask){
+        mask->finish();
+        for(auto i=firstChildHit;i<hits.size();++i){
+            hits[i].cardBounds=r;
+            hits[i].cardRadius=px(assistant?2:3);
+        }
+    }
     clip=previous;
     if(topLevel&&!checks)BoardControls::draw(*this,n,r);
 }
 
 void UI::toolbar() {
+    const auto& shell=canvas::chrome(darkChrome);
     const auto area=model.runtime.discover().area;
     const int extra=area.w-work::width;
     const auto bar=physical({0,0,area.w,work::top});
     const int cy=bar.cy();
     auto X=[&](double x){return left+px(x);};
-    box(bar,0xfafcff);
-    box({bar.x,bar.y+bar.h-1,bar.w,1},0xd6e0ef);
+    box(bar,darkChrome?0x151f30:0xfafcff);
+    box({bar.x,bar.y+bar.h-1,bar.w,1},darkChrome?shell.edge:0xd6e0ef);
     for(int i=-1;i<=1;++i){
         const int y=cy+px(i*.96);
-        line(X(2.1),y+px(.38),X(3.35),y-px(.38),blue,px(.46));
-        line(X(3.35),y-px(.38),X(4.6),y+px(.38),blue,px(.46));
+        line(X(2.1),y+px(.38),X(3.35),y-px(.38),shell.blue,px(.46));
+        line(X(3.35),y-px(.38),X(4.6),y+px(.38),shell.blue,px(.46));
     }
-    label("AIOS",X(6),cy,2.4,ink,0,true);
-    auto divider=[&](int x){box({X(x),cy-px(1.12),1,px(2.24)},0xd1dceb);};
+    label("AIOS",X(6),cy,2.4,shell.ink,0,true);
+    auto divider=[&](int x){box({X(x),cy-px(1.12),1,px(2.24)},darkChrome?shell.edge:0xd1dceb);};
     divider(14);
-    label("Living Canvas",X(16),cy,1.94,dim);
+    const bool layout=layoutPending&&!working;
+    const bool assist=!working&&(model.quiet||model.dismissed);
+    const bool offer=!typing&&!reading&&!drag.owner&&panel==Panel::None&&(layout||assist);
+    // Let a short-lived status use the subtitle on narrow displays. It
+    // must not move a button between pointer down and release.
+    const bool subtitle=personal&&extra<12&&!offer&&!drag.owner&&(arrival||!model.notice.empty());
+    if(!subtitle)label("Living Canvas",X(16),cy,1.94,shell.dim);
 #ifdef AIOS_ORBIT
     if(appHost&&!checks)appHost->drawRestore(*this);
 #endif
@@ -725,64 +769,72 @@ void UI::toolbar() {
         const auto r=physical({x,0,w,work::top});
         const bool hover=r.contains(mx,my);
         if(accent||hover)
-            box({r.x,r.y+px(.85),r.w,r.h-2*px(.85)},hover?0xdce8ff:0xeaf1ff,px(2.2));
-        label(title,r.cx(),cy,1.76,accent||hover?blue:dim,1,true);
+            box({r.x,r.y+px(.85),r.w,r.h-2*px(.85)},hover?shell.hover:darkChrome?shell.pale:0xeaf1ff,px(2.2));
+        label(title,r.cx(),cy,1.76,accent||hover?shell.blue:shell.dim,1,true);
         add(r,name);
     };
     const Rect old=clip;
     // Keep transient status in the same strip, outside the app restore slot.
     auto statusText=[&](int x,int w,const string& text,RGB color){
-        if(text.empty())return;
+        if(text.empty()||w<4)return;
         const auto r=physical({x,0,w,work::top});
         clip=clipTo(old,r);
         const auto lines=wrapGlyphs(*this,text,r.w-px(2),px(1.75));
         if(!lines.empty())label(lines.front()+(lines.size()>1?"…":""),r.cx(),cy,1.75,color,1);
         clip=old;
     };
-    const bool layout=layoutPending&&!working;
-    const bool assist=!working&&(model.quiet||model.dismissed);
-    const bool offer=!typing&&!reading&&!drag.owner&&panel==Panel::None&&(layout||assist);
-    const bool librarySlot=personal&&!offer&&!drag.owner;
-    const int statusStart=librarySlot?74:personal?62:50;
+    // Keep all three local entries reachable during narrow-screen notices
+    // and layout offers. Only a live drag needs the full coordinate strip.
+    const bool compact=extra<12&&offer;
+    const int cell=compact?8:12;
+    const int statusStart=!personal?50:drag.owner?62:50+3*cell;
     if(personal){
         const auto count=dueCount>99?"99+":to_string(dueCount);
-        if(!working&&!typing&&panel==Panel::None)
-            action(50,12,dueCount?"到期  "+count:"提醒   F4","inbox",dueCount>0);
-        else statusText(50,12,dueCount?"到期  "+count:"提醒   F4",dueCount?blue:dim);
-        if(librarySlot){
-            if(!working&&!typing&&panel==Panel::None)action(62,12,"资料   F5","library",false);
-            else statusText(62,12,"资料   F5",dim);
+        auto entry=[&](int slot,const string& name,const string& text,const string& shortText,bool accent){
+            const int x=50+slot*cell;
+            if(!working&&!typing&&panel==Panel::None)
+                action(x,cell,compact?shortText:text,name,accent);
+            else statusText(x,cell,compact?shortText:text,accent?shell.blue:shell.dim);
+        };
+        entry(0,"inbox",dueCount?"到期  "+count:"提醒   F4",dueCount?"到期 "+count:"提醒 F4",dueCount>0);
+        if(!drag.owner){
+            entry(1,"library","资料   F5","资料 F5",false);
+            entry(2,"preferences","设置   F6","设置 F6",prefs.visible());
         }
     }
     if(offer){
         if(layout)action(75+extra,17,"预览布局   G","layout",true);
         else action(75+extra,17,"允许辅助绘图","resume-visuals",true);
     }
-    if(arrival&&!drag.owner&&!offer)
-        statusText(statusStart,92-statusStart+extra,"新提醒   ·   F4",blue);
+    if(subtitle)
+        statusText(15,20,arrival?"新提醒   ·   F4":model.notice,arrival?shell.blue:shell.ink);
+    else if(arrival&&!drag.owner&&!offer)
+        statusText(statusStart,92-statusStart+extra,"新提醒   ·   F4",shell.blue);
     else if(drag.owner)
         statusText(statusStart,92-statusStart+extra,"网格吸附   "+to_string(drag.target.x)+", "+to_string(drag.target.y)+
-                   " VU   ·   Esc 取消",blue);
+                   " VU   ·   Esc 取消",shell.blue);
     else if(!working&&!offer&&model.notice.empty()&&selectedView&&model.view.get(selectedView))
-        statusText(statusStart,92-statusStart+extra,"已选中窗口",blue);
-    else statusText(statusStart,(offer?74:92)-statusStart+extra,model.notice,ink);
+        statusText(statusStart,92-statusStart+extra,extra<6?"选中":"已选中窗口",shell.blue);
+    else statusText(statusStart,(offer?74:92)-statusStart+extra,model.notice,shell.ink);
     if(enabled&&!working&&!typing&&panel==Panel::None)
         action(93+extra,13,"上下文   K","context",false);
-    statusText(106+extra,18,enabled?modelName:date,dim);
+    statusText(106+extra,18,enabled?modelName:date,shell.dim);
     divider(125+extra);
-    box({X(127+extra),cy-px(.48),px(.96),px(.96)},offlineCanvas?dim:connected?green:0xdb9139,px(.48));
-    label(offlineCanvas?"离线模式":connected?"网络已连接":"等待网络",X(129+extra),cy,1.7,dim);
-    label(enabled?"云端开启":"云端关闭",X(139+extra),cy,1.7,enabled?blue:dim);
+    box({X(127+extra),cy-px(.48),px(.96),px(.96)},offlineCanvas?shell.dim:connected?shell.green:0xdb9139,px(.48));
+    label(offlineCanvas?"离线模式":connected?"网络已连接":"等待网络",X(129+extra),cy,1.7,shell.dim);
+    label(enabled?"云端开启":"云端关闭",X(139+extra),cy,1.7,enabled?shell.blue:shell.dim);
     divider(147+extra);
     for(int i=0;i<2;++i){
         const auto r=physical({148+extra+i*6,0,6,work::top});
         const string name=i?"power":"help";
         const bool hover=r.contains(mx,my);
-        if(hover)box({r.x+px(.6),r.y+px(.6),r.w-2*px(.6),r.h-2*px(.6)},pale,px(2.4));
-        icon(name,r.cx(),cy,hover?blue:dim);
+        if(hover)box({r.x+px(.6),r.y+px(.6),r.w-2*px(.6),r.h-2*px(.6)},shell.pale,px(2.4));
+        icon(name,r.cx(),cy,hover?shell.blue:shell.dim);
         add(r,name);
     }
 }
+
+#include "settings_paint.hpp"
 
 void UI::controls() {
     if(cloud){toolbar();return;}
@@ -834,6 +886,7 @@ void UI::controls() {
 }
 
 void UI::cloudControls() {
+    const auto& shell=canvas::chrome(darkChrome);
     const auto area=model.runtime.discover().area;
     const int dx=area.w/2-work::orbX,dy=area.h-work::bottom;
     auto dock=[&](cp::Box b){b.x+=dx;b.y+=dy;return physical(b);};
@@ -850,9 +903,9 @@ void UI::cloudControls() {
     auto button=[&](cp::Box b,string action,string title,bool primary=false,string glyph=""){
         Rect r=dock(b);
         bool hover=r.contains(mx,my);
-        box(r,primary?(hover?0x254cce:blue):(hover?0xdce8ff:white),px(2.4));
-        if(!glyph.empty())icon(glyph,r.x+px(3.3),r.cy(),blue);
-        label(title,r.cx()+(glyph.empty()?0:px(1.6)),r.cy(),1.98,primary?white:ink,1,true);
+        box(r,primary?(hover?0x254cce:shell.primary):(hover?shell.hover:shell.paper),px(2.4));
+        if(!glyph.empty())icon(glyph,r.x+px(3.3),r.cy(),shell.blue);
+        label(title,r.cx()+(glyph.empty()?0:px(1.6)),r.cy(),1.98,primary?white:shell.ink,1,true);
         add(r,action);
     };
     auto wrap=[&](const string& source,double width,double size) {
@@ -875,10 +928,10 @@ void UI::cloudControls() {
     Rect orb{cx-r,cy-r,r*2,r*2};
     if(typing){
         box(bar,0x7091bd,bar.h/2,110);
-        box({bar.x+1,bar.y+1,bar.w-2,bar.h-2},white,bar.h/2-1,222);
+        box({bar.x+1,bar.y+1,bar.w-2,bar.h-2},shell.paper,bar.h/2-1,222);
         clip=clipTo(old,{bar.x+px(3),bar.y,bar.w-px(12),bar.h});
-        if(draft.empty())label("输入英文问题",bar.x+px(3),cy,1.83,muted);
-        else label(draft+"|",bar.x+px(3)+std::min(0,px(width-13-extent)),cy,2.02,ink);
+        if(draft.empty())label("输入英文问题",bar.x+px(3),cy,1.83,shell.muted);
+        else label(draft+"|",bar.x+px(3)+std::min(0,px(width-13-extent)),cy,2.02,shell.ink);
         clip=old;
         add(bar,"edit",0,0,bar.h/2);
     }
@@ -908,13 +961,13 @@ void UI::cloudControls() {
         if(!answer.empty()||working){
             auto rows=wrap(expandAnswer?"回答后自动展开":answer.empty()?"正在回答…":answer,25,1.74);
             Rect preview=physical(answerPreview());
-            box(preview,white,px(3),226);
-            label((working?rows.back():rows.front())+(rows.size()>1?"…":""),preview.x+px(2),preview.cy(),1.74,dim);
+            box(preview,shell.paper,px(3),226);
+            label((working?rows.back():rows.front())+(rows.size()>1?"…":""),preview.x+px(2),preview.cy(),1.74,shell.dim);
             add(preview,"read",0,0,px(3));
         }
         if(hovering&&!working&&answer.empty()){
             Rect hint=dock({73,work::orbY-9,14,5});
-            box(hint,ink,px(2.5));
+            box(hint,shell.ink,px(2.5));
             label("提问   /",hint.cx(),hint.cy(),1.75,white,1);
         }
         return;
@@ -928,15 +981,15 @@ void UI::cloudControls() {
     auto sheet=dock({42,start,76,86-start});
     surface(sheet);
     add(sheet,"sheet");
-    label(localReceipt?"状态":working?"正在回答":"回答",X(46),Y(start+5),2.26,ink,0,true);
-    label(localReceipt?"系统回执":enabled?"云端模型"+answerNotice:"模型未连接",X(54),Y(start+5),1.8,muted);
+    label(localReceipt?"状态":working?"正在回答":"回答",X(46),Y(start+5),2.26,shell.ink,0,true);
+    label(localReceipt?"系统回执":enabled?"云端模型"+answerNotice:"模型未连接",X(54),Y(start+5),1.8,shell.muted);
     Rect close=dock({110,start+2,6,6});
-    icon("dismiss",close.cx(),close.cy(),dim);
+    icon("dismiss",close.cx(),close.cy(),shell.dim);
     add(close,"close-chat");
     for(int i=0;i<lines;++i)
-        label(rows[page*count+i],X(46),Y(start+10+i*4),2.04,ink);
+        label(rows[page*count+i],X(46),Y(start+10+i*4),2.04,shell.ink);
     if(page>0)button({45,78,13,6},"prev-page","上一页");
-    if(pages>1)label(to_string(page+1)+" / "+to_string(pages),X(63),Y(81),1.8,dim,1);
+    if(pages>1)label(to_string(page+1)+" / "+to_string(pages),X(63),Y(81),1.8,shell.dim,1);
     if(page+1<pages)button({68,78,13,6},"next-page","下一页");
     button({95,78,20,6},working?"stop":"prompt",working?"停止":"继续提问",true);
 }
@@ -947,16 +1000,17 @@ void UI::showRecord(int index,const string& text){
     library.lines=wrapGlyphs(*this,text,px(99),px(2.03));
 }
 void UI::overlay() {
+    const auto& shell=canvas::chrome(darkChrome);
     if(panel==Panel::None){
         if(cloud)return;
         if(drag.owner) {
             Rect r=physical({57,4,46,6});
-            box(r,white,px(3));
+            box(r,shell.paper,px(3));
             label("网格吸附    "+to_string(drag.target.x)+", "+to_string(drag.target.y)+
-                  " VU    ·    Esc 取消",r.cx(),r.cy(),1.75,blue,1,true);
+                  " VU    ·    Esc 取消",r.cx(),r.cy(),1.75,shell.blue,1,true);
         }else if(!model.notice.empty()) {
             Rect r=physical({47,3,66,7});
-            box(r,ink,px(2));
+            box(r,shell.ink,px(2));
             label(model.notice,r.cx(),r.cy(),1.84,white,1);
         }
         return;
@@ -970,21 +1024,21 @@ void UI::overlay() {
     auto popup=[&](cp::Box b){b.x+=dx;b.y+=dy;return physical(b);};
     Rect pane=popup({50,29,60,42});
     if(panel!=Panel::Inbox&&panel!=Panel::Library)surface(pane);
-    auto title=[&](string t){label(t,W/2,panelY+px(35),2.9,ink,1,true);};
+    auto title=[&](string t){label(t,W/2,panelY+px(35),2.9,shell.ink,1,true);};
     auto button=[&](cp::Box area,string t,string a,bool primary) {
         auto r=popup(area);
-        box(r,primary?blue:pale,px(1.6));
-        label(t,r.cx(),r.cy(),2,primary?white:ink,1,true);
+        box(r,primary?shell.primary:shell.pale,px(1.6));
+        label(t,r.cx(),r.cy(),2,primary?white:shell.ink,1,true);
         add(r,a);
     };
-    auto sub=[&](string t,int y){label(t,W/2,panelY+px(y),2.1,dim,1);};
+    auto sub=[&](string t,int y){label(t,W/2,panelY+px(y),2.1,shell.dim,1);};
     if(panel==Panel::Context||panel==Panel::Layout){
         const bool privacy=panel==Panel::Context;
         surface(popup({32,19,96,62}));
         auto lineAt=[&](const string& text,int y,RGB color=dim){
-            label(text,W/2,panelY+px(y),1.84,color,1);
+            label(text,W/2,panelY+px(y),1.84,color==dim?shell.dim:color,1);
         };
-        label(privacy?"本机授权   ·   上下文":"本机确认   ·   布局",W/2,panelY+px(25),2.65,ink,1,true);
+        label(privacy?"本机授权   ·   上下文":"本机确认   ·   布局",W/2,panelY+px(25),2.65,shell.ink,1,true);
         if(privacy){
             auto field=[&](const string& name){
                 auto at=contextInfo.find(" "+name+"=");
@@ -995,10 +1049,10 @@ void UI::overlay() {
             lineAt("共享范围   "+field("share")+"     请求数   "+field("requests")+
                    "     上次摘要   "+field("bytes")+" B",31);
             lineAt("上次使用   "+field("fields"),36);
-            lineAt("接收方",42,ink);
+            lineAt("接收方",42,shell.ink);
             const auto lines=wrapGlyphs(*this,destinationInfo,px(83),px(1.84));
             const bool fits=lines.size()<=3;
-            if(fits)for(size_t i=0;i<lines.size();++i)lineAt(lines[i],46+int(i)*3,blue);
+            if(fits)for(size_t i=0;i<lines.size();++i)lineAt(lines[i],46+int(i)*3,shell.blue);
             else lineAt("地址过长，请在串口核对完整接收方。",47);
             lineAt("默认发送窗口标题、类型、位置与保护状态，不发送网页或卡片正文。",56);
             lineAt("可再共享任务详情。撤销会停止共享、关闭画布工具并清除对话历史。",60);
@@ -1011,8 +1065,8 @@ void UI::overlay() {
             if(layoutPending){
                 // Trusted local silhouettes only. Never redraw private contents.
                 auto miniature=[&](int x,bool after){
-                    label(after?"调整后":"当前",panelX+px(x+20),panelY+px(30),1.8,ink,1,true);
-                    box(popup({x,33,40,19}),pale,px(.6));
+                    label(after?"调整后":"当前",panelX+px(x+20),panelY+px(30),1.8,shell.ink,1,true);
+                    box(popup({x,33,40,19}),shell.pale,px(.6));
                     const double scale=std::min(40./desktop.w,18.5/(desktop.h-work::top));
                     auto tile=[&](cp::Box b,RGB color){
                         box({panelX+px(x+20+(b.x-desktop.w*.5)*scale),
@@ -1025,11 +1079,11 @@ void UI::overlay() {
                         if(it==previewMoves.end())tile(n.bounds,0xb7c6df);
                         else tile(after?it->after:it->before,0xce7525);
                     }
-                    if(after)for(auto b:previewAdds)tile(b,blue);
+                    if(after)for(auto b:previewAdds)tile(b,shell.blue);
                 };
                 miniature(38,false);
                 miniature(82,true);
-                lineAt("橙色为移动视图，蓝色为新增内容",55,ink);
+                lineAt("橙色为移动视图，蓝色为新增内容",55,shell.ink);
                 const auto lines=wrapGlyphs(*this,layoutInfo,px(84),px(1.84));
                 if(lines.size()<=2){
                     for(size_t i=0;i<lines.size();++i)lineAt(lines[i],58+int(i)*3);
@@ -1037,7 +1091,7 @@ void UI::overlay() {
                 }else lineAt("请在串口核对完整预览。",60);
                 button({67,65,26,6},"保持原位","arrange/reject",false);
             }else{
-                lineAt("没有待确认的布局。",42,ink);
+                lineAt("没有待确认的布局。",42,shell.ink);
                 lineAt("撤销只恢复最近的布局变化，保留业务数据。",49);
             }
             button({97,65,26,6},"撤销布局","arrange/undo",false);
@@ -1059,35 +1113,35 @@ void UI::overlay() {
         if(p.details()){
             const auto& row=p.rows[p.index];
             button({28,13,12,6},"返回","cancel",false);
-            textAt(single(row.title,63,2.62,true),43,16,2.62,ink,true);
+            textAt(single(row.title,63,2.62,true),43,16,2.62,shell.ink,true);
             auto del=popup({113,13,19,6});
-            box(del,0xffeef0,px(1.6));
-            label("删除数据",del.cx(),del.cy(),1.95,0xba243d,1,true);
+            box(del,darkChrome?0x502d3c:0xffeef0,px(1.6));
+            label("删除数据",del.cx(),del.cy(),1.95,darkChrome?0xff90a2:0xba243d,1,true);
             add(del,"lib-delete");
-            textAt(single(row.types,71,1.9),28,23,1.9,blue,true);
-            textAt("仅在本机查看   ·   此刻快照",105,23,1.78,dim);
-            box(popup({27,27,106,51}),0xf4f7fc,px(1.7));
+            textAt(single(row.types,71,1.9),28,23,1.9,shell.blue,true);
+            textAt("仅在本机查看   ·   此刻快照",105,23,1.78,shell.dim);
+            box(popup({27,27,106,51}),shell.field,px(1.7));
             for(int n=0;n<Library::perPage;++n){
                 int index=p.page*Library::perPage+n;
                 if(index>=int(p.lines.size()))break;
-                textAt(p.lines[index],30,30.6+3.36*n,2.03,ink);
+                textAt(p.lines[index],30,30.6+3.36*n,2.03,shell.ink);
             }
             if(p.page)button({28,81,13,6},"上一页","lib-prev",false);
             if(p.page+1<p.pages())button({119,81,13,6},"下一页","lib-next",false);
             label(p.status.empty()?to_string(p.page+1)+"  /  "+to_string(p.pages()):p.status,
-                  W/2,panelY+px(84),1.87,dim,1);
+                  W/2,panelY+px(84),1.87,shell.dim,1);
             return;
         }
-        textAt("本机资料库",28,16,2.9,ink,true);
+        textAt("本机资料库",28,16,2.9,shell.ink,true);
         const auto search=popup({49,13,55,6});
-        box(search,0xf1f5fc,px(1.8));
-        if(p.query.empty())textAt("直接输入，搜索标题或正文",51,16,1.86,dim);
+        box(search,darkChrome?shell.field:0xf1f5fc,px(1.8));
+        if(p.query.empty())textAt("直接输入，搜索标题或正文",51,16,1.86,shell.dim);
         else{
             string text=p.query;
             while(!text.empty()&&runWidth(*this,text,px(1.95),false)>px(42))text.erase(0,1);
-            textAt(text+"|",51,16,1.95,ink);
+            textAt(text+"|",51,16,1.95,shell.ink);
             auto clear=popup({95,13,9,6});
-            label("清空",clear.cx(),clear.cy(),1.78,blue,1,true);
+            label("清空",clear.cx(),clear.cy(),1.78,shell.blue,1,true);
             add(clear,"lib-clear");
         }
         button({106,13,12,6},"刷新","lib-refresh",false);
@@ -1096,32 +1150,32 @@ void UI::overlay() {
         for(const auto& c:Library::categories){
             const auto r=popup({x,22,8,5});
             const bool chosen=p.kind==c.kind;
-            if(chosen||r.contains(mx,my))box(r,chosen?blue:pale,px(1.6));
-            label(c.name,r.cx(),r.cy(),1.77,chosen?white:dim,1,true);
+            if(chosen||r.contains(mx,my))box(r,chosen?shell.primary:shell.pale,px(1.6));
+            label(c.name,r.cx(),r.cy(),1.77,chosen?white:shell.dim,1,true);
             add(r,string("lib-kind/")+c.kind);
             x+=8;
         }
         if(p.rows.empty()){
-            label(p.query.empty()&&p.kind.empty()?"本机还没有资料":"没有匹配的资料",W/2,panelY+px(51),2.5,ink,1,true);
-            label("保存的资料会留在这里，关闭卡片不影响数据",W/2,panelY+px(57),1.9,dim,1);
+            label(p.query.empty()&&p.kind.empty()?"本机还没有资料":"没有匹配的资料",W/2,panelY+px(51),2.5,shell.ink,1,true);
+            label("保存的资料会留在这里，关闭卡片不影响数据",W/2,panelY+px(57),1.9,shell.dim,1);
         }
         for(size_t i=0;i<p.rows.size();++i){
             const auto& row=p.rows[i];
             const int y=30+int(i)*10;
-            box({panelX+px(28),panelY+px(y),px(104),1},0xe0e8f4);
+            box({panelX+px(28),panelY+px(y),px(104),1},darkChrome?shell.edge:0xe0e8f4);
             auto suffix=to_string(i);
             const auto area=popup({28,y,64,10});
-            if(area.contains(mx,my))box(area,0xf4f7fc,px(1.6));
-            textAt(single(row.title,62,2.22,true),29,y+3.3,2.22,ink,true);
-            textAt(single(row.types,62,1.77),29,y+6.9,1.77,dim);
+            if(area.contains(mx,my))box(area,shell.field,px(1.6));
+            textAt(single(row.title,62,2.22,true),29,y+3.3,2.22,shell.ink,true);
+            textAt(single(row.types,62,1.77),29,y+6.9,1.77,shell.dim);
             add(area,"lib-view/"+suffix);
             if(row.view&&!row.open)button({101,y+2,15,6},"重开卡片","lib-open/"+suffix,true);
-            else textAt(row.open?"白板上":"已保存",105,y+5,1.77,row.open?green:dim,true);
+            else textAt(row.open?"白板上":"已保存",105,y+5,1.77,row.open?shell.green:shell.dim,true);
             button({119,y+2,13,6},"查看","lib-view/"+suffix,false);
         }
         if(p.offset)button({28,81,13,6},"上一页","lib-prev",false);
         if(p.more)button({119,81,13,6},"下一页","lib-next",false);
-        label(p.status.empty()?"搜索仅在本机进行    ·    F5 关闭":p.status,W/2,panelY+px(84),1.82,dim,1);
+        label(p.status.empty()?"搜索仅在本机进行    ·    F5 关闭":p.status,W/2,panelY+px(84),1.82,shell.dim,1);
         return;
     }
     if(panel==Panel::Inbox){
@@ -1130,8 +1184,8 @@ void UI::overlay() {
             label(t,panelX+px(x),panelY+px(y),size,color,0,bold);
         };
         if(month.visible()){
-            textAt(month.first.substr(0,7),35,19,2.9,ink,true);
-            textAt("东京时间   ·   月历",35,22.3,1.7,dim);
+            textAt(month.first.substr(0,7),35,19,2.9,shell.ink,true);
+            textAt("东京时间   ·   月历",35,22.3,1.7,shell.dim);
             button({55,17,9,6},"上年","year-prev",false);
             button({66,17,9,6},"上月","month-prev",false);
             button({77,17,9,6},"本月","month-today",false);
@@ -1139,82 +1193,82 @@ void UI::overlay() {
             button({99,17,10,6},"下年","year-next",false);
             button({112,17,13,6},"关闭","cancel",true);
             constexpr const char* week[]={"一","二","三","四","五","六","日"};
-            for(int i=0;i<7;++i)label(week[i],panelX+px(41+13*i),panelY+px(26),1.95,i<5?dim:blue,1,true);
-            constexpr RGB orange=0xa24a0b;
+            for(int i=0;i<7;++i)label(week[i],panelX+px(41+13*i),panelY+px(26),1.95,i<5?shell.dim:shell.blue,1,true);
+            const RGB orange=darkChrome?0xffb377:0xa24a0b;
             for(size_t i=0;i<month.days.size();++i){
                 const auto& d=month.days[i];
                 int index=month.weekday-1+int(i),col=index%7,row=index/7;
                 auto r=popup({35+13*col,29+8*row,12,7});
                 const bool today=d.date==month.today,chosen=d.date==inboxDay;
                 const bool hover=r.contains(mx,my)||focus=="date/"+d.date;
-                RGB bg=today?blue:hover?0xdce7ff:chosen?pale:col<5?0xf6f8fc:0xedf2fb;
+                RGB bg=today?shell.primary:hover?darkChrome?shell.hover:0xdce7ff:chosen?shell.pale:col<5?shell.field:shell.pale;
                 if(!today&&chosen){
-                    box(r,blue,px(1.3));
+                    box(r,shell.primary,px(1.3));
                     box({r.x+1,r.y+1,r.w-2,r.h-2},bg,px(1.3)-1);
                 }else box(r,bg,px(1.3));
                 const bool marked=d.events||d.pending||d.alarms;
-                label(to_string(i+1),r.cx(),marked?r.y+px(2.05):r.cy(),2.18,today?white:ink,1,true);
+                label(to_string(i+1),r.cx(),marked?r.y+px(2.05):r.cy(),2.18,today?white:shell.ink,1,true);
                 auto count=[&](int value,int offset,RGB fg,RGB tint){
                     if(!value)return;
                     Rect tag={r.cx()+px(offset)-px(1.7),r.y+px(3.73),px(3.4),px(2.65)};
                     box(tag,tint,px(.88));
                     label(value>99?"99+":to_string(value),tag.cx(),tag.cy(),1.55,fg,1,true);
                 };
-                count(d.events,-4,blue,0xdce6ff);
-                count(d.pending,0,green,0xd6f4ec);
-                count(d.alarms,4,orange,0xffe8d4);
+                count(d.events,-4,shell.blue,darkChrome?0x213758:0xdce6ff);
+                count(d.pending,0,shell.green,darkChrome?0x183d3e:0xd6f4ec);
+                count(d.alarms,4,orange,darkChrome?0x483427:0xffe8d4);
                 add(r,"date/"+d.date);
             }
             if(inboxStatus.empty()){
-                textAt("日程",35,80,1.9,blue,true);
-                textAt("待办",42,80,1.9,green,true);
+                textAt("日程",35,80,1.9,shell.blue,true);
+                textAt("待办",42,80,1.9,shell.green,true);
                 textAt("闹钟",49,80,1.9,orange,true);
-                textAt("点日期查看安排",61,80,1.85,dim);
-            }else textAt(inboxStatus,35,80,1.95,dim);
+                textAt("点日期查看安排",61,80,1.85,shell.dim);
+            }else textAt(inboxStatus,35,80,1.95,shell.dim);
             button({99,77,11,6},"今天","day-today",false);
             button({112,77,13,6},"已到期","inbox-due",false);
             return;
         }
         const bool day=!inboxDay.empty();
         if(day){
-            textAt(inboxDay,35,19,2.55,ink,true);
-            textAt(inboxWeekday+"   ·   东京时间",35,22.3,1.7,dim);
+            textAt(inboxDay,35,19,2.55,shell.ink,true);
+            textAt(inboxWeekday+"   ·   东京时间",35,22.3,1.7,shell.dim);
             button({54,17,8,6},"月历","month-open",false);
             button({64,17,10,6},"前一天","day-prev",false);
             button({76,17,9,6},"今天","day-today",false);
             button({87,17,10,6},"后一天","day-next",false);
             button({99,17,11,6},"已到期","inbox-due",false);
         }else{
-            textAt("已到期",35,20,2.9,ink,true);
-            textAt("东京时间   ·   "+to_string(dueCount)+" 项",47,20,1.75,dim);
+            textAt("已到期",35,20,2.9,shell.ink,true);
+            textAt("东京时间   ·   "+to_string(dueCount)+" 项",47,20,1.75,shell.dim);
             button({66,17,14,6},"月历","month-open",false);
             button({82,17,14,6},"日历","day-today",false);
             button({98,17,12,6},"刷新","inbox-refresh",false);
         }
         button({112,17,13,6},"关闭","cancel",true);
         if(inbox.empty()){
-            label(day?"这一天没有安排":"暂无到期提醒",W/2,panelY+px(28),2.5,ink,1,true);
+            label(day?"这一天没有安排":"暂无到期提醒",W/2,panelY+px(28),2.5,shell.ink,1,true);
             label(day?"按左右方向键切换日期，Home 回到今天":"关机期间错过的提醒会安静地保存在这里",
-                  W/2,panelY+px(33),1.95,dim,1);
+                  W/2,panelY+px(33),1.95,shell.dim,1);
         }
         for(size_t i=0;i<inbox.size()&&i<5;++i){
             const auto& row=inbox[i];
             const auto y=25+int(i)*10;
             const string suffix=to_string(i);
-            box({panelX+px(35),panelY+px(y),px(90),1},0xe0e8f4);
+            box({panelX+px(35),panelY+px(y),px(90),1},darkChrome?shell.edge:0xe0e8f4);
             if(day){
-                textAt(row.when,35,y+3.25,2.04,ink,true);
-                textAt(row.kind,35,y+6.75,1.65,row.done?green:blue,true);
+                textAt(row.when,35,y+3.25,2.04,shell.ink,true);
+                textAt(row.kind,35,y+6.75,1.65,row.done?shell.green:shell.blue,true);
                 auto names=wrapGlyphs(*this,row.title,px(45),px(2.12));
-                if(!names.empty())textAt(names[0]+(names.size()>1?"…":""),60,y+5,2.08,row.done?dim:ink,true);
+                if(!names.empty())textAt(names[0]+(names.size()>1?"…":""),60,y+5,2.08,row.done?shell.dim:shell.ink,true);
                 if(row.canFinish)button({109,y+2,16,6},"完成","finish/"+suffix,true);
                 else if(row.canReopen)button({109,y+2,16,6},"撤销完成","reopen/"+suffix,false);
                 continue;
             }
             auto names=wrapGlyphs(*this,row.title,px(41),px(2.2));
-            if(!names.empty())textAt(names[0]+(names.size()>1?"…":""),35,y+3.25,2.1,ink,true);
-            textAt(row.kind,35,y+6.75,1.65,blue,true);
-            textAt(row.when,43,y+6.75,1.75,dim);
+            if(!names.empty())textAt(names[0]+(names.size()>1?"…":""),35,y+3.25,2.1,shell.ink,true);
+            textAt(row.kind,35,y+6.75,1.65,shell.blue,true);
+            textAt(row.when,43,y+6.75,1.75,shell.dim);
             if(row.canFinish)button({80,y+2,11,6},"完成","finish/"+suffix,true);
             button({93,y+2,19,6},"稍后 9 分钟","later/"+suffix,false);
             button({114,y+2,11,6},"忽略","ack/"+suffix,false);
@@ -1223,7 +1277,7 @@ void UI::overlay() {
         if(inboxMore)button({112,77-trim,13,6},"下一页","inbox-next",false);
         if(!inboxStatus.empty()||!inbox.empty())
             label(inboxStatus.empty()?(day?"左右键切换日期    ·    Home 回到今天":"忽略只移除这次提醒，原记录保留"):inboxStatus,
-                  W/2,panelY+px(80-trim),1.82,dim,1);
+                  W/2,panelY+px(80-trim),1.82,shell.dim,1);
         return;
     }
     if(panel==Panel::ObjectDelete){
@@ -1233,7 +1287,7 @@ void UI::overlay() {
         if(lines.size()>1)sub(lines[1]+(lines.size()>2?"…":""),45);
         auto counts=wrapGlyphs(*this,objectDeleteContents,px(52),px(1.8));
         for(size_t i=0;i<counts.size()&&i<2;++i)
-            label(counts[i],W/2,panelY+px(49+int(i)*3),1.8,ink,1,true);
+            label(counts[i],W/2,panelY+px(49+int(i)*3),1.8,shell.ink,1,true);
         sub("将删除此记录和关联视图。无法撤销",56);
         button({55,61,24,6},"取消","cancel",false);
         auto del=popup({81,61,24,6});
@@ -1251,9 +1305,10 @@ void UI::overlay() {
     if(panel==Panel::Help){
         title("画布操作");
         sub("拖动吸附网格点   ·   Esc 取消拖动",42);
-        sub(cloud?"点小球或按 / 提问    ·    Enter 发送":"左右键调整等待时间   ·   D 展开明细",47);
-        sub(cloud?"K 上下文   ·   G 布局与撤销":"A 闹钟   ·   T 时钟   ·   P 固定分析窗",52);
-        sub(cloud?"C 清空   ·   V 仅文字   ·   Esc 返回":"C 清空   ·   R 恢复   ·   Esc 返回",57);
+        sub(cloud?"点小球或按 / 提问    ·    Enter 发送":"左右键调整等待时间   ·   D 展开明细",46);
+        sub(cloud?"K 上下文   ·   G 布局与撤销":"A 闹钟   ·   T 时钟   ·   P 固定分析窗",50);
+        if(cloud&&personal)sub("F4 提醒   ·   F5 资料   ·   F6 设置",54);
+        sub(cloud?"C 清空   ·   V 仅文字   ·   Esc 返回":"C 清空   ·   R 恢复   ·   Esc 返回",58);
     }else if(panel==Panel::Power){
         title("关闭 AIOS");
         sub("确认安全关闭虚拟机？",48);
@@ -1300,7 +1355,7 @@ void UI::draw(canvas::BoardMotion* motion,std::chrono::steady_clock::time_point 
     const auto target=physical(drag.target);
     if(drag.owner)guides(target);
     // Trial renderers and pointer captures always use exact logical geometry.
-    if(checks||drag.owner)motion=nullptr;
+    if(checks||drag.owner||prefs.dragging)motion=nullptr;
     const auto shown=[&](const cp::Node& n){return n.visible&&binding(n,"visible",1);};
 #ifdef AIOS_ORBIT
     bool surfaceVisible=false;
@@ -1326,7 +1381,8 @@ void UI::draw(canvas::BoardMotion* motion,std::chrono::steady_clock::time_point 
 #ifdef AIOS_WEB_CARDS
         if(cardsHost&&!checks)cardsHost->appendMotion(*this,stack,true);
 #endif
-        motion->begin(*this,stack,unit,stamp,panel==Panel::None);
+        if(prefs.visible())stack.push_back({{0,~cp::Id(0)},prefs.box,physical(prefs.box),px(1.6)});
+        motion->begin(*this,stack,unit,stamp,panel==Panel::None&&!prefs.state.values[aios::settings::Reduce]);
     }
     for(auto& n:model.view.root.children){
         if(cloud&&!drag.owner&&panel==Panel::None&&n.visible&&!n.internal){
@@ -1356,6 +1412,10 @@ void UI::draw(canvas::BoardMotion* motion,std::chrono::steady_clock::time_point 
 #ifdef AIOS_WEB_CARDS
     if(cardsHost&&!checks)cardsHost->draw(*this,motion,true);
 #endif
+    if(prefs.visible()&&!checks){
+        if(motion)motion->paint(*this,[&]{paintPreferences();});
+        else paintPreferences();
+    }
     if(motion)motion->end(*this);
     controls();
     if(cloud)cloudControls();

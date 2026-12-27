@@ -37,6 +37,7 @@ class OrbitLauncher(unittest.TestCase):
                 self.assertEqual(dev.main(), 0)
             suites = [call.args[0][4:] for call in self.launch.call_args_list]
             self.assertEqual(suites, [
+                ["tools/check-capabilities.py", "--check"],
                 ["tools/cross/personal_test.py", arch],
                 ["tools/cross/legacy_objects_test.py", arch],
                 ["tools/cross/system_objects_test.py", arch, "--mode", profile, "--reboot"],
@@ -52,6 +53,48 @@ class OrbitLauncher(unittest.TestCase):
             self.assertEqual(dev.main(), 3)
         self.assertEqual(self.launch.call_count, 2)
         self.deepseek.assert_not_called()
+
+    def test_mcp_checks_model_facing_schemas_in_temporary_guest(self):
+        import dev
+        with patch("sys.argv", ["dev.py", "test-mcp", "all"]):
+            self.assertEqual(dev.main(), 0)
+        calls = [call.args[0][4:] for call in self.launch.call_args_list]
+        self.assertEqual(calls[:2], [
+            ["tools/check-capabilities.py", "--check"],
+            ["tools/cross/capability_probe.py", "all"],
+        ])
+        self.assertIn(["tools/cross/mcp_test.py", "all", "--mode", "all"], calls)
+        self.deepseek.assert_not_called()
+        self.provision.assert_not_called()
+
+    def test_service_regressions_include_bindings_and_settings(self):
+        import dev
+        with patch("sys.argv", ["dev.py", "test-services", "aarch64", "--mode", "WB"]):
+            self.assertEqual(dev.main(), 0)
+        calls = [call.args[0][4:] for call in self.launch.call_args_list]
+        self.assertEqual(calls, [
+            ["tools/check-capabilities.py", "--check"],
+            ["tools/cross/local_services_test.py", "aarch64"],
+            ["tools/cross/service_power_test.py", "aarch64"],
+            *[["tools/cross/" + name + ".py", "aarch64", "--mode", "WB", "--reboot"]
+              for name in ("service_cards_test", "service_ports_test", "keypad_test", "settings_test")],
+        ])
+        self.deepseek.assert_not_called()
+        self.provision.assert_not_called()
+
+    def test_stale_capabilities_stop_builds_and_suites_before_guest_access(self):
+        import dev
+        self.launch.return_value = 1
+        for action in ("test-capabilities", "build", "orbit-build", "release", "orbit-release",
+                       "test-objects", "test-services", "test-mcp"):
+            self.launch.reset_mock()
+            with patch("sys.argv", ["dev.py", action]):
+                self.assertEqual(dev.main(), 1)
+            self.assertEqual(self.launch.call_count, 1)
+            self.assertEqual(self.launch.call_args.args[0][4:], ["tools/check-capabilities.py", "--check"])
+        self.deepseek.assert_not_called()
+        self.provision.assert_not_called()
+        self.verify.assert_not_called()
 
     def test_ten_cards_use_disposable_offline_guest(self):
         import dev

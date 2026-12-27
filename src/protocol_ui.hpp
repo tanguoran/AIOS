@@ -3,6 +3,7 @@
 #include "raster.hpp"
 #include "result_verification.hpp"
 #include "library.hpp"
+#include "system_settings.hpp"
 #include <chrono>
 namespace canvas { class BoardMotion; }
 namespace aios { class PersonalClient; }
@@ -40,6 +41,8 @@ struct Hit {
     Id owner=0;
     Id target=0, revision=0; // local controls only
     int radius=0;
+    Rect cardBounds{};
+    int cardRadius=0;
     bool contains(int x,int y) const;
     bool overlaps(Rect other) const;
 };
@@ -50,6 +53,19 @@ struct UI : canvas::Raster {
     orbit::CardsHost* cardsHost=nullptr;
 #endif
     aios::PersonalClient* personal=nullptr;
+    struct Preferences {
+        aios::settings::Snapshot state;
+        std::vector<aios::settings::Item> rows;
+        cp::Box box{},origin{};
+        bool full=false,dragging=false;
+        uint64_t generation=0;
+        bool visible()const{return !rows.empty();}
+        bool dark()const{return state.values[aios::settings::Dark];}
+    } prefs;
+    void openPreferences(std::vector<aios::settings::Item> rows={},bool full=true);
+    void closePreferences();
+    void dragPreferences(int dx,int dy);
+    void applyPreferences(const aios::settings::Snapshot& value);
     string objectDeleteTitle,objectDeleteContents;
     Library library;
     void showRecord(int index,const string& text);
@@ -137,8 +153,11 @@ private:
     void overlay();
     void controls();
     void toolbar();
+    void paintPreferences();
+    void wallpaper();
     void cloudControls();
-    void surface(Rect r,int radiusVU=3);
+    bool cardDark=false;
+    void surface(Rect r,int radiusVU=3,bool theme=true);
 };
 string timeString(int minute);
 } // namespace demo

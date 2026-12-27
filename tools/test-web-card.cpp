@@ -117,6 +117,21 @@ static void markupTests(){
     invalid(import);  // A normal renderer cannot supply a business value.
     auto previous=d;
     assert(previous.acceptBindings(import,true));
+    auto keypad=d;
+    auto keys=Json::parse(R"({"event":"bindings","version":9,"checks":[],"time":false,
+        "fields":[["calculator","a"],["calculator","b"]],
+        "reads":[["calculator.expression","a"],["calculator.result","b"]],
+        "actions":["calculator.press"],
+        "routes":[["calculator.press","a","+"],["calculator.press","a","2"],["calculator.press","b","="]]})");
+    assert(keypad.acceptBindings(keys)&&keypad.canWrite("calculator.press","a","2")&&
+           keypad.canWrite("calculator.press","a","+")&&keypad.canWrite("calculator.press","b","="));
+    assert(!keypad.canWrite("calculator.press","a","=")&&!keypad.canWrite("calculator.press","a")&&
+           !keypad.canWrite("calculator.press","b","2")&&!keypad.canWrite("calculator.set","a"));
+    for(auto key:{"","12","save","calculator.set","1+1"}){
+        auto bad=keys;bad["routes"][0][2]=key;invalid(bad);
+    }
+    auto badKey=keys;badKey["routes"][1].erase(2);invalid(badKey);
+    badKey=keys;badKey["reads"][0][0]="calculator.error";invalid(badKey);
     auto service=d;
     auto routes=Json::parse(R"({"event":"bindings","version":9,"checks":[],
         "fields":[["contact","c"],["reminder","r"],["stopwatch","s"]],
@@ -214,7 +229,8 @@ static void geometryTests(){
             assert(small.w && clear(small,area,occupied));
             occupied.push_back(small);
         }
-        assert(!viewport({{"w",area.w},{"h",area.h}},area));
+        assert(bar==0&&viewport({{"w",area.w},{"h",area.h}},area));
+        assert(!viewport({{"w",area.w},{"h",area.h+1}},area));
         assert(!point({0,5},area) && point({0,6},area));
         assert(!place(minWidth,minHeight+bar,area,{area}).w && !largest(area,{area}).w);
     }
@@ -407,7 +423,10 @@ static void progressTests(){
         for(auto* peer:{&card,&other}){
             assert(core.dispatch(*peer,"2 widget.progress list",0).reply=="ERR 2 denied\n");
             assert(core.dispatch(*peer,"2 system.objects {\"op\":\"list\"}",0).reply=="ERR 2 denied\n");
+            assert(core.dispatch(*peer,"2 system.settings {\"op\":\"get\"}",0).reply=="ERR 2 denied\n");
         }
+        const auto settings=core.dispatch(canvas,"2 system.settings {\"op\":\"get\"}",0).reply;
+        assert(settings.rfind("OK 2 ",0)==0&&Json::parse(settings.substr(5)).at("dark_mode")==false);
         assert(action("bind 0 1 "+a)=="OK 2 bound\n");
         assert(action("bind 1 1 "+a)=="ERR 2 conflict\n");
         assert(action("bind 1 1 "+b)=="OK 2 bound\n");
@@ -470,5 +489,7 @@ int main(){
     service_test::notifications();
     service_test::missedBacklog();
     service_test::records();
+    service_test::keypad();
+    service_test::settingsCard();
     service_test::utilities();
 }

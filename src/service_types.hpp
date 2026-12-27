@@ -14,9 +14,17 @@ inline constexpr const char* actions[]={
     "memo.set","memo.append","check.set","check.rename","timer.set","timer.start","timer.pause","timer.reset",
     "counter.increment","counter.decrement","counter.reset","event.update","reminder.update","reminder.set",
     "alarm.update","alarm.set","stopwatch.start","stopwatch.pause","stopwatch.reset","stopwatch.lap",
-    "contact.update","journal.set","journal.append","document.set","document.append","calculator.set",
+    "contact.update","journal.set","journal.append","document.set","document.append","calculator.set","calculator.press",
     "notice.dismiss","notice.snooze"
 };
+// Canonical labels are independent of the key's glyph or position.
+inline constexpr const char* calculatorKeys[]={
+    "0","1","2","3","4","5","6","7","8","9",".","+","-","*","/","^","%","(",")","=",
+    "clear","backspace","sign","sqrt","square","pi","sin","cos","tan","ln","log"
+};
+inline bool calculatorKey(std::string_view key){
+    return std::find(std::begin(calculatorKeys),std::end(calculatorKeys),key)!=std::end(calculatorKeys);
+}
 inline bool knownKind(std::string_view name){
     return std::find(std::begin(kinds),std::end(kinds),name)!=std::end(kinds);
 }

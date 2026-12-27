@@ -74,6 +74,18 @@ static void checkComponents(int k){
     assert(pixel(2,33)==0xf3f7fc);
     ui.model.view=ui.model.runtime.inspect();
     ui.draw();
+    // Let the button fill its parent. Its rectangular target and smaller
+    // corner radius cannot cover the native card's transparent corners.
+    auto& card=ui.model.view.root.children.front();
+    auto button=card.children.back();
+    button.bounds=card.bounds;
+    card.children={button};
+    const auto bounds=ui.physical(card.bounds);
+    ui.draw();
+    for(int x:{bounds.x,bounds.x+bounds.w-1}){
+        assert(ui.hit(x,bounds.cy()).target==button.id);
+        for(int y:{bounds.y,bounds.y+bounds.h-1})assert(ui.hit(x,y).owner!=card.id);
+    }
     assert(ui.model.clear()&&!ui.activate(sw.target));
     std::printf("PASS %d px/VU marks, clipping, controls, preview, commit and stale hit rejection\n",k);
 }
@@ -184,6 +196,56 @@ static void checkOverlay(int w,int h) {
     std::printf("PASS %.2f px/VU toolbar, alpha, rounded input, pass-through and full height\n",ui.unit);
 }
 
+static void checkPreferences(int width,int height) {
+    namespace s=aios::settings;
+    demo::UI ui(width,height);
+    ui.cloud=true;
+    assert(ui.openType("build/native-assets/type.bin"));
+    s::Snapshot value;
+    value.valid=value.probe=true;
+    value.values[s::Network]=true;
+    ui.applyPreferences(value);
+    ui.openPreferences({s::Dark},false);
+    ui.draw();
+    auto pos=ui.physical(ui.prefs.box);
+    assert(ui.prefs.box.h==9&&ui.prefs.box.w==30&&!ui.prefs.full);
+    assert(ui.hit(pos.x+pos.w-int(std::lround(ui.unit*6.8)),pos.cy()).action=="prefs-set-dark_mode");
+    assert(ui.hit(pos.cx(),pos.cy()).action=="prefs-move");
+    for(int x:{pos.x,pos.x+pos.w-1})for(int y:{pos.y,pos.y+pos.h-1})
+        assert(ui.hit(x,y).action!="prefs-move");
+    assert(ui.pixels.front()==0xfafcff);
+    value.values[s::Dark]=true;
+    ui.applyPreferences(value);
+    ui.openPreferences({s::Wireless},false);
+    ui.draw();
+    assert(ui.pixels.front()==0x151f30&&ui.prefs.rows.size()==2&&
+           ui.prefs.rows[1]==s::Network&&ui.prefs.box.h==16);
+    auto countSwitches=[&]{
+        return std::count_if(ui.hits.begin(),ui.hits.end(),[](const demo::Hit& h){
+            return h.action.rfind("prefs-set-",0)==0;
+        });
+    };
+    assert(countSwitches()==0);
+    ui.openPreferences();
+    ui.draw();
+    assert(ui.prefs.full&&ui.prefs.rows.size()==s::Count&&countSwitches()==3);
+    auto rect=ui.physical(ui.prefs.box);
+    assert(rect.x>=0&&rect.x+rect.w<=width&&rect.y>=int(std::lround(ui.unit*6))&&rect.y+rect.h<=height);
+    const auto withGrid=ui.pixels;
+    value.values[s::Grid]=false;
+    ui.applyPreferences(value);
+    ui.draw();
+    assert(ui.pixels!=withGrid);
+    value.values[s::Grid]=true;
+    ui.applyPreferences(value);
+    ui.draw();
+    assert(ui.pixels==withGrid);
+    ui.closePreferences();
+    ui.draw();
+    assert(countSwitches()==0);
+    std::printf("PASS %dx%d settings geometry, rounded hits, network, theme and grid\n",width,height);
+}
+
 static void checkCloud(int scale) {
     demo::UI ui(160*scale,100*scale);
     assert(ui.openType("build/native-assets/type.bin"));
@@ -237,7 +299,15 @@ static void checkWorkspace(int width,int height) {
     ui.drag={};
     assert(ui.model.move(id,target.x,target.y));
     ui.draw();
-    assert(ui.hit(width-1,height-1).owner==id);
+    const auto bounds=ui.physical(target);
+    // A card can reach every screen edge. Its four transparent corner
+    // pixels pass through even when the bounding rectangle touches a wall.
+    for(int x:{bounds.x,width-1}){
+        assert(ui.hit(x,bounds.cy()).owner==id);
+        for(int y:{bounds.y,height-1})assert(ui.hit(x,y).owner!=id);
+    }
+    assert(ui.hit(bounds.cx(),bounds.y).owner==id);
+    assert(ui.hit(bounds.cx(),height-1).owner==id);
     ui.panel=demo::Panel::Power;
     ui.draw();
     assert(ui.hit(width/2+px(13),height/2+px(14)).action=="confirm");
@@ -248,6 +318,10 @@ int main() {
     checkOverlay(1280,800);
     checkOverlay(1360,850);
     checkOverlay(2560,1600);
+    checkPreferences(800,600);
+    checkPreferences(1360,850);
+    checkPreferences(1920,1080);
+    checkPreferences(2560,1600);
     checkSnap(1280,800);
     checkSnap(2560,1600);
     checkSnap(1360,850);

@@ -22,9 +22,9 @@ struct BoardControls {
         const Hit close{r,action,root.id,0,ui.model.view.revision,r.w/2};
         ui.hits.push_back(close);
         const bool hover=close.contains(ui.mx,ui.my);
-        ui.box(r,hover?0xd63846:0xd3deed,r.w/2);
-        if(!hover && r.w>4)ui.box({r.x+1,r.y+1,r.w-2,r.h-2},0xf8faff,r.w/2-1);
-        const auto stroke=hover?0xffffff:0x475c77;
+        ui.box(r,hover?0xd63846:ui.darkChrome?0x546986:0xd3deed,r.w/2);
+        if(!hover && r.w>4)ui.box({r.x+1,r.y+1,r.w-2,r.h-2},ui.darkChrome?0x293a55:0xf8faff,r.w/2-1);
+        const auto stroke=hover?0xffffff:ui.darkChrome?0xd1def1:0x475c77;
         const float weight=std::max(1.f,r.w*.066f);
         const int a=std::max(1,int(std::round(r.w*.19)));
         ui.line(r.cx()-a,r.cy()-a,r.cx()+a,r.cy()+a,stroke,weight);

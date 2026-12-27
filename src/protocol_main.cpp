@@ -38,7 +38,9 @@ class Session {
     ai::Conversation& chat;
     Hit held{};
     using Clock=std::chrono::steady_clock;
-    Clock::time_point retryAt{};
+    Clock::time_point retryAt{},refreshPreferences{};
+    uint64_t heldPreferences=0;
+    int64_t heldPrefsRev=0;
     std::vector<Hit> spareHits;
     std::vector<RGB> sparePixels;
     canvas::BoardMotion motion;
@@ -149,6 +151,33 @@ void Session::dispatch(const string& a) {
         return;
     }
     s.notice.clear();
+    if(ui.cloud&&a=="preferences"&&!ui.working&&!ui.typing){
+        ui.reading=false;
+#ifdef AIOS_ORBIT
+        app.cancel();
+#endif
+#ifdef AIOS_WEB_CARDS
+        cards.cancel();
+#endif
+        if(ui.prefs.visible()&&ui.prefs.full)ui.closePreferences();
+        else{
+            personal.readPreferences(ui);
+            ui.openPreferences();
+            ui.focus="prefs-set-dark_mode";
+        }
+        chat.surfaceChanged();
+        return;
+    }
+    if(ui.cloud&&ui.prefs.visible()&&a.rfind("prefs-",0)==0){
+        if(a=="prefs-close"){
+            ui.closePreferences();
+            chat.surfaceChanged();
+        }else if(a.rfind("prefs-set-",0)==0){
+            if(!personal.changePreference(ui,a.substr(10)))s.notice="设置未确认，请核对当前状态";
+            ui.focus=a;
+        }
+        return;
+    }
     if(a=="inbox"&&ui.cloud){personal.inbox(ui,a);return;}
     if(a=="library"&&ui.cloud){personal.library(ui,a);return;}
     if(a=="context"&&ui.cloud&&!ui.working){
@@ -239,11 +268,15 @@ static bool draftEdit(const Input& e) {
 }
 
 void Session::keyboard(int key) {
+    if(key==KEY_ESC&&held.action=="prefs-move"){cancelGesture();return;}
     if(key==KEY_ESC&&(held.action=="drag"||held.target||ui.slider.target||BoardControls::owns(held))){
         cancelGesture();
         return;
     }
     if(!held.action.empty())return;
+    if(key==KEY_F6&&ui.cloud&&!ui.typing&&!ui.working&&ui.panel==Panel::None){
+        dispatch("preferences");return;
+    }
     if(key==KEY_F4&&ui.cloud&&!ui.typing&&!ui.working&&
        (ui.panel==Panel::None||ui.panel==Panel::Inbox)){dispatch("inbox");return;}
     if(key==KEY_F5&&ui.cloud&&!ui.typing&&!ui.working&&
@@ -291,6 +324,7 @@ void Session::keyboard(int key) {
             }
             return;
         }
+        if(key==KEY_ESC&&!ui.reading&&ui.prefs.visible()){dispatch("prefs-close");return;}
         if(key==KEY_SLASH){ui.slider={};dispatch("prompt");return;}
         if(key==KEY_G){dispatch("layout");return;}
         if(key==KEY_K){dispatch("context");return;}
@@ -304,7 +338,7 @@ void Session::keyboard(int key) {
     if(key==KEY_TAB){
         ui.slider={};
         std::vector<string> choices;
-        for(auto& h:ui.hits)if(!h.action.empty()&&h.action!="drag"&&!BoardControls::owns(h)&&
+        for(auto& h:ui.hits)if(!h.action.empty()&&h.action!="drag"&&h.action!="prefs-move"&&!BoardControls::owns(h)&&
 #ifdef AIOS_ORBIT
                 h.action!="surface"&&
 #endif
@@ -367,6 +401,19 @@ void Session::preview() {
 }
 void Session::release() {
     s.runtime.busy(0);
+    if(held.action.rfind("prefs-",0)==0){
+        if(heldPreferences==ui.prefs.generation&&ui.panel==Panel::None){
+            if(ui.prefs.dragging){
+                ui.prefs.dragging=false;
+                ++ui.prefs.generation;
+                chat.surfaceChanged();
+            }else if(held.action!="prefs-move"&&held.contains(ui.mx,ui.my)&&
+                     heldPrefsRev==ui.prefs.state.revision&&ui.hit(ui.mx,ui.my).action==held.action)
+                dispatch(held.action);
+        }else if(ui.prefs.dragging)cancelGesture();
+        held={};
+        return;
+    }
     if(BoardControls::owns(held)){
         const auto id=BoardControls::release(ui,held);
         held={};ui.drag={};ui.slider={};
@@ -400,6 +447,10 @@ void Session::release() {
     held={};ui.drag={};ui.slider={};
 }
 void Session::cancelGesture() {
+    if(ui.prefs.dragging){
+        ui.prefs.box=ui.prefs.origin;
+        ui.prefs.dragging=false;
+    }
     s.runtime.busy(0);
     held={};
     ui.drag={};
@@ -460,6 +511,7 @@ void Session::paint(canvas::Display& display) {
 }
 void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& port) {
     ui.personal=&personal;
+    if(ui.cloud)personal.readPreferences(ui);
 #ifdef AIOS_ORBIT
     app.start(ui);
 #endif
@@ -547,7 +599,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
 #endif
             if(e.type==Input::Key&&e.value==KEY_ESC)chat.stop();
 #ifdef AIOS_ORBIT
-        }else if(input&&ui.cloud&&held.action.empty()&&(e.value==KEY_F4||e.value==KEY_F5)&&
+        }else if(input&&ui.cloud&&held.action.empty()&&(e.value==KEY_F4||e.value==KEY_F5||e.value==KEY_F6)&&
                  (e.type==Input::Key||e.type==Input::KeyUp||e.type==Input::KeyRepeat)){
             if(e.type==Input::Key)keyboard(e.value);
         }else if(input&&e.type==Input::Cancel){
@@ -613,6 +665,11 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                 if(e.type==Input::Down) {
                     ui.focus.clear();ui.slider={};
                     held=ui.hit(e.x,e.y);sx=e.x;sy=e.y;
+                    if(held.action.rfind("prefs-",0)==0){
+                        heldPreferences=ui.prefs.generation;
+                        heldPrefsRev=ui.prefs.state.revision;
+                        ui.prefs.origin=ui.prefs.box;
+                    }
                     if(positioned&&ui.cloud&&ui.panel==Panel::None&&held.action.empty())chat.point(0);
                     // A focus click may precede the first tablet position.
                     // Do not drag a window from the synthetic initial centre.
@@ -631,6 +688,9 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                 }else if(e.type==Input::Move){
                     if(held.target)ui.previewSlider(held.target,ui.mx);
                     if(held.action=="slider")preview();
+                    if(held.action=="prefs-move"&&heldPreferences==ui.prefs.generation&&
+                       (ui.prefs.dragging||std::max(std::abs(ui.mx-sx),std::abs(ui.my-sy))>=std::max(4.,ui.unit)))
+                        ui.dragPreferences(ui.mx-sx,ui.my-sy);
                     // Ignore sub-VU click jitter before snapping a free window.
                     if(held.action=="drag"&&(ui.drag.owner||
                        std::max(std::abs(ui.mx-sx),std::abs(ui.my-sy))>=std::max(4.,ui.unit)))
@@ -655,6 +715,14 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         }
 #endif
         changed|=chat.tick();
+        if(ui.prefs.visible()&&Clock::now()>=refreshPreferences&&
+           (!ui.prefs.state.valid||std::find(ui.prefs.rows.begin(),ui.prefs.rows.end(),aios::settings::Network)!=ui.prefs.rows.end())){
+            refreshPreferences=Clock::now()+std::chrono::seconds(3);
+            auto previous=ui.prefs.state;
+            personal.readPreferences(ui);
+            auto& state=ui.prefs.state;
+            changed|=state.values!=previous.values||state.valid!=previous.valid||state.probe!=previous.probe;
+        }
         changed|=personal.tick(ui);
         changed|=personal.pollInbox(ui,std::time(nullptr));
         if(port.tick(chat)){

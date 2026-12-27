@@ -100,7 +100,12 @@ run: out/images/.built
 debug: out/images/.built
 	@tools/run.sh debug
 
-test-host: test-protocol-cli test-ai test-planning test-mcp test-web-card
+.PHONY: test-capability-guide
+test-capability-guide:
+	@python3 -B tools/check-capabilities.py --check
+	@python3 -B tools/test-capability-guide.py
+
+test-host: test-capability-guide test-protocol-cli test-ai test-planning test-mcp test-web-card
 	@python3 -B tools/test-utm-text.py
 	@$(MAKE) -C src test OUT="$(CURDIR)/out/host"
 

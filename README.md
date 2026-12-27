@@ -1,5 +1,7 @@
 # AIOS v0.0.6 · Living Canvas 与可组合 UI
 
+**[系统应用与 Core 能力全集](docs/capabilities.md)**　查询 Core 注册名、MCP 工具、系统应用动作、卡片绑定和 Orbit 端口。开发线的 [卡片与设置](docs/learning/48-settings-keypad.md) 支持顶栏 **设置 F6**，也可以说 `打开深色模式` 单独显示开关，或说 `give me a button type of calculator` 生成可离线按键的计算器。新增能力须同次更新清单。
+
 [项目交接与当前边界](docs/project-brief.md) · [Windows 双架构虚拟机](docs/learning/33-windows-cross.md) · [Mac 日常机](docs/learning/32-daily-aios.md)
 
 **[下一版 v0.0.7 · 独立 WebView 卡片](docs/web-cards.md)**　应用提供能力，AI 创造界面，操作系统管理运行环境。Windows 的 Orbit 开发镜像已接入 [AI 直接编写 HTML、CSS 和 SVG 的交互卡片](docs/html-cards.md)。构建后双击已配置 DeepSeek 的 `AIOS.cmd`，点输入球或按 `/`，试试 `show me a checklist recipe for huiguorou in Chinese and a 15 minute timer`。勾选两步，拖动菜谱，再点输入球说 `make the remaining steps larger`。Orbit 启动时自带日常导航栏。`.\AIOS.cmd run-cards` 可另开 [P0 固定十卡离线实验](docs/learning/42-surface-cards.md)。

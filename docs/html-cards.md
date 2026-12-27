@@ -1,6 +1,6 @@
 # Web 卡片第二步 · AI 直接编写 HTML、CSS 和 SVG
 
-**v0.0.7 开发进度**　带 Orbit 的 Windows 开发镜像已接通通用卡片。模型设计界面，WebKit 负责排版，AIOS 负责授权、实例状态与结果核验。旧卡片继续按[第一版元素声明](learning/43-ai-web-cards.md)打开，无须迁移用户对象盘。Orbit 本身仍使用原生导航控件，下一项是 [Orbit 混合卡片](orbit.md#混合卡片验证)。
+**v0.0.7 开发进度**　带 Orbit 的 Windows 开发镜像已接通通用卡片。模型设计界面，WebKit 负责排版，AIOS 负责授权、实例状态与结果核验。旧卡片继续按[第一版元素声明](learning/43-ai-web-cards.md)打开，首次启动自动升级旧版布局，无需手动迁移对象盘。Orbit 本身仍使用原生导航控件，下一项是 [Orbit 混合卡片](orbit.md#混合卡片验证)。
 
 **本机业务绑定**　[完整数据模型与示例](local-services.md)包含日程、提醒、闹钟、秒表、联系人、手记、文稿、算式、世界时间与设备汇总。业务字段保存在 Core。读取过旧对象后，新建绑定卡片使用 `object_ref`。仅说明图使用 `unbound=true`。
 
@@ -55,7 +55,7 @@ flowchart TD
 ```
 
 - **模型**　每轮根据 `board.windows` 的 `format`、`ref`、`revision`、`bounds`、`user_actions` 和 `board.web_cards` 的可用空间作决定。工具参数仍为 JSON，`html` 和 `css` 两个字段承载实际界面。系统没有倒计时页或食谱页模板。自然语言交给模型。
-- **窗口与交互**　[CardsHost](../orbit/card_manager.cpp) 持有当前源文档、勾选 ID、尺寸和生命周期。外框、格点、拖动、关闭和最大化由 [Canvas](../orbit/cards-host.hpp) 控制。每卡单独声明 `viewportVU`，标题栏另占 3 VU。最小内容区 16 × 9 VU。`resizable` 只控制缩放，不影响编辑、移动和关闭。
+- **窗口与交互**　[CardsHost](../orbit/card_manager.cpp) 持有当前源文档、勾选 ID、尺寸和生命周期。外框、格点、拖动、关闭和最大化由 [Canvas](../orbit/cards-host.hpp) 控制。每卡单独声明 `viewportVU`，内容从顶部开始，`bar_vu=0`。四角统一裁剪和命中。顶部中间可拖动，右上角的系统按钮悬浮，排版按 `controls_overlay_vu` 避让。最小内容区 16 × 9 VU。`resizable` 只控制缩放，不影响编辑、移动和关闭。
 - **渲染与状态**　同一个 [cards-runtime](../orbit/cards-runtime.cpp) 宿主管理多个独立 WebView。WebKit 解析、布局、绘制并处理表单，[WidgetSDK](../orbit/widget-sdk.hpp) 承担绑定、局部更新和交互。勾选、输入、动画、计时、滚动不需要每次询问模型。独立 WebView 不承诺每卡独占一个操作系统进程。
 - **业务写入**　[PersonalStore](../src/personal_store.cpp) 通过 `system.objects` 负责持久数据。备忘录、清单、计时、计数与视图定义分开保存。运行时键盘输入自动写回绑定字段。关闭只移除视图，删除记录需要额外的本机确认。没有业务绑定的输入框仍保留临时草稿语义。新建时把系统数据放入独立的 `data` 数组，HTML 只声明字段引用。已有记录用 `object_ref` 绑定，视图修改不能增加字段。独立的 `system_object_apply` 可在关窗后修改业务数据。
 
@@ -95,6 +95,10 @@ flowchart TD
 
 ## 允许的表达与交互
 
+[全部绑定、按键、单位和主题变量](capabilities.md#机器索引)按源码生成。卡片需要跟随深色模式时，可以用 `background:var(--aios-bg)`、`color:var(--aios-fg)`、`var(--aios-panel)`、`var(--aios-muted)`、`var(--aios-line)` 和 `var(--aios-accent)`。直接指定的配色不会被强制替换。系统设置开关仅由受信设置卡片提供。
+
+[按键计算器](capabilities.md#交互卡片)把 `data-action="calculator.press"`、`data-target="q"`、`data-key="7"` 绑到按钮，显示同一字段 `q` 的表达式或结果。每次操作在本地生效，改 CSS 和重建投影不发送按键。
+
 | 用途 | 声明 | 本机行为 |
 | --- | --- | --- |
 | 布局与视觉 | HTML 片段、内联样式、样式表、SVG 图形与渐变 | Flex、Grid、媒体查询、关键帧动画和滚动。`html`、`body`、`:root` 作用于卡片自身 |
@@ -107,7 +111,7 @@ flowchart TD
 | 状态与重复规则 | `stopwatch.state`、`alarm.repeat`、`event.repeat`、`reminder.repeat` | 使用 `data-format="zh"` 或 `data-format="en"` 显示本地化名称。省略格式保留原始枚举。秒表有 `idle`、`running`、`paused` 三个状态，`weekdays` 表示周一至周五 |
 | 开关状态文字 | `event.all_day`、`reminder.all_day`、`reminder.done`、`reminder.overdue`、`alarm.enabled`、`stopwatch.running` | 可给只读文字同时指定 `data-true` 和 `data-false`。用本次界面的语言，例如 `<span data-bind="stopwatch.running" data-target="w" data-true="计时中" data-false="已停止"></span>`。不接受单边标签和输入控件上的标签。缺失或撤权时不显示假值 |
 | 通讯录、手记和文稿 | `contact.name`、`contact.email`、`journal.body`、`document.body` 等 | 可编辑字段通过真实输入更新。每个卡片只收到已绑定属性。见[本机服务](local-services.md)和[绑定表](../src/service_bindings.hpp) |
-| 计算和系统信息 | `calculator.expression`、`calculator.result`、`device.cpu_percent`、`device.available_mib` 等 | 计算器由 Core 解析表达式。设备汇总不使用 `data-target`，无需创建对象 |
+| 计算和系统信息 | `calculator.expression`、`calculator.result`、`device.cpu_percent`、`device.available_mib` 等 | 计算器由 Core 解析表达式。按键用 `calculator.press`，在 `data-key` 中声明单个键值。设备汇总不使用 `data-target`，无需创建对象 |
 | 倒计时 | `timer.remaining`、`timer.progress` | Core 创建时开始，时长由 `data` 声明，1 到 86400 秒。圆环、路径、矩形可用 `data-target` 关联计时器 |
 | 持久计数 | `counter.value` | Core 管理整数状态，初值由 `data` 声明，范围 −999999 到 999999 |
 | 用户动作 | `button` 的 `data-action` 和 `data-target` | `timer.toggle`、`timer.reset`、`counter.increment`、`counter.decrement`、`counter.reset` |

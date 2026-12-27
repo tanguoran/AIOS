@@ -103,9 +103,31 @@ def check(arch, mode, resolution, scene=False, pictures=False):
             control(126,16,"315eee")
             shot("library")
             close_panel(126,16)
+            # Direct settings remain available even when no free rectangle
+            # exists on the board. Verify the actual panel, not just focus.
+            def settings_visible(visible, dark):
+                deadline = time.monotonic()+10
+                while time.monotonic()<deadline:
+                    image = frame(m)
+                    ink = image.count(bytes.fromhex("5e60ce"))  # moon icon tile
+                    top_ink = image[3*width:3*width+3].hex()
+                    if (ink > 3*unit*unit)==visible and top_ink==("151f30" if dark else "fafcff"):
+                        return
+                    time.sleep(.12)
+                raise RuntimeError("Settings did not change above the maximized app")
+            click(80,3)
+            settings_visible(True, False)
+            m.key("spc")
+            settings_visible(True, True)
+            shot("settings")
+            m.key("spc")
+            settings_visible(True, False)
+            m.key("f6")
+            settings_visible(False, False)
+            expect("visible", [0,6,w,h-6])
             if b"Orbit submit" in serial.path.read_bytes()[start:]:
                 raise RuntimeError("A system panel click reached the browser")
-            print("PASS",arch,mode,resolution,"calendar, month, day and library over maximized Orbit",flush=True)
+            print("PASS",arch,mode,resolution,"calendar, month, day, library and settings over maximized Orbit",flush=True)
         m.click(width-round(13.5*unit), round(8.5*unit))
         expect("visible", original)
         drag(36, 14, -6, -9)

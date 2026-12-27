@@ -1,6 +1,7 @@
 #pragma once
 
 #include "board_motion.hpp"
+#include "card_frame.hpp"
 #include "display.hpp"
 #include "native_frame.hpp"
 #include "personal_client.hpp"
@@ -42,7 +43,7 @@ class CardsHost : public aios::PersonalViews {
     static_assert(count==int(std::size(fixtures)));
 #endif
     struct Layout {
-        Rect frame{}, body{}, close{}, fit{}, grip{};
+        Rect frame{}, body{}, close{}, fit{}, grip{}, grab{};
         bool ready = false;
     };
     struct View {
@@ -76,6 +77,7 @@ class CardsHost : public aios::PersonalViews {
         cp::Id generation = 0;
         Layout staged{}, shown{};
         bool full=false,front=false,connected=false,manual=false,saved=false;
+        bool darkChrome=false;
         std::optional<Change> next;
         // A rejected preview can still be the producer's newest buffer.
         // Keep the last committed pixels until its replacement is presented.
@@ -234,27 +236,26 @@ class CardsHost : public aios::PersonalViews {
         l={};
         const auto frame=l.frame=ui.physical(c.box);
         const auto body=l.body=viewport(ui,c.box);
-        const int height=body.y-frame.y;
-        const int radius=std::max(1,height/3);
-        // Rounded title corners pass through. The viewport itself is rectangular.
+        auto u=[&](double v){return std::max(1,int(std::lround(ui.unit*v)));};
+        const int height=u(3),radius=u(1.6);
+        // One rounded input region. A second rectangular body hit would
+        // consume all four transparent corners ahead of the lower surface.
         ui.hits.push_back({frame,"web-card",0,0,0,radius});
-        ui.hits.push_back({body,"web-card"});
         const bool selected=index==selectedCard;
-        const bool buttons=!blocked(ui) && (selected || frame.contains(ui.mx,ui.my));
+        const bool buttons=!blocked(ui) && (selected || ui.hits.back().contains(ui.mx,ui.my));
         if(buttons){
             l.close={frame.x+frame.w-height,frame.y,height,height};
             if(c.resizable){
                 l.fit={l.close.x-height,frame.y,height,height};
                 if(!c.full)l.grip={l.close.x,frame.y+frame.h-height,height,height};
             }
+            if(!c.full){
+                const int half=std::min(u(3.4),frame.w/2-(c.resizable?2:1)*height-u(.2));
+                l.grab={frame.cx()-half,frame.y,2*half,u(1.8)};
+            }
         }
-        ui.shade({frame.x,frame.y+radius/2,frame.w,frame.h},2*radius,28);
-        ui.box({frame.x,frame.y,frame.w,height+radius},selected?0xdce9ff:0xffffff,radius);
-        const auto clip=ui.clip;
-        ui.clip=canvas::surface::intersect(clip,{frame.x,frame.y,frame.w-(buttons?(c.resizable?2:1)*height:0),height});
-        ui.text(c.title,frame.x+radius,frame.y+height/2,std::max(1,height*5/9),
-                selected?0x1a4fc2:0x435770,0,true);
-        ui.clip=clip;
+        ui.shade({frame.x,frame.y+u(.55),frame.w,frame.h},u(2.2),28);
+        canvas::RoundedFrame corners(ui,frame,radius);
         auto painter=canvas::native::FramePainter(ui);
         c.group.begin(body);
         const bool waiting=enabled()&&(!c.measured||c.server->frameLabel()!=std::to_string(c.stamp));
@@ -274,7 +275,19 @@ class CardsHost : public aios::PersonalViews {
             ui.box(body,0xf1f5fc);
             ui.text("Loading",body.cx(),body.cy(),std::max(1,height*2/3),0x526781,1);
         }
+        if(buttons){
+            const int inset=u(.16);
+            ui.box({l.close.x-l.fit.w+inset,frame.y+inset,l.close.w+l.fit.w-2*inset,height-2*inset},
+                   ui.darkChrome?0x1c293d:0xffffff,u(1.25),232);
+            if(l.grab.w){
+                const int h=u(.48);
+                Rect line{l.grab.x+u(.6),l.grab.cy()-h/2,l.grab.w-2*u(.6),h};
+                ui.box({line.x-1,line.y-1,line.w+2,line.h+2},ui.darkChrome?0x1c293d:0xffffff,h,150);
+                ui.box(line,l.grab.contains(ui.mx,ui.my)?0x315eee:0x687c97,h/2,214);
+            }
+        }
         painter.controls(frame,l.fit,{},l.close,l.grip,c.full);
+        corners.finish();
     }
     void preview(UI& ui,const Raw& ev) {
         auto& b=cards[active].box;
@@ -404,7 +417,7 @@ public:
         for(int i:order)if(cards[i].published()&&cards[i].front==front){
             const auto& c=cards[i];
             // Distinct from native root IDs and both Orbit generations.
-            stack.push_back({{0,3+c.generation*count+i},c.box,ui.physical(c.box),int(std::round(ui.unit))});
+            stack.push_back({{0,3+c.generation*count+i},c.box,ui.physical(c.box),int(std::round(ui.unit*1.6))});
         }
     }
     void draw(UI& ui,Motion* motion=nullptr,bool front=false) {
@@ -480,7 +493,10 @@ public:
         if(!captured()&&ev.type==Raw::Move&&ui.hostCursor){
             const auto& l=cards[hit].shown;
             if(l.body.contains(ui.mx,ui.my)&&l.body.contains(x,y)&&
-               !l.grip.contains(ui.mx,ui.my)&&!l.grip.contains(x,y)&&target(ui,ui.mx,ui.my)==hit)
+               !l.grip.contains(ui.mx,ui.my)&&!l.grip.contains(x,y)&&
+               !l.grab.contains(ui.mx,ui.my)&&!l.grab.contains(x,y)&&
+               !l.fit.contains(ui.mx,ui.my)&&!l.fit.contains(x,y)&&
+               !l.close.contains(ui.mx,ui.my)&&!l.close.contains(x,y)&&target(ui,ui.mx,ui.my)==hit)
                 redraw=false;
         }
         ui.mx=x;ui.my=y;
@@ -496,6 +512,7 @@ public:
             if(l.close.contains(x,y))hold=Hold::Close;
             else if(l.fit.contains(x,y))hold=Hold::Fit;
             else if(l.grip.contains(x,y))hold=Hold::Resize;
+            else if(l.grab.contains(x,y))hold=Hold::Drag;
             else if(l.body.contains(x,y)){
                 if(l.ready&&c.group.input({Input::Down,x,y,ev.value,mods()}))hold=Hold::Body;
             }else if(!c.full)hold=Hold::Drag;
@@ -505,7 +522,8 @@ public:
         }
         if(!captured()){
             auto& c=cards[hit];
-            if(c.shown.ready&&c.shown.body.contains(x,y)&&!c.shown.grip.contains(x,y)){
+            if(c.shown.ready&&c.shown.body.contains(x,y)&&!c.shown.grip.contains(x,y)&&
+               !c.shown.close.contains(x,y)&&!c.shown.fit.contains(x,y)&&!c.shown.grab.contains(x,y)){
                 if(ev.type==Raw::Wheel){
                     if(active!=hit)cancel();
                     selectedCard=active=hit;

@@ -43,6 +43,41 @@ PersonalClient::Json PersonalClient::service(const Json& packet){
         return {{"ok",false},{"error","storage"}};
     return data;
 }
+namespace {
+bool preferencesRpc(demo::UI& ui,const Json& packet){
+    auto reply=Json::parse(canvas::CoreClient{}.settings(packet.dump()),nullptr,false);
+    if(!reply.is_object()||!reply.value("ok",false)||!reply.contains("rev")||
+       !reply.at("rev").is_number_integer()||!reply.contains("network_probe")||
+       !reply.at("network_probe").is_boolean())return false;
+    settings::Snapshot next;
+    next.revision=rev(reply);
+    next.probe=reply.at("network_probe");
+    next.valid=true;
+    for(int i=0;i<settings::Count;++i){
+        const auto key=settings::catalog[i].key;
+        if(!reply.contains(key)||!reply.at(key).is_boolean())return false;
+        next.values[i]=reply.at(key);
+    }
+    ui.applyPreferences(next);
+    return true;
+}
+}
+bool PersonalClient::readPreferences(demo::UI& ui){
+    if(preferencesRpc(ui,{{"op","get"}}))return true;
+    ui.prefs.state.valid=false;
+    return false;
+}
+bool PersonalClient::changePreference(demo::UI& ui,const string& key){
+    const auto i=settings::identify(key);
+    const auto& p=ui.prefs;
+    if(!p.state.valid||i==settings::Count||!settings::catalog[i].editable||
+       std::find(p.rows.begin(),p.rows.end(),i)==p.rows.end())return false;
+    if(preferencesRpc(ui,{{"op","set"},{"key",key},{"value",!p.state.values[i]},
+                          {"rev",p.state.revision}}))return true;
+    // Unknown outcomes are re-read, never retried as a second toggle.
+    readPreferences(ui);
+    return false;
+}
 void PersonalClient::revoke(demo::UI& ui){
     objects.clear();objectTurn=0;lastChanged={};
     forgetDay();

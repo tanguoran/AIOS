@@ -2,6 +2,8 @@
 #include "canvas_core.hpp"
 #include "personal_client.hpp"
 #include "personal_tools.hpp"
+#include "settings_tools.hpp"
+#include "workspace.hpp"
 #ifdef AIOS_WEB_CARDS
 #include "cards-host.hpp"
 #include "service_feedback.hpp"
@@ -122,6 +124,11 @@ bool Conversation::discoverTools(const Json& projection){
             if(bindings)prompt+=webBindingGuide;
         }
 #endif
+        if(board.value("complete",false)&&!context.restricted()&&ui.personal){
+            prompt+=settingsGuide;
+            if(!registry.attach("system.settings",settingsCapabilities(),
+                [this](const string& name,const Json& args){return settingsTool(name,args);}))return false;
+        }
         if(personal){
             prompt+=personalGuide;
             if(ui.personal->hasRecentDay(turn))
@@ -200,6 +207,67 @@ bool Conversation::discoverTools(const Json& projection){
             "the existing plan if the optional draft was too complex. No other calls in this response.";
     }
     return true;
+}
+
+Json Conversation::settingsTool(const string& name,const Json& args){
+    namespace s=aios::settings;
+    const bool read=name=="system_settings_read";
+    if(!ui.personal||!liveBoard()||context.restricted())return rejected("stale");
+    if(!args.is_object()||(!read&&name!="system_settings_show"))return rejected("invalid_arguments");
+    for(auto i=args.begin();i!=args.end();++i)
+        if(i.key()!="items"&&(read||(i.key()!="action"&&i.key()!="at")))return rejected("invalid_arguments");
+    if(args.contains("action")&&!args.at("action").is_string())return rejected("invalid_action");
+    const auto action=read?string("read"):args.value("action","show");
+    auto& p=ui.prefs;
+    auto at=p.box;
+    if(action=="move"){
+        if(!p.visible())return rejected("not_open");
+        if(args.size()!=2||!args.contains("at"))return rejected("invalid_move");
+        const auto& pos=args.at("at");
+        const auto area=ui.model.runtime.discover().area;
+        if(!pos.is_array()||pos.size()!=2||
+           !aios::personal::integer(pos[0],0,area.w-at.w)||
+           !aios::personal::integer(pos[1],canvas::workspace::top,area.h-at.h))
+            return rejected("invalid_move");
+        at.x=pos[0].get<int>();at.y=pos[1].get<int>();
+    }else if(args.contains("at"))return rejected("invalid_arguments");
+    if(action=="close"&&(args.size()!=1||!p.visible()))return rejected("not_open");
+    if(!read&&action!="show"&&action!="close"&&action!="move")return rejected("invalid_action");
+    std::vector<s::Item> rows;
+    if(args.contains("items")){
+        const auto& items=args.at("items");
+        if(action=="move"||!items.is_array()||items.empty()||items.size()>s::Count)return rejected("invalid_items");
+        for(const auto& item:items){
+            if(!item.is_string())return rejected("invalid_items");
+            const auto id=s::identify(item.get_ref<const string&>());
+            if(id==s::Count||std::find(rows.begin(),rows.end(),id)!=rows.end())return rejected("invalid_items");
+            rows.push_back(id);
+        }
+    }else for(int i=0;i<s::Count;++i)rows.push_back(s::Item(i));
+    const bool closing=action=="close";
+    if(!closing&&!ui.personal->readPreferences(ui))return rejected("storage");
+    auto values=[&](const auto& items){
+        auto data=Json::object();
+        for(auto id:items){
+            const auto& entry=s::catalog[id];
+            if(!entry.editable&&!p.state.probe)data[entry.key]=nullptr;
+            else data[entry.key]=p.state.values[id];
+        }
+        return data;
+    };
+    if(read)return {{"status","ok"},{"values",values(rows)}};
+    if(closing)ui.closePreferences();
+    else if(action=="move"){p.box=at;++p.generation;}
+    else ui.openPreferences(rows,!args.contains("items"));
+    Json result={{"action",action},{"settings_changed",false}};
+    if(!closing){
+        result["values"]=values(p.rows);
+        result["full"]=p.full;
+        result["bounds"]={p.box.x,p.box.y,p.box.w,p.box.h};
+    }
+    settingsOp={ui.frame().serial,p.generation,closing,std::move(result)};
+    surfaceChanged();
+    return {{"status","pending"}};
 }
 
 Json Conversation::runSystemTool(const string& name,const Json& args){

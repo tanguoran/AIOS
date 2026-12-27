@@ -39,11 +39,12 @@ inline bool recordKind(const string& kind){
     return false;
 }
 inline bool serviceRoute(const string& action){
-    return watchButton(action)||serviceEditor(action);
+    return watchButton(action)||serviceEditor(action)||action=="calculator.press";
 }
 struct ServiceBindings {
     std::set<string> zones;
     std::map<string,std::set<string>> reads;
+    std::map<string,std::set<string>> keypads;
     bool device=false;
 };
 } // namespace canvas::web
