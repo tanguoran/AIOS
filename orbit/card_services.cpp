@@ -76,7 +76,13 @@ bool CardsHost::storeBatch(UI& ui){
             auto sample=service({{"op","clock"},{"zones",v.document.services.zones}});
             if(!sample.value("ok",false))return fail(field(sample,"error"),index);
         }
-        if(d.resuming)continue; // Boot projects existing data only.
+        if(d.resuming){
+            // Boot can only project an existing object or render a passive
+            // definition. A WebKit binding report cannot create a record.
+            if(!d.data.is_null()||d.attach||(v.object.empty()&&!v.document.fields.empty()))
+                return fail("invalid_bindings",index);
+            continue;
+        }
         Json packet;
         if(d.remove){
             if(c.object.empty())continue;
@@ -237,16 +243,63 @@ void CardsHost::act(UI& ui,int i,const Json& msg){
     placementChanged=true;
 }
 
+void CardsHost::checkpoint(){
+    // During startup a user can still close an already restored card.
+    // Keep the uncommitted tail in the checkpoint, never its draft frames.
+    if(captured()||installed||(awaiting&&resumeQueue.empty()))return;
+    DesktopKey key{};
+    size_t n=0;
+    for(int i:order)if(cards[i].published()){
+        const auto& c=cards[i];
+        const auto b=c.full?c.normal:c.box;
+        key[n++]={i,c.stamp,b.x,b.y,b.w,b.h,c.full,c.manual,c.scroll,c.front};
+    }
+    if(savedDesktop==key)return;
+    auto items=Json::array();
+    auto collect=[&](bool front){
+        for(int i:order)if(cards[i].published()&&cards[i].front==front){
+            const auto& c=cards[i];
+            Json row={{"manual",c.manual},{"scroll",c.scroll}};
+            if(c.object.empty()){
+                row["source"]=c.document.spec;
+                row["geometry"]=geometry(c.box,c.normal,c.full);
+            }else row["key"]=c.object; // Never duplicate an object's mutable state.
+            items.push_back(std::move(row));
+        }
+    };
+    collect(false);
+    for(const auto& row:resumeQueue)items.push_back(row);
+    collect(true);
+    // A new user card has priority over an unavailable old producer.
+    for(const auto& row:deferred)if(items.size()<count)items.push_back(row);
+    if(desktop.save(std::move(items)))savedDesktop=key;
+    else std::fprintf(stderr,"DESKTOP web write_failed\n");
+}
+
 void CardsHost::startServices(UI&){
     auto initial=service({{"op","resume"}});
     if(!initial.value("ok",false)){
         std::fprintf(stderr,"WIDGET_STORE unavailable\n");
         return;
     }
+    std::set<string> open;
+    for(const auto& item:initial.at("items"))open.insert(field(item,"key"));
+    // The views table remains authoritative for closure and deletion, even
+    // if the system stopped between the object write and the display frame.
+    for(auto& item:desktop.open()){
+        if(!item.is_object()||resumeQueue.size()>=count)continue;
+        if(item.contains("key")){
+            if(!open.erase(field(item,"key")))continue;
+        }else if(!item.contains("source")||!item.contains("geometry"))continue;
+        resumeQueue.push_back(std::move(item));
+    }
+    // Keep pre-desktop volumes and recently committed records discoverable.
     for(const auto& item:initial.at("items")){
         if(resumeQueue.size()>=count)break;
-        resumeQueue.push_front(field(item,"key"));
+        auto key=field(item,"key");
+        if(open.erase(key))resumeQueue.push_front({{"key",key}});
     }
+    if(!resumeQueue.empty())std::fprintf(stderr,"DESKTOP web queued=%zu\n",resumeQueue.size());
     findRecent();
 }
 void CardsHost::findRecent(){
@@ -254,12 +307,37 @@ void CardsHost::findRecent(){
     // must not change which view the F3 shortcut brings back.
     recent=field(service({{"op","recent"}}),"key");
 }
-bool CardsHost::pumpServices(UI& ui){
-    if(!objectPortReady()||ui.working||ui.typing||resumeQueue.empty()||
-       ui.panel!=demo::Panel::None||(ui.personal&&ui.personal->pending()))return false;
-    auto id=resumeQueue.front();
+void CardsHost::resumeFailed(size_t n){
+    // A failing dependency must not block healthy neighbours. Recompile
+    // individually once. Failed rows stay on disk for the next boot.
+    if(n>1){singleResume=true;return;}
+    deferred.push_back(std::move(resumeQueue.front()));
     resumeQueue.pop_front();
-    if(restore(ui,id,true)!="pending")std::fprintf(stderr,"WIDGET_STORE resume_failed\n");
+    std::fprintf(stderr,"DESKTOP web deferred=1\n");
+}
+bool CardsHost::pumpServices(UI& ui){
+    if(!restoring()||busy()||captured()||
+       ui.panel!=demo::Panel::None||(ui.personal&&ui.personal->pending()))return false;
+    // Use the existing multi-view transaction. Bound starts to four
+    // concurrent renderers so a ten-card desktop also works under TCG.
+    const size_t n=std::min<size_t>(singleResume?1:4,resumeQueue.size());
+    std::vector<StoredView> views;
+    for(size_t i=0;i<n;++i){
+        const auto& item=resumeQueue[i];
+        auto key=field(item,"key");
+        if(key.empty()){
+            views.push_back({{},item});
+            continue;
+        }
+        // Only keys in Core's authenticated open set entered the queue.
+        auto record=service({{"op","load"},{"key",key}});
+        if(!record.value("ok",false)){
+            resumeFailed(n);
+            return true;
+        }
+        views.push_back({std::move(key),std::move(record)});
+    }
+    if(restoreViews(ui,std::move(views),true)!="pending")resumeFailed(n);
     return true;
 }
 bool CardsHost::lookupView(cp::Id turn,const string& target,string& key)const{

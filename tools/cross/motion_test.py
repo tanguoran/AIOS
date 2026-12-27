@@ -11,7 +11,7 @@ import vm
 
 def check(arch):
     logs = Path("build/logs") / f"motion-{arch}-{time.time_ns()}"
-    with guest(arch, "A", logs=logs, resolution=(1280, 800), host_cursor=True) as (_, m, serial):
+    with guest(arch, "A", expand=True, logs=logs, resolution=(1280, 800), host_cursor=True) as (_, m, serial):
         def inspect():
             return inspect_canvas(serial.command)
 

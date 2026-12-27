@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 from compile_guest import BUILD, verify_elf
-from image import QEMU, base
+from image import QEMU, base, boot_helper
 
 
 def run(arch, tmp, suite, binaries, files=None, *, memory=768, timeout=120):
@@ -37,8 +37,7 @@ def run(arch, tmp, suite, binaries, files=None, *, memory=768, timeout=120):
             "-machine", "virt" if arm else "q35", "-accel", "tcg", "-cpu", "max",
             "-m", str(memory), "-no-reboot", "-kernel", "Image", "-initrd", "init.gz",
             "-append", f"console={console} rdinit=/init loglevel=4 panic=1"]
-    with log.open("wb") as out:
-        proc = subprocess.run(args, cwd=tmp, stdout=out, stderr=subprocess.STDOUT, timeout=timeout)
+    proc = boot_helper(arch, args, tmp, log, timeout)
     lines = log.read_bytes().splitlines()
     failed = [name for name in cases if f"OK {name}".encode() not in lines]
     if proc.returncode or marker.encode() not in lines or failed:
@@ -65,6 +64,8 @@ _CASES = {
     "tools/test-protocol-render": _UI,
     "tools/test-composition": (*_UI, "src/ai_tools"),
     "tools/test-assist": (*_UI, "src/ai_tools"),
+    "tools/test-window-manager": (),
+    "orbit/test-scene": ("orbit/controls", "src/native_binding"),
     "tools/test-board-motion": _UI,
     "tools/test-board-controls": _UI,
 }

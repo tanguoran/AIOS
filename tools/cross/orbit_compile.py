@@ -23,7 +23,7 @@ BROWSER = (units("src", "native_binding native_input native_paint") +
            units("orbit", "browser controls surface session"))
 PROGRAMS = {
     "aios-protocol": (units("src", BASE["aios-protocol"]) + BROWSER
-                      + units("orbit", "bridge intent host card_manager card_services")),
+                      + ("src/linux_host",) + units("orbit", "bridge intent host card_manager card_services")),
     "aios-core": units("src", BASE["aios-core"]),
     "orbit": BROWSER + ("src/raster", "orbit/main"),
     "orbit-launch": ("orbit/launch",),

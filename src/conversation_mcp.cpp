@@ -36,7 +36,9 @@ constexpr const char* canvasInstructions=
     "Never use layout.views references, titles or numeric node aliases. Pinned, manual and obscured describe "
     "placement, not restrictions on explicit edits or dismissal. Preserve placement unless asked to change it. "
     "For an app frame use canvas_window with its ref and one of its actions. Close ends the session immediately "
-    "when requested. Minimize keeps it running. Use canvas_layout for internal controls. A general layout request with one "
+    "when requested. Minimize keeps it running. An address_launcher has no open page. When offered, orbit_open "
+    "opens a requested site directly from it. Restore on a visible launcher opens the blank browser. "
+    "Use canvas_layout for internal controls. A general layout request with one "
     "app refers to its internal controls. Do not expose internal refs to users. "
     "Group writes to the whiteboard in one transaction. Never mix mutations with other calls in a batch. ";
 }

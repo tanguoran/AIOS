@@ -163,7 +163,22 @@ void Raster::shade(Rect r,int soft,int opacity){
         int dy=std::max({0,r.y+k-y,y-r.y-r.h+k});
         for(int x=std::max(0,r.x-soft);x<std::min(W,r.x+r.w+soft);x++){
             int dx=std::max({0,r.x+k-x,x-r.x-r.w+k});
-            if(!dx&&!dy){x=r.x+r.w-k;continue;}
+            // In the horizontal span the distance depends only on y. Avoid
+            // a square root and a bounds check per pixel on long shadows.
+            if(!dx){
+                const int end=std::min(W,r.x+r.w-k+1);
+                if(dy&&y>=clip.y&&y<clip.y+clip.h){
+                    const float falloff=1-(std::sqrt(float(dy*dy))-k)/soft;
+                    if(falloff>0){
+                        const int a=int(opacity*std::min(1.f,falloff*falloff));
+                        const int stop=std::min(end,clip.x+clip.w);
+                        auto* row=pixels.data()+size_t(y)*W;
+                        for(int i=std::max(x,clip.x);i<stop;++i)row[i]=blend(row[i],0x21426c,a);
+                    }
+                }
+                x=end-1;
+                continue;
+            }
             float falloff=1-(std::sqrt(float(dx*dx+dy*dy))-k)/soft;
             if(falloff>0)dot(x,y,0x21426c,int(opacity*std::min(1.f,falloff*falloff)));
         }

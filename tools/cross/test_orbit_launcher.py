@@ -63,6 +63,7 @@ class OrbitLauncher(unittest.TestCase):
             ["tools/check-capabilities.py", "--check"],
             ["tools/cross/capability_probe.py", "all"],
         ])
+        self.assertIn(["tools/cross/desktop_test.py", "all"], calls)
         self.assertIn(["tools/cross/mcp_test.py", "all", "--mode", "all"], calls)
         self.deepseek.assert_not_called()
         self.provision.assert_not_called()
@@ -86,7 +87,7 @@ class OrbitLauncher(unittest.TestCase):
         import dev
         self.launch.return_value = 1
         for action in ("test-capabilities", "build", "orbit-build", "release", "orbit-release",
-                       "test-objects", "test-services", "test-mcp"):
+                       "test-objects", "test-services", "test-mcp", "linux-build"):
             self.launch.reset_mock()
             with patch("sys.argv", ["dev.py", action]):
                 self.assertEqual(dev.main(), 1)
@@ -95,6 +96,46 @@ class OrbitLauncher(unittest.TestCase):
         self.deepseek.assert_not_called()
         self.provision.assert_not_called()
         self.verify.assert_not_called()
+
+    def test_linux_lab_has_its_own_state_and_read_only_runtime(self):
+        import dev
+        import linux_guest
+        for arch in vm.ARCHES:
+            initrd = self.root / arch / "initrd.gz"
+            volume = self.root / arch / "Linux, lab.img"
+            with patch("sys.argv", ["dev.py", "run-linux", arch, "--resolution", "1920x1080"]), \
+                 patch.object(linux_guest, "artifacts", return_value=(self.root, initrd, volume)), \
+                 patch.object(linux_guest.subprocess, "run") as run:
+                run.return_value.returncode = 0
+                self.assertEqual(dev.main(), 0)
+            self.provision.assert_called_with(arch, vm.state_dir() / f"linux-{arch}.img", root=self.root)
+            args = run.call_args.args[0]
+            self.assertEqual(args[args.index("-initrd")+1], initrd)
+            self.assertEqual(args[args.index("-nic")+1], "none")
+            self.assertNotIn("-chardev", args)
+            self.assertNotIn("-netdev", args)
+            self.assertIn("video=1920x1080-32", args[-1].split())
+            self.assertIn("aios.orbit=A", args[-1].split())
+            drives = [v for k, v in zip(args, args[1:]) if k == "-drive"]
+            self.assertEqual(len(drives), 3)
+            self.assertIn("id=web,format=raw,readonly=on,", drives[1])
+            self.assertIn("id=linux,format=raw,readonly=on,", drives[2])
+            self.assertTrue(drives[2].endswith("Linux,, lab.img"))
+            self.deepseek.assert_not_called()
+
+    def test_linux_runtime_rejects_other_profiles_and_network(self):
+        import linux_guest
+        for options in (dict(orbit=None), dict(orbit="B"), dict(orbit="WA"),
+                        dict(orbit="A", network=True), dict(orbit="A", deepseek=True)):
+            args = vm.command("x86_64", self.root / "state.img", root=self.root, **options)
+            with self.assertRaises(ValueError):
+                linux_guest.attach(args, self.root / "linux.img")
+        for option in ("aios.deepseek=1", "aios.net=1", "aios.orbit=WA"):
+            args = vm.command("x86_64", self.root / "state.img", root=self.root, orbit="A")
+            args[-1] += " " + option
+            with self.assertRaises(ValueError):
+                linux_guest.attach(args, self.root / "linux.img")
+        self.deepseek.assert_not_called()
 
     def test_ten_cards_use_disposable_offline_guest(self):
         import dev

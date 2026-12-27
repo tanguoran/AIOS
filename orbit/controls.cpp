@@ -99,12 +99,15 @@ std::string sceneParameters(char mode){
     return params.dump();
 }
 std::string schema(char mode,canvas::scene::Viewport desktop){
+    const auto prompt=canvas::workspace::prompt(desktop.width,desktop.height);
+    const auto launcher=canvas::workspace::launcher(desktop.width,desktop.height);
     if (mode == 'S')
         return R"(Compose an independent Canvas scene. The ui object has ONLY "version":"0.3" and "nodes": an array. Each node has exactly six keys: type, bind, x, y, w, h. Choose absolute integer VU boxes including all borders. Require x>=0, y>=6, x+w<=)"+std::to_string(desktop.width)+", y+h<="+std::to_string(desktop.height)+R"(.
 One surface with bind="tabA.page" (window including title, minimum 72x48). Optional text_input with bind="tabA.address" (minimum 30x5, Enter submits). Optional button nodes (minimum 5x5), each bound via bind to one of tabA.go, tabA.back, tabA.forward, tabA.reload, tabA.stop. tabA.go submits tabA.address and requires that input. Use each binding at most once.
 Place the controls anywhere OUTSIDE the surface with at least 1 VU gap to it. No overlaps. Keep controls clear of the input orb x=[)"+
-            std::to_string(desktop.width/2-3)+","+std::to_string(desktop.width/2+3)+"), y=["+
-            std::to_string(desktop.height-8)+","+std::to_string(desktop.height-2)+R"(). Check all sums. No extra fields, URLs, text or scripts.)";
+            std::to_string(prompt.x)+","+std::to_string(prompt.x+prompt.w)+") and Dock launcher x=["+
+            std::to_string(launcher.x)+","+std::to_string(launcher.x+launcher.w)+"), both y=["+
+            std::to_string(prompt.y)+","+std::to_string(prompt.y+prompt.h)+R"(). Check all sums. No extra fields, URLs, text or scripts.)";
 
     if(mode!='A'&&mode!='B')return {};
     return catalog().contract(mode=='B'?Access::Prefab:Access::Bind);

@@ -66,7 +66,10 @@ def exercise(vm, monitor):
                 return
         raise RuntimeError(f"Missing Orbit frame: {name}")
 
+    canvas.expect(vm, b"Protocol ready 1280x800 uid=1000", timeout=60)
     canvas.expect(vm, b"Orbit WPE started mode=C")
+    monitor.key("f1")
+    wait_page("blank", lambda f: orbit.crop(f, (396,472,176,40)).count(bytes.fromhex("295de6")) > 3000)
     monitor.click(484, 492)
     wait_page("first")
     canvas.expect(vm, b"Orbit probe: private net and devices")

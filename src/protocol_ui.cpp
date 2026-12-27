@@ -1,5 +1,6 @@
 #include "board_controls.hpp"
 #include "shell_palette.hpp"
+#include "dock_paint.hpp"
 #include "card_frame.hpp"
 #include <optional>
 #include "board_motion.hpp"
@@ -233,6 +234,8 @@ std::vector<cp::Box> UI::externalAreas() const {
 #ifdef AIOS_WEB_CARDS
     if(cardsHost&&!checks)cardsHost->appendAreas(areas);
 #endif
+    if(!checks)for(const auto& w:windows.written)
+        if(w.key.kind==canvas::wm::Kind::Linux&&!w.minimized)areas.push_back(w.box);
     if(prefs.visible()&&!checks)areas.push_back(prefs.box);
     return areas;
 }
@@ -259,7 +262,11 @@ bool Hit::overlaps(Rect other) const {
                     std::clamp(rect.cy(),common.y,common.y+common.h-1));
 }
 Hit UI::hit(int x,int y) const {
-    for(auto i=hits.rbegin();i!=hits.rend();++i)if(i->contains(x,y))return *i;
+    for(auto i=hits.rbegin();i!=hits.rend();++i)if(i->contains(x,y)){
+        if(i->window.kind==canvas::wm::Kind::Linux&&i->action=="linux/content"&&
+           windows.external&&!windows.external->accepts(i->window,x,y))continue;
+        return *i;
+    }
     return {{0,0,0,0},"",0};
 }
 void UI::add(Rect r,string action,Id owner,Id target,int radius) {
@@ -282,6 +289,7 @@ cp::Box UI::answerPreview() const {
             if(x<0)continue;
             auto slot=preferred;
             slot.x=x;
+            if(dock.enabled&&work::underControls(slot,area.w,area.h))continue;
             const auto& roots=model.view.root.children;
             if(std::none_of(roots.begin(),roots.end(),[&](const auto& root){
                 auto b=root.bounds;
@@ -935,8 +943,10 @@ void UI::cloudControls() {
         clip=old;
         add(bar,"edit",0,0,bar.h/2);
     }
-    add(orb,working?"stop":typing?(draft.empty()?"close-chat":"send"):"prompt",0,0,r);
-    const bool hovering=!hits.empty()&&hits.back().contains(mx,my);
+    // The orb is painted over the shelf, but its hit must stay under an
+    // open menu's outside-click catcher until both press and release finish.
+    if(!this->dock.showing())add(orb,working?"stop":typing?(draft.empty()?"close-chat":"send"):"prompt",0,0,r);
+    const bool hovering=!this->dock.showing()&&!hits.empty()&&hits.back().contains(mx,my);
     const int alpha=working||typing?244:hovering?220:162;
     // Blend directly with the current scene. No opaque backing or bottom dock.
     for(int y=-r;y<r;y++)for(int x=-r;x<r;x++){
@@ -956,7 +966,7 @@ void UI::cloudControls() {
         star((cx-left)/unit-dx-.14,work::orbY+.12,1.65,white);
         star((cx-left)/unit-dx+1.07,work::orbY-1.01,.58,white);
     }
-    if(typing||panel!=Panel::None)return;
+    if(typing||panel!=Panel::None||this->dock.open)return;
     if(!reading){
         if(!answer.empty()||working){
             auto rows=wrap(expandAnswer?"回答后自动展开":answer.empty()?"正在回答…":answer,25,1.74);
@@ -1351,73 +1361,110 @@ void UI::draw(canvas::BoardMotion* motion,std::chrono::steady_clock::time_point 
     draftFrame.modal=panel!=Panel::None;
     liveSeconds=false;
     if(slider.revision!=model.view.revision||panel!=Panel::None)slider={};
-    const cp::Node* active=nullptr;
     const auto target=physical(drag.target);
     if(drag.owner)guides(target);
     // Trial renderers and pointer captures always use exact logical geometry.
     if(checks||drag.owner||prefs.dragging)motion=nullptr;
     const auto shown=[&](const cp::Node& n){return n.visible&&binding(n,"visible",1);};
-#ifdef AIOS_ORBIT
-    bool surfaceVisible=false;
+    using namespace canvas::wm;
+    using Motion=canvas::BoardMotion;
+    std::vector<Window> scene;
+    const bool desktop=dock.enabled&&!checks;
+    auto heading=[](const auto& self,const cp::Node& n)->string{
+        if(n.visible&&n.isHeading()&&!n.text.empty())return n.text;
+        for(auto& child:n.children)if(child.visible){
+            auto text=self(self,child);
+            if(!text.empty())return text;
+        }
+        return {};
+    };
+    for(auto& n:model.view.root.children)if(shown(n)){
+        string title=heading(heading,n);
+        if(title.empty())title="白板卡片 "+std::to_string(n.id);
+        scene.push_back({{Kind::Board,n.id,n.generation},n.bounds,std::move(title)});
+    }
+#ifdef AIOS_WEB_CARDS
+    if(cardsHost&&!checks)cardsHost->collect(scene,false);
 #endif
+#ifdef AIOS_ORBIT
+    if(appHost&&!checks){
+        const auto areas=appHost->areas();
+        windows.status[unsigned(App::Orbit)]=appHost->compact()?Status::Idle:Status::Running;
+        scene.push_back({{Kind::Orbit,0,cp::Id(appHost->compact()?2:1)},
+            areas.empty()?cp::Box{}:areas.front(),"Orbit",App::Orbit,areas.empty(),
+            appHost->compact(),false,appHost->full()});
+    }
+#endif
+#ifdef AIOS_WEB_CARDS
+    if(cardsHost&&!checks)cardsHost->collect(scene,true);
+#endif
+    if(desktop&&windows.external)windows.external->collect(scene,windows.status);
+    if(prefs.visible()&&!checks)
+        scene.push_back({{Kind::Settings,0,prefs.generation},prefs.box,"设置"});
+    if(drag.owner){
+        auto i=std::find_if(scene.begin(),scene.end(),[&](auto& w){return w.key.kind==Kind::Board&&w.key.id==drag.owner;});
+        if(i!=scene.end())std::rotate(i,i+1,scene.end());
+    }
+    const auto& layers=desktop?windows.compose(scene):scene;
+    auto adapted=[&](cp::Id id){
+        const auto& roots=model.adaptedRoots;
+        return std::find(roots.begin(),roots.end(),id)!=roots.end();
+    };
     if(motion){
-        std::vector<canvas::BoardMotion::Item> stack;
-        for(const auto& n:model.view.root.children)if(shown(n)){
-            const auto& roots=model.adaptedRoots;
-            const bool adapted=std::find(roots.begin(),roots.end(),n.id)!=roots.end();
-            stack.push_back({{n.id,n.generation},n.bounds,physical(n.bounds),px(adapted?2:3)});
+        std::vector<Motion::Item> stack;
+        for(const auto& w:layers)if(!w.minimized&&!w.popup){
+            auto k=w.key;
+            Motion::Key id{0,~cp::Id(0)};
+            int radius=px(1.6);
+            if(k.kind==Kind::Board){id={k.id,k.generation};radius=px(adapted(k.id)?2:3);}
+            if(k.kind==Kind::Orbit){id.second=k.generation;radius=px(2);}
+            if(k.kind==Kind::Web)id.second=3+k.generation*64+k.id;
+            if(k.kind==Kind::Linux)id.second=(cp::Id(1)<<62)+k.id;
+            stack.push_back({id,w.box,physical(w.box),radius});
         }
-#ifdef AIOS_WEB_CARDS
-        if(cardsHost&&!checks)cardsHost->appendMotion(*this,stack);
-#endif
-#ifdef AIOS_ORBIT
-        const auto areas=appHost&&!checks ? appHost->areas() : std::vector<cp::Box>{};
-        if(!areas.empty()){
-            surfaceVisible=true;
-            const auto b=areas.front();
-            stack.push_back({{0,appHost->compact()?2u:1u},b,physical(b),px(2)});
-        }
-#endif
-#ifdef AIOS_WEB_CARDS
-        if(cardsHost&&!checks)cardsHost->appendMotion(*this,stack,true);
-#endif
-        if(prefs.visible())stack.push_back({{0,~cp::Id(0)},prefs.box,physical(prefs.box),px(1.6)});
         motion->begin(*this,stack,unit,stamp,panel==Panel::None&&!prefs.state.values[aios::settings::Reduce]);
     }
-    for(auto& n:model.view.root.children){
-        if(cloud&&!drag.owner&&panel==Panel::None&&n.visible&&!n.internal){
-            observing=&draftFrame.views[n.id];
-            observing->id=ai::ViewIdentity::from(n);
-            observing->clear=true;
-        }
-        if(n.id==drag.owner)active=&n;
-        else if(motion&&shown(n))motion->paint(*this,[&]{element(n,n.id);});
-        else element(n,n.id);
-        observing=nullptr;
-    }
-    if(active){
-        element(*active,active->id,drag.target.x-active->bounds.x,drag.target.y-active->bounds.y);
-        const int radius=std::max(2,px(.84));
-        box({target.x-radius,target.y-radius,2*radius,2*radius},white,radius);
-        const int inner=std::max(1,px(.54));
-        box({target.x-inner,target.y-inner,2*inner,2*inner},blue,inner);
-    }
-#ifdef AIOS_WEB_CARDS
-    if(cardsHost&&!checks)cardsHost->draw(*this,motion);
-#endif
+    for(auto& w:layers){
+        const auto k=w.key;
+        auto paint=[&](){
+            const auto first=hits.size();
+            if(k.kind==Kind::Board){
+                const auto* node=model.view.get(k.id);
+                if(!node)return;
+                auto& n=*node;
+                if(cloud&&!drag.owner&&panel==Panel::None&&!n.internal){
+                    observing=&draftFrame.views[n.id];
+                    observing->id=ai::ViewIdentity::from(n);
+                    observing->clear=true;
+                }
+                if(n.id==drag.owner){
+                    element(n,n.id,drag.target.x-n.bounds.x,drag.target.y-n.bounds.y);
+                    const int radius=std::max(2,px(.84));
+                    box({target.x-radius,target.y-radius,2*radius,2*radius},white,radius);
+                    const int inner=std::max(1,px(.54));
+                    box({target.x-inner,target.y-inner,2*inner,2*inner},blue,inner);
+                }else element(n,n.id);
+                observing=nullptr;
+            }
 #ifdef AIOS_ORBIT
-    if(surfaceVisible)motion->paint(*this,[&]{appHost->draw(*this);});
-    else if(appHost&&!checks)appHost->draw(*this);
+            else if(k.kind==Kind::Orbit)appHost->draw(*this);
 #endif
 #ifdef AIOS_WEB_CARDS
-    if(cardsHost&&!checks)cardsHost->draw(*this,motion,true);
+            else if(k.kind==Kind::Web)cardsHost->drawWindow(*this,int(k.id));
 #endif
-    if(prefs.visible()&&!checks){
-        if(motion)motion->paint(*this,[&]{paintPreferences();});
-        else paintPreferences();
+            else if(k.kind==Kind::Settings)paintPreferences();
+            else if(k.kind==Kind::Linux&&windows.external&&!w.minimized)windows.external->paint(*this,k);
+            for(auto i=first;i<hits.size();++i)hits[i].window=k;
+        };
+        if(motion&&!w.minimized&&!w.popup)motion->paint(*this,paint);
+        else paint();
     }
     if(motion)motion->end(*this);
     controls();
+    if(desktop){
+        if(typing||reading||panel!=Panel::None)dock.fold();
+        else dock.draw(*this,windows,layers);
+    }
     if(cloud)cloudControls();
     overlay();
     if(!hostCursor&&mx>=0&&my>=0) {

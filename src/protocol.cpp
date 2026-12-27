@@ -508,6 +508,43 @@ Receipt Runtime::apply(const Request& req, Id nowMs) {
     return commit(req,{},nowMs,nullptr);
 }
 
+std::vector<Id> Runtime::restore(std::vector<Node> roots) {
+    if(scene_.revision||high_||busy_||!scene_.root.children.empty()||
+       roots.size()>catalog_.maxNodes)return {};
+    std::vector<Id> ids(roots.size());
+    // A style edit cannot promote private body text into a public title
+    // through a restart. Never accept IDs, frame proofs or action receipts.
+    auto read=[&](auto& self, Node& n, Id& next, unsigned depth)->bool{
+        if(depth>catalog_.maxDepth||!next||n.id||n.generation||n.contentRevision||
+           !same(n.bounds,{})||(depth>1&&n.pinned))return false;
+        n.id=next++;
+        n.generation=n.contentRevision=1;
+        n.publicTitle=n.publicTitle&&n.type=="text"&&!n.internal&&n.prefab.empty()&&
+                      n.data.empty()&&!n.bindings.count("text");
+        for(auto& c:n.children)if(!self(self,c,next,depth+1))return false;
+        return true;
+    };
+    Node candidate=scene_.root;
+    for(size_t i=0;i<roots.size();++i){
+        auto& root=roots[i];
+        Id next=next_;
+        Scope scope;
+        if(!read(read,root,next,1)||(catalog_.composition&&!linked(root,scope)))continue;
+        candidate.children.push_back(std::move(root));
+        if(!Validation{catalog_}.tree(candidate).empty()||!layout(candidate,catalog_.area)){
+            candidate.children.pop_back();
+            continue;
+        }
+        ids[i]=candidate.children.back().id;
+        next_=next;
+    }
+    if(!candidate.children.empty()&&layout(candidate,catalog_.area)){
+        scene_.root=std::move(candidate);
+        ++scene_.revision;
+    }
+    return ids;
+}
+
 bool Runtime::markManual(Id root) {
     for(const auto& n:scene_.root.children)if(n.id==root){
         manual_.insert(root);

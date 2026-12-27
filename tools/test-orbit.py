@@ -105,6 +105,7 @@ def collapsed(frame):
 
 def submit_launcher(monitor, transcript, start, address, *, click=False):
     # Restoring the strip and typing are local. Neither may start a WebView.
+    monitor.key("f2")
     monitor.key("f1")
     monitor.click(130, 120)
     type_address(monitor, address)
@@ -152,6 +153,7 @@ def exercise(vm, monitor, *, first_page_timeout=25):
     canvas.expect(vm, b"Protocol ready 1280x800 uid=1000", timeout=60)
     canvas.expect(vm, b"AIOS > ")
     canvas.expect(vm, b"Orbit WPE started mode=C", timeout=60)
+    monitor.key("f1")
     vm.stdin.write(b"ai status\n")
     canvas.expect(vm, b"cloud=off key=missing")
     capture("01-blank", lambda data: crop(data,(396,472,176,40)).count(bytes.fromhex("295de6")) > 3000)

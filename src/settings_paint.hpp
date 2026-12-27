@@ -25,7 +25,8 @@ void UI::openPreferences(std::vector<aios::settings::Item> rows,bool full){
     for(const auto& n:model.view.root.children)
         if(n.visible&&!n.internal)occupied.push_back(n.bounds);
     const auto area=model.runtime.discover().area;
-    occupied.push_back({area.w/2-3,area.h-8,6,6});
+    occupied.push_back(work::prompt(area.w,area.h));
+    if(dock.enabled)occupied.push_back(work::launcher(area.w,area.h));
     const int width=full?44:rows.size()==1&&s::catalog[rows.front()].editable?30:39;
     const int height=full?54:int(rows.size())*7+2;
     auto next=work::place(width,height,work::usable(area),occupied);

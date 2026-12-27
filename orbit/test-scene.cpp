@@ -274,10 +274,9 @@ void valid() {
     assert(rect(Part::Back).x == 8 && rect(Part::Forward).y == 28);
     assert(rect(Part::Stop).x == 155 && rect(Part::Stop).y == 95);
     assert(!placeControls(plan,1280,800,false)[Part::Page].w);
-    // No compulsory toolbar, action pair, Back or Go. Touching the orb's
-    // bounding box is allowed, and the page may extend underneath it.
+    // Touching a shell hit box is allowed, and the page may extend underneath it.
     auto button = nodes[5];
-    button["x"] = 72;
+    button["x"] = 64;
     accept(Json::array({button,nodes[1],nodes[4]}));
     assert(rect(Part::Reload).w && !rect(Part::Go).w && !rect(Part::Stop).w);
     button["x"] = 83;
@@ -319,7 +318,8 @@ void invalid() {
     change(1,"w",71);
     change(1,"h",47);
     change(4,"w",29);
-    change(5,"x",73);  // One VU of the orb's hit box.
+    change(5,"x",65);  // One VU of the Dock launcher's hit box.
+    change(5,"x",76);  // One VU of the orb's hit box.
     change(6,"x",156);
     change(6,"y",96);
     change(2,"x",9);   // Flush against the window, missing the gap.

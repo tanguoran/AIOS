@@ -4,7 +4,6 @@ import hashlib
 import io
 from pathlib import Path
 import shlex
-import subprocess
 import tarfile
 import tempfile
 
@@ -106,9 +105,9 @@ def make_tar(arch, dest):
     print("WEB TAR", arch, len(files), "entries,", dest.stat().st_size // 1048576, "MiB", flush=True)
 
 
-def helper(arch, tmp, action, populate):
+def helper(arch, tmp, action, populate, *, qcow=False):
     root, init = image.base(arch, tmp, seed=True)
-    # Only a brand new zero-filled file in tmp is ever attached for writing.
+    # Only a newly created image in tmp is ever attached for writing.
     init += """mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 /bin/busybox --install -s /bin
@@ -124,18 +123,18 @@ poweroff -f
     root.add("init", init, 0o100755)
     root.write(tmp / "helper.gz")
     arm = arch == "aarch64"
+    fmt = "qcow2" if qcow else "raw"
     cmd = [(image.QEMU / f"qemu-system-{arch}.exe").resolve(), "-L", (image.QEMU / "share").resolve(),
            "-nodefaults", "-display", "none", "-nic", "none", "-serial", "stdio", "-no-reboot",
            "-machine", ("virt" if arm else "q35") + ",accel=tcg", "-cpu", "cortex-a72" if arm else "max",
            "-m", "1024", "-smp", "2", "-kernel", "Image", "-initrd", "helper.gz",
-           "-drive", "if=none,id=web,format=raw,file=web.img", "-device", "virtio-blk-pci,drive=web",
+           "-drive", f"if=none,id=web,format={fmt},file=web.img", "-device", "virtio-blk-pci,drive=web",
            "-append", "console=" + ("ttyAMA0" if arm else "ttyS0") + " rdinit=/init panic=1 loglevel=5"]
     if populate:
         cmd += ["-drive", "if=none,id=archive,format=raw,readonly=on,file=payload.tar",
                 "-device", "virtio-blk-pci,drive=archive"]
-    log = tmp.parent / ("web-assemble.log" if populate else "web-format.log")
-    with log.open("wb") as stream:
-        proc = subprocess.run(cmd, cwd=tmp, stdout=stream, stderr=subprocess.STDOUT, timeout=480)
+    log = (tmp if qcow else tmp.parent) / ("web-assemble.log" if populate else "web-format.log")
+    proc = image.boot_helper(arch, cmd, tmp, log, timeout=480)
     if proc.returncode or b"ORBIT_DISK_OK" not in log.read_bytes():
         raise RuntimeError(f"Orbit partition creation failed, see {log}")
 

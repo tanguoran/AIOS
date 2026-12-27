@@ -15,7 +15,7 @@ INTERPRETERS = {
 }
 
 
-def verify_web(arch, data):
+def verify_dynamic(arch, data, required):
     """Require a Linux PIE with runtime sonames, never paths into the host cache."""
     if (data[:6] != b"\x7fELF\x02\x01" or
             struct.unpack_from("<HH", data, 16) != (3, MACHINES[arch])):
@@ -34,16 +34,20 @@ def verify_web(arch, data):
         raise ValueError(f"Unexpected ELF interpreter for {arch}")
     dynamic = list(struct.iter_unpack("<QQ", segment(2)))
     if any(tag in (15, 29) for tag, _ in dynamic):
-        raise ValueError("web-runtime must use the guest's library search path")
+        raise ValueError("Dynamic guest program must use the guest's library search path")
     addr = dict(dynamic)[5]  # DT_STRTAB holds a virtual address.
     offset = next(h[2] + addr - h[3] for h in headers
                   if h[0] == 1 and h[3] <= addr < h[3] + h[5])
     needed = [data[offset+s:].split(b"\0", 1)[0].decode("ascii")
               for tag, s in dynamic if tag == 1]
-    if ("libc.so.6" not in needed or not any(n.startswith("libWPEWebKit-2.0.so.") for n in needed)
+    if ("libc.so.6" not in needed or not any(n.startswith(required) for n in needed)
             or any("/" in n or "\\" in n for n in needed)):
-        raise ValueError(f"Unexpected web-runtime dependencies: {needed}")
+        raise ValueError(f"Unexpected dynamic guest dependencies: {needed}")
     return needed
+
+
+def verify_web(arch, data):
+    return verify_dynamic(arch, data, "libWPEWebKit-2.0.so.")
 
 
 def compile_wpe(arch, name, sources, *, fixtures=False):

@@ -1,6 +1,7 @@
 // Runs from init in the dedicated Orbit guest only.
 #include "playback.hpp"
 #include <cerrno>
+#include "../src/linux_wire.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -382,7 +383,11 @@ int main() {
     std::fprintf(stderr,"Orbit boot mode=%s\n",profile.c_str());
     pid_t host=getpid(),pid=fork();
     check(pid,"supervisor fork");
-    if(!pid)supervise(host,profile.c_str());
+    if(!pid){
+        if(getenv("AIOS_LINUX"))
+            for(int i=0;i<GUI_COUNT;++i)close(GUI_FIRST+i);
+        supervise(host,profile.c_str());
+    }
     // The scene changes composition only. The web service still runs as WA.
     if(scene)check(setenv("AIOS_ORBIT_SCENE","1",1),"orbit scene");
     execl("/usr/bin/aios-protocol","aios-protocol",nullptr);

@@ -26,7 +26,7 @@
 
 ## 进展及下一步
 
-[v0.0.7 计划](web-cards.md)已在 Windows 双架构临时机验证 [P0 统一显示与十卡白板](learning/42-surface-cards.md)和 [P1 动态卡片与首批绑定](learning/43-ai-web-cards.md)。日常 AI 入口可创建、检查、编辑和批量安排卡片。`.\AIOS.cmd run-cards` 仍只运行 P0 固定文档。下一步做 [Orbit 控件与网页分离](orbit.md#混合卡片验证)，Linux 原生窗口兼容单独验收。
+[v0.0.7 计划](web-cards.md)已在 Windows 双架构临时机验证 [P0 统一显示与十卡白板](learning/42-surface-cards.md)和 [P1 动态卡片与首批绑定](learning/43-ai-web-cards.md)。日常 AI 入口可创建、检查、编辑和批量安排卡片。`.\AIOS.cmd run-cards` 仍只运行 P0 固定文档。下一步做 [Orbit 控件与网页分离](orbit.md#混合卡片验证)。[底部程序坞](dock.md)和统一窗口管理已进入开发镜像。[原版微信和 GTK](learning/50-linux-apps.md)已在两种 Windows QEMU 实验来宾里通过 Wayland 运行。[联网版](learning/51-linux-online.md)为微信单独提供网络和持久资料盘。Linux 程序无需适配 AI 框架。真实账户和桌面服务另行验收。
 
 | 范围 | 有证据的进展 | 仍需验证 |
 | --- | --- | --- |

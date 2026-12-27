@@ -1,6 +1,9 @@
 #include "display.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <pthread.h>
+#include <sys/eventfd.h>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -19,6 +22,7 @@ namespace {
 
 constexpr int maxDevices = 16;
 constexpr int batch = 32;
+constexpr int maxWake = 32;
 constexpr int scanIntervalMs = 750;
 
 int64_t nowMs() {
@@ -59,6 +63,7 @@ struct Device {
     bool moved = false;
     bool down = false;
     bool pressed = false;
+    bool secondary = false, secondaryDown = false;
     bool dropped = false;
     int64_t dx = 0, dy = 0, wheel = 0;
     input_event queued[batch]{};
@@ -99,7 +104,28 @@ struct Display::State {
     Input pending[batch * 3 + maxDevices]; // also allow disconnect/cancel events
     int head = 0, tail = 0;
 
+    // evdev queues can overflow while the compositor copies a large frame.
+    // The worker owns all devices and pending[]. Only the UI reads incoming[].
+    // A bounded pipe preserves input order across devices without taking a
+    // rendering lock. Writes fit PIPE_BUF and always contain whole records.
+    int inputPipe[2]{-1,-1},stop=-1;
+    pthread_t worker{};
+    std::atomic<bool> ending{false};
+    bool buffered=false,overflowReported=false;
+    Input incoming[512]{};
+    int front=0,end=0;
+    bool readInput(Input&,int,const int*,int);
+    bool receive(Input&,int,const int*,int);
+    void pump();
+
     ~State() {
+        if(buffered){
+            ending.store(true);
+            eventfd_write(stop,1);
+            pthread_join(worker,nullptr);
+        }
+        if(stop>=0)close(stop);
+        for(int fd:inputPipe)if(fd>=0)close(fd);
         for (auto& d : devices)
             if (d.fd >= 0) close(d.fd);
         if (fb >= 0) close(fb);
@@ -228,6 +254,10 @@ void Display::State::scan() {
 
 void Display::State::process(Device& d, const input_event& raw) {
     if (raw.type == EV_SYN && raw.code == SYN_DROPPED) {
+        if(!overflowReported){
+            std::fputs("canvas: evdev overrun, resynchronizing input\n",stderr);
+            overflowReported=true;
+        }
         d.dropped = true;
         d.dx = d.dy = d.wheel = 0;
 #ifdef AIOS_ORBIT
@@ -242,6 +272,7 @@ void Display::State::process(Device& d, const input_event& raw) {
         d.moved = d.absolute;
         unsigned char keys[(KEY_CNT + 7) / 8]{};
         ioctl(d.fd, static_cast<int>(EVIOCGKEY(sizeof(keys))), keys);
+        d.secondaryDown = d.secondary = (keys[BTN_RIGHT / 8] & (1u << (BTN_RIGHT % 8))) != 0;
         d.pressed = (keys[BTN_LEFT / 8] & (1u << (BTN_LEFT % 8))) ||
                     (keys[BTN_TOUCH / 8] & (1u << (BTN_TOUCH % 8)));
 #ifdef AIOS_ORBIT
@@ -264,6 +295,8 @@ void Display::State::process(Device& d, const input_event& raw) {
     } else if (raw.type == EV_KEY) {
         if (raw.code == BTN_LEFT || raw.code == BTN_TOUCH) {
             d.pressed = raw.value != 0;
+        } else if (raw.code == BTN_RIGHT) {
+            d.secondary = raw.value != 0;
 #ifdef AIOS_ORBIT
         } else if (raw.code < BTN_MISC && raw.value >= 0 && raw.value <= 2) {
             emit(raw.value == 0 ? Input::KeyUp : raw.value == 2 ? Input::KeyRepeat : Input::Key, raw.code);
@@ -289,6 +322,8 @@ void Display::State::process(Device& d, const input_event& raw) {
             emit(Input::Move);
         }
         if (d.pressed != d.down) emit(d.pressed ? Input::Down : Input::Up);
+        if (d.secondary != d.secondaryDown) emit(d.secondary ? Input::RightDown : Input::RightUp);
+        d.secondaryDown = d.secondary;
         if (d.wheel) emit(Input::Wheel, int(std::clamp<int64_t>(d.wheel, -32767, 32767)));
         d.down = d.pressed;
         d.dx = d.dy = d.wheel = 0;
@@ -363,37 +398,98 @@ bool Display::present(const uint32_t* pixels) {
     return !failed;
 }
 
+bool Display::bufferInput() {
+    if(!state_)return false;
+    auto& s=*state_;
+    if(s.buffered)return true;
+    if(s.stop>=0||pipe2(s.inputPipe,O_CLOEXEC|O_NONBLOCK)!=0)return false;
+    s.stop=eventfd(0,EFD_CLOEXEC|EFD_NONBLOCK);
+    if(s.stop<0)return false;
+    if(pthread_create(&s.worker,nullptr,[](void* raw)->void* {
+        static_cast<State*>(raw)->pump();
+        return nullptr;
+    },&s)!=0)return false;
+    s.buffered=true;
+    return true;
+}
+
+void Display::State::pump(){
+    static_assert(sizeof pending<=4096);
+    while(!ending.load()){
+        Input ev;
+        if(!readInput(ev,-1,&stop,1))continue;
+        const auto first=head-1;
+        const auto bytes=(tail-first)*sizeof(Input);
+        while(!ending.load()){
+            const auto n=write(inputPipe[1],pending+first,bytes);
+            if(n==ssize_t(bytes))break;
+            if(n<0&&errno==EINTR)continue;
+            if(n<0&&errno==EAGAIN){
+                pollfd fds[]={{inputPipe[1],POLLOUT,0},{stop,POLLIN,0}};
+                poll(fds,2,-1);
+                continue;
+            }
+            std::fputs("canvas: input channel failed\n",stderr);
+            return;
+        }
+        head=tail;
+    }
+}
+
 bool Display::peek(Input& ev) const {
-    if (!state_ || state_->head == state_->tail) return false;
-    ev = state_->pending[state_->head];
+    if(!state_)return false;
+    auto& s=*state_;
+    if(s.buffered){
+        if(s.front==s.end)return false;
+        ev=s.incoming[s.front];
+    }else{
+        if(s.head==s.tail)return false;
+        ev=s.pending[s.head];
+    }
     return true;
 }
 
 void Display::coalesceMoves(Input& move) {
-    if (!state_ || move.type != Input::Move) return;
-    State& s = *state_;
-    while (s.head < s.tail && s.pending[s.head].type == Input::Move)
-        move = s.pending[s.head++];
+    if(!state_||move.type!=Input::Move)return;
+    auto& s=*state_;
+    Input nextMove;
+    while(peek(nextMove)&&nextMove.type==Input::Move){
+        move=nextMove;
+        if(s.buffered)++s.front;
+        else ++s.head;
+    }
 }
 
 bool Display::next(Input& ev, int timeoutMs) {
-#ifdef AIOS_ORBIT
-    return next(ev, timeoutMs, -1);
+    return state_&&state_->receive(ev,timeoutMs,nullptr,0);
 }
-
+#ifdef AIOS_ORBIT
 bool Display::next(Input& ev, int timeoutMs, int wakeFd) {
     return next(ev,timeoutMs,&wakeFd,wakeFd>=0 ? 1 : 0);
 }
-
-bool Display::next(Input& ev, int timeoutMs, const int* wakeFds, int count) {
-    constexpr int maxWake=32;
-    if (count<0 || count>maxWake || (count && !wakeFds)) return false;
-#else
-    constexpr int maxWake=0, count=0;
-    constexpr const int* wakeFds=nullptr;
+bool Display::next(Input& ev,int timeoutMs,const int* wakeFds,int count) {
+    return state_&&state_->receive(ev,timeoutMs,wakeFds,count);
+}
 #endif
-    if (!state_) return false;
-    State& s = *state_;
+
+bool Display::State::receive(Input& ev,int timeoutMs,const int* wakeFds,int count) {
+    if(count<0||count>maxWake||(count&&!wakeFds))return false;
+    if(!buffered)return readInput(ev,timeoutMs,wakeFds,count);
+    if(front==end){
+        pollfd fds[1+maxWake]={{inputPipe[0],POLLIN,0}};
+        for(int i=0;i<count;++i)fds[1+i]={wakeFds[i],POLLIN,0};
+        if(poll(fds,count+1,timeoutMs)<=0||!(fds[0].revents&POLLIN))return false;
+        auto n=read(inputPipe[0],incoming,sizeof incoming);
+        if(n<=0||n%sizeof(Input))return false;
+        front=0;
+        end=int(size_t(n)/sizeof(Input));
+    }
+    ev=incoming[front++];
+    return true;
+}
+
+bool Display::State::readInput(Input& ev,int timeoutMs,const int* wakeFds,int count) {
+    auto& s=*this;
     const int64_t deadline = nowMs() + timeoutMs;
     while (s.head == s.tail) {
         s.head = s.tail = 0;

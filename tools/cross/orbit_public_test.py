@@ -94,7 +94,9 @@ def visit(serial, monitor, action, site, previous, before, *, launcher_start=Non
 
 def manual(serial, monitor):
     serial.wait("Orbit WPE started mode=W")
-    serial.command("ai orbit status", "Orbit mode=W private=1")
+    status = serial.command("ai orbit status", "AIOS > ")
+    if b"Orbit mode=W private=1" not in status or b"window=collapsed bounds=0,6,42,6" not in status:
+        raise RuntimeError("Expected the empty upper-left Orbit address strip on startup")
     monitor.move(1080, 520)
     monitor.key("f1")
     time.sleep(.8)
@@ -140,7 +142,8 @@ def default_controls(serial, mode):
         if b"service=1" in status:
             break
         time.sleep(.25)
-    required = (f"mode={mode[-1]} layout=daily".encode(), b"public=1", b"service=1", b"bound=1", b"displayed=1",
+    required = (f"mode={mode[-1]} layout=daily".encode(), b"public=1", b"service=1", b"bound=1", b"displayed=0",
+                b"window=collapsed", b"bounds=0,6,42,6",
                 b"actions=0", b"document=0", b"shown_document=0", b"content=0", b"error=none")
     if not all(token in status for token in required):
         raise RuntimeError(f"Expected ready public Orbit {mode} controls")

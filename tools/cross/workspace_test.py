@@ -16,7 +16,7 @@ def check(arch, mode, resolution, scene=False, pictures=False):
     unit = min(width / 160, height / 100)
     w, h = int(width / unit + .5), int(height / unit + .5)
     location = Path("build/logs") / f"workspace-{arch}-{mode}-{width}x{height}"
-    with guest(arch, mode, scene=scene, resolution=resolution, logs=location, host_cursor=True) as (_, m, serial):
+    with guest(arch, mode, expand=True, scene=scene, resolution=resolution, logs=location, host_cursor=True) as (_, m, serial):
         def shot(name):
             if pictures:
                 m.execute("screendump", filename=str(location.resolve() / (name + ".png")), format="png")

@@ -27,14 +27,15 @@ def lock_path(arch):
     return HERE / f"orbit-{ARCHES[arch]}.lock"
 
 
-def records(arch):
-    for line in lock_path(arch).read_text(encoding="ascii").splitlines():
+def records(arch, source=None):
+    source = source or lock_path(arch)
+    for line in source.read_text(encoding="ascii").splitlines():
         role, sha, url = line.split()
         path = url.removeprefix(DEBIAN)
         if (role not in ("r", "d", "rd", "m", "t") or not re.fullmatch("[0-9a-f]{64}", sha)
                 or not url.startswith(DEBIAN) or not path.startswith("pool/main/")
                 or not path.endswith((f"_{ARCHES[arch]}.deb", "_all.deb"))):
-            raise ValueError(f"Invalid line in {lock_path(arch)}")
+            raise ValueError(f"Invalid line in {source}")
         yield role, sha, url
 
 

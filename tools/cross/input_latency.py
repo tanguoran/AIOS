@@ -119,7 +119,7 @@ def test(arch, tcg):
     for mode in ("A", "C"):
         resources = vm.saved_resources(orbit=True)
         tag = f"latency-{arch}-{mode}" + ("-tcg" if tcg else "")
-        with guest(arch, mode, resolution=(1920, 1080), logs=Path("build/logs") / tag,
+        with guest(arch, mode, expand=True, resolution=(1920, 1080), logs=Path("build/logs") / tag,
                    resources=resources, accelerate=not tcg, host_cursor=True) as (_, monitor, serial):
             if mode == "C":
                 serial.wait("Orbit WPE started mode=C")

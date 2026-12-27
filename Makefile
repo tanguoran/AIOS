@@ -105,7 +105,7 @@ test-capability-guide:
 	@python3 -B tools/check-capabilities.py --check
 	@python3 -B tools/test-capability-guide.py
 
-test-host: test-capability-guide test-protocol-cli test-ai test-planning test-mcp test-web-card
+test-host: test-window-manager test-capability-guide test-protocol-cli test-ai test-planning test-mcp test-web-card
 	@python3 -B tools/test-utm-text.py
 	@$(MAKE) -C src test OUT="$(CURDIR)/out/host"
 
@@ -208,6 +208,12 @@ test-live: out/images/.built
 
 connect:
 	@python3 tools/utm-connect.py
+
+.PHONY: test-window-manager
+test-window-manager:
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) tools/test-window-manager.cpp -o out/host/test-window-manager
+	@out/host/test-window-manager
 
 .PHONY: test-protocol-cli test-protocol test-render test-board-controls test-board-motion
 test-board-motion:

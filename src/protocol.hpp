@@ -99,6 +99,9 @@ public:
     Snapshot inspect() const {return scene_;}
     Id revision() const {return scene_.revision;}
     Receipt apply(const Request& request, Id nowMs=0);
+    // Local cold start only. Rebuild handles and validate independent roots
+    // against the current catalog. Zero entries were not installed.
+    std::vector<Id> restore(std::vector<Node> roots);
     // Trusted planner only. Neither shifts nor one-shot content grants
     // for manually placed roots are fields in the model's request.
     Receipt applyLayout(const Request& request,const std::vector<Shift>& shifts,

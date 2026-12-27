@@ -1,4 +1,6 @@
 #include "personal_store.hpp"
+#include "desktop_format.hpp"
+#include <charconv>
 #include "personal_data.hpp"
 #include "system_settings.hpp"
 #ifdef __linux__
@@ -41,6 +43,12 @@ ALTER TABLE properties ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 1 CHECK(ordin
 UPDATE properties SET ordinal=rowid;
 )SQL";
 constexpr const char schema[]=R"SQL(
+CREATE TABLE IF NOT EXISTS dock_preferences(owner INTEGER PRIMARY KEY,content TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS desktop(
+ owner INTEGER NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('native','web')),
+ content TEXT NOT NULL,
+ PRIMARY KEY(owner,scope)
+) STRICT;
 CREATE TABLE IF NOT EXISTS objects(
  owner INTEGER NOT NULL, oid TEXT NOT NULL, title TEXT NOT NULL,
  revision INTEGER NOT NULL CHECK(revision>0), touched INTEGER NOT NULL,
@@ -366,6 +374,7 @@ PersonalStore::PersonalStore(const string& directory,Store* legacy):legacy_(lega
 PersonalStore::~PersonalStore(){shutdown();}
 
 void PersonalStore::shutdown(){
+    desktopWrite_={};
     staging_=false;
     batch_.clear();
     challenge_.clear();
@@ -411,6 +420,73 @@ void probeNetwork(settings::Snapshot& out){
 #endif
 }
 }
+// One compositor owns both slots. Stage only in memory, never expose a
+// partial generation or leave a SQL transaction open across IPC requests.
+string PersonalStore::desktop(uid_t uid,std::string_view request){
+    if(!db_||request.size()>maxRequest)return "unavailable";
+    auto word=[&](){
+        auto n=request.find(' ');
+        auto token=request.substr(0,n);
+        request.remove_prefix(n==request.npos?request.size():n+1);
+        return token;
+    };
+    auto number=[&](size_t& out){
+        auto token=word();
+        if(token.empty()||token.size()>8)return false;
+        auto end=token.data()+token.size();
+        auto r=std::from_chars(token.data(),end,out);
+        return r.ec==std::errc{}&&r.ptr==end&&out<=desktop::limit;
+    };
+    auto op=word();
+    string scope(word());
+    size_t offset=0,total=0;
+    if(!number(offset))return "invalid";
+    if(scope=="dock"){
+        if(offset)return "invalid";
+        if(op=="read"&&request.empty()){
+            Statement q(db_,"SELECT content FROM dock_preferences WHERE owner=?1");
+            auto state=q.put(1,uid).step();
+            if(state==SQLITE_DONE)return "empty";
+            if(state!=SQLITE_ROW)return "unavailable";
+            auto bytes=q.text(0);
+            if(bytes.size()>512||!desktop::dockValid(desktop::decode(bytes,false)))return "invalid";
+            return "done "+bytes;
+        }
+        if(op!="write"||!number(total)||total>512||total!=request.size()||
+           !desktop::dockValid(desktop::decode(request,false)))return "invalid";
+        Statement q(db_,"INSERT INTO dock_preferences(owner,content) VALUES(?1,?2) "
+                        "ON CONFLICT(owner) DO UPDATE SET content=excluded.content");
+        return q.put(1,uid).put(2,string(request)).done()?"saved":"unavailable";
+    }
+    if(scope!="web"&&scope!="native")return "invalid";
+    if(op=="read"){
+        if(!request.empty())return "invalid";
+        Statement q(db_,"SELECT length(CAST(content AS BLOB)),substr(CAST(content AS BLOB),?3,?4) "
+                        "FROM desktop WHERE owner=?1 AND scope=?2");
+        auto status=q.object(uid,scope).put(3,offset+1).put(4,desktop::chunk).step();
+        if(status==SQLITE_DONE&&!offset)return "empty";
+        if(status!=SQLITE_ROW||q.num(0)<=0||q.num(0)>int64_t(desktop::limit)||
+           offset>=size_t(q.num(0)))return "unavailable";
+        string page=q.text(1);
+        if(page.find_first_of("\r\n")!=string::npos)return "unavailable";
+        return (offset+page.size()<size_t(q.num(0))?"more ":"done ")+page;
+    }
+    if(op!="write"||!number(total)||offset>=total||
+       request.size()!=std::min(desktop::chunk,total-offset))return "invalid";
+    auto& upload=desktopWrite_;
+    if(!offset)upload={uid,total,scope,{}};
+    if(upload.owner!=uid||upload.scope!=scope||upload.total!=total||
+       upload.bytes.size()!=offset)return "stale";
+    upload.bytes.append(request);
+    if(upload.bytes.size()<total)return "more";
+    auto bytes=std::move(upload.bytes);
+    upload={};
+    if(desktop::decode(bytes,scope=="web").is_null())return "invalid";
+    Statement put(db_,"INSERT INTO desktop(owner,scope,content) VALUES(?1,?2,?3) "
+                      "ON CONFLICT(owner,scope) DO UPDATE SET content=excluded.content");
+    return put.object(uid,scope).put(3,bytes).done()?"saved":"unavailable";
+}
+
 string PersonalStore::preferences(uid_t uid,std::string_view request){
     const auto args=parse(request);
     const auto op=field(args,"op");

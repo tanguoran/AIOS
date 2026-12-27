@@ -174,7 +174,7 @@ def check(arch, mode):
         image = vm.verify(arch, orbit=True)
         cloud.canvas.ROOTFS = image / "rootfs.cpio.gz"
         initrd = cloud.test_initrd(Path(tmp), fixture.ca)
-        with guest(arch, mode, initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
+        with guest(arch, mode, expand=True, initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
             console = ctx.Console(serial, fixture)
             console.wait(0, b"AIOS: eth0 ready ip=", cloud.PROMPT, timeout=40)
             run = console.command

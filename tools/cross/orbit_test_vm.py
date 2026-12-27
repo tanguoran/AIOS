@@ -55,7 +55,8 @@ class Serial:
 @contextmanager
 def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
           logs=None, resolution=vm.DEFAULT_RESOLUTION, accelerate=False, resources=None,
-          host_cursor=False, staged=False, scratch=None):
+          host_cursor=False, staged=False, scratch=None, expand=False, linux_image=None,
+          linux_online=False):
     # None runs the actual base image, without a WPE volume or app process.
     root = vm.verify(arch, orbit=mode is not None)
     tag = f"orbit-{arch}-{mode}" + ("-scene" if scene else "") if mode else f"base-{arch}"
@@ -78,6 +79,19 @@ def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
                           resolution=resolution, test_port=listener.getsockname()[1], root=root,
                           accelerate=accelerate, cpus=resources[0] if resources else None,
                           memory_mib=resources[1] if resources else None)
+        if linux_online:
+            if linux_image is None or initrd is None or mode != "WA":
+                raise ValueError("Use a dedicated WA Linux initramfs for networked tests")
+            from linux_guest import attach_online
+            import wechat_profile
+            profile = disk.with_suffix(".test.qcow2")
+            wechat_profile.provision(profile)
+            attach_online(args, linux_image, profile)
+        elif linux_image is not None:
+            from linux_guest import attach
+            if mode != "A" or initrd is None:
+                raise ValueError("Use a dedicated offline Linux initramfs")
+            attach(args, linux_image)
         if staged:
             args[-1] += " aios.canvas_policy=staged"
         if host_cursor:
@@ -97,6 +111,15 @@ def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
                     serial = Serial(process, path)
                     serial.wait("AIOS > ")
                     serial.wait(f"Protocol ready {vm.size_text(resolution)} uid=1000", timeout=150)
+                    if expand and mode and not scene:
+                        # Tests that exercise a full browser must open it
+                        # explicitly, through the ordinary user shortcut.
+                        serial.command("ai orbit status", "window=collapsed")
+                        monitor.key("f1")
+                        deadline = time.monotonic() + 20
+                        while b"window=visible" not in serial.command("ai orbit status", "AIOS > "):
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError("F1 failed to expand the address strip")
                     yield process, monitor, serial
                     serial.command("poweroff", "Powering off...")
                     if process.wait(timeout=45) or b"Power down" not in path.read_bytes():

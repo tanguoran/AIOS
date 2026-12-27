@@ -68,7 +68,7 @@ Host::Window Host::window() const {
         written.compact != launcher.has_value() || written.maximized != maximized ||
         written.reopen != canReopen || !sameBox(written.vu, bounds))
         return {"pending"};
-    const auto state = visible ? (launcher ? "collapsed" : "visible") : (canReopen ? "closed" : "hidden");
+    const auto state = visible ? (launcher ? "collapsed" : "visible") : (canReopen || launcher ? "closed" : "hidden");
     return {state, visible ? written.vu : cp::Box{}, maximized && !launcher, bool(launcher), windowEpoch};
 }
 std::vector<std::string> Host::windowActions() const {
@@ -76,7 +76,7 @@ std::vector<std::string> Host::windowActions() const {
     if (capture != Capture::None || state == "pending") return {};
     if (state == "closed") return {"restore"};
     if (state == "hidden") return {"restore", "close"};
-    if (state == "collapsed") return {"move", "minimize", "close"};
+    if (state == "collapsed") return {"move", "minimize", "close", "restore"};
     std::vector<std::string> actions{"close", "minimize", maximized ? "restore" : "maximize"};
     // The experimental external-widget scene owns its page rectangle as
     // part of the control declaration. Its title bar has no drag/resize.
@@ -115,6 +115,8 @@ std::string Host::manageWindow(demo::UI& ui, const std::string& action, cp::Box 
         submitted.clear();
     } else if (action == "minimize" || action == "close") {
         show(false);
+    } else if (action == "restore" && visible && launcher) {
+        if (!expand(ui)) return "unavailable";
     } else if (action == "restore" && !visible) {
         show(true);
         if (!visible) return "unavailable";
@@ -174,6 +176,10 @@ void Host::start(demo::UI& ui) {
 #ifdef AIOS_CARDS
     // The isolated ten-card test starts with the browser in the system bar.
     show(false);
+#else
+    // Keep the external-controls scene independent. On a regular boot the
+    // original blank peer is already starting, so do not queue a restart.
+    if(layoutMode()!='S')collapse(ui,true);
 #endif
 }
 int Host::fd() const {
@@ -210,18 +216,12 @@ bool Host::tick(demo::UI& ui) {
         ui.model.notice="Orbit did not confirm shutdown";
         changed=true;
     }
-    if(launcher&&!submitted.empty()){
-        if((embedded&&!bridgePrepareVisit())||!restart()){
+    const bool requested=takeWindowRequest();
+    if(launcher&&(!submitted.empty()||(requested&&visible&&!canReopen))){
+        if(!expand(ui)){
             submitted.clear();
             ui.model.notice="Orbit could not start";
             launcher.emplace();
-        }else{
-            cancel();
-            launcher.reset();
-            bounds=expanded;
-            configure(ui);
-            show(true);
-            placementChanged=true;
         }
         changed=true;
     }
@@ -289,17 +289,34 @@ void Host::show(bool open) {
     placementChanged |= visible != open;
     visible = open;
     requestFocus = open;
-    if(!launcher){
+    if(!launcher||!canReopen){
         client.visibility(open);
         bridgeVisibility(open);
     }
 }
-void Host::collapse(const demo::UI& ui){
+bool Host::expand(const demo::UI& ui){
+    if(!launcher)return false;
+    const bool cold=canReopen;
+    if(cold&&((layoutMode()&&!bridgePrepareVisit())||!restart()))return false;
+    cancel();
+    launcher.reset();
+    bounds=expanded;
+    configure(ui);
+    if(cold||!visible)show(true);
+    else requestFocus=true;
+    placementChanged=true;
+    return true;
+}
+void Host::collapse(const demo::UI& ui,bool startup){
     cancel();
     closing=false;
     attached=false;
-    canReopen=true;
+    canReopen=!startup;
     expanded=bounds;
+    if(startup){
+        bounds.x=0;
+        bounds.y=workspace::top;
+    }
     launcher.emplace();
     bounds.w=std::clamp(42,int(std::ceil(300/ui.unit)),int(std::ceil(480/ui.unit)));
     bounds.h=std::clamp(6,int(std::ceil(44/ui.unit)),int(std::ceil(72/ui.unit)));
@@ -341,7 +358,9 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
         if (ev.value == KEY_F1 || ev.value == KEY_F2) {
             if (ev.type == Raw::Key) {
                 ui.focus.clear();
-                show(ev.value == KEY_F1);
+                if(ev.value==KEY_F1&&visible&&launcher){
+                    if(!expand(ui))ui.model.notice="Orbit could not start";
+                }else show(ev.value == KEY_F1);
             }
             return true;
         }
@@ -349,8 +368,8 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
         if (ev.value == KEY_ESC && (modifiers & 2)) { cancel(); return true; }
         // The new default toolbar is bound before the first question. Keep
         // the board shortcut available until an editor or page owns input.
-        if (ui.cloud && written.bridge && !launcher && ev.type==Raw::Key &&
-            ev.value==KEY_SLASH && !modifiers && capture==Capture::None && bridgeIdleStart()) {
+        if (ui.cloud && ev.type==Raw::Key && ev.value==KEY_SLASH && !modifiers &&
+            capture==Capture::None && (launcher?launcher->idle():written.bridge&&bridgeIdleStart())) {
             cancel();
             return false;
         }
@@ -417,6 +436,7 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
         return true;
     }
     if (ev.type == Raw::Move) {
+        const auto before = bounds;
         const int dx = int(std::lround((ev.x-sx)/ui.unit));
         const int dy = int(std::lround((ev.y-sy)/ui.unit));
         if (capture == Capture::Drag) {
@@ -435,6 +455,7 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
         } else if (capture == Capture::Content || (focused && capture == Capture::None)) {
             forward(Input::Move);
         }
+        if(ui.hostCursor&&placing()&&sameBox(before,bounds))redraw=false;
         return true;
     }
     if (ev.type == Raw::Up) {
@@ -472,7 +493,7 @@ void Host::draw(demo::UI& ui) {
     surfaces.begin(l.content);
     if (!visible) return;
     canvas::native::FramePainter painter(ui);
-    ui.hits.push_back({l.window,"surface"});
+    ui.hits.push_back({l.window,"surface",0,0,0,px(ui,launcher?2.7:1.6)});
     if(launcher){
         launcher->draw(ui,l.window);
         return;

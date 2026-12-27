@@ -30,13 +30,9 @@ SAMPLES = {
 }
 
 
-def seed(arch, directory):
+def seed(arch, directory, *, base=None):
     archive = Archive()
-    script = Path("board/virt/overlay/etc/aios-data").read_text(encoding="utf8")
-    marker = ": >/run/aios-mounted"
-    require(script.count(marker) == 1, "Object mount entry changed")
-    commands = ["set -eu", "umask 077", "test ! -e /data/objects",
-                "mkdir /data/objects /data/objects/widgets"]
+    commands = ["mkdir /data/objects/widgets"]
     for i, (key, document) in enumerate(SAMPLES.items()):
         file = "1000-" + key.encode().hex()
         old = dict(document=document, checked=["c"], viewportVU=dict(w=32, h=23))
@@ -44,16 +40,28 @@ def seed(arch, directory):
         record = body + zlib.crc32(file.encode() + body).to_bytes(4, "big")
         archive.add("fixture-" + str(i), record, 0o100600)
         commands.append(f"cat /fixture-{i} > /data/objects/widgets/{file}")
+    return seed_volume(arch, directory, archive, commands, base=base)
+
+
+def seed_overlay(archive, commands):
+    script = Path("board/virt/overlay/etc/aios-data").read_text(encoding="utf8")
+    marker = ": >/run/aios-mounted"
+    require(script.count(marker) == 1, "Object mount entry changed")
+    commands = ["set -eu", "umask 077", "test ! -e /data/objects", "mkdir /data/objects", *commands]
     # Inject at first mount only in this test initramfs. Never modify a
     # production image or permit a pre-existing data directory.
     archive.add("etc/aios-data", script.replace(marker, marker + "\n" + "\n".join(commands)), 0o100755)
     archive.add("TRAILER!!!", mode=0)
-    source = vm.verify(arch, orbit=True) / "rootfs.cpio.gz"
+    return gzip.compress(archive.data, mtime=0)
+
+
+def seed_volume(arch, directory, archive, commands, *, base=None):
+    source = base or vm.verify(arch, orbit=True) / "rootfs.cpio.gz"
     target = directory / "migration.cpio.gz"
     with source.open("rb") as src, target.open("xb") as dst:
         shutil.copyfileobj(src, dst)
         dst.write(b"\0" * (-dst.tell() % 4))
-        dst.write(gzip.compress(archive.data, mtime=0))
+        dst.write(seed_overlay(archive, commands))
     return target
 
 
@@ -88,7 +96,7 @@ def check(arch):
         folder = Path(tmp)
         opts = dict(scratch=scratch, accelerate=True, resources=(6, 8192))
         expected = {}
-        with guest(arch, "A", logs=folder, initrd=seed(arch, folder), **opts) as (_, monitor, serial):
+        with guest(arch, "A", expand=True, logs=folder, initrd=seed(arch, folder), **opts) as (_, monitor, serial):
             run = console(serial)
             run("objects list", "Objects empty")
             run("ai canvas cards list", ELEMENTS, HTML)

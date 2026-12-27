@@ -8,7 +8,11 @@ AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建�
 
 ## 用户固定入口
 
-**v0.0.7 卡片。** [动态卡片与首批绑定](docs/learning/43-ai-web-cards.md)在 Orbit 开发镜像启用 `AIOS_WEB_CARDS`。WPE 浏览服务和离线 UI 服务分别运行，保留无 WPE 基础版。卡片接受[受检的 HTML、CSS 与内联 SVG](docs/html-cards.md)，兼容原有元素声明。只运行镜像自带的 WidgetSDK。模型脚本、私有草稿和凭证不得跨入其他通道。常规 A/B、WA/WB 首帧安装 daily 预制件，不导航。`.\AIOS.cmd test-mcp all` 包括临时机动态卡片与编辑回归。[P0 十卡白板](docs/learning/42-surface-cards.md)另加 `AIOS_CARDS` 测试开关。`.\AIOS.cmd run-cards` 试用，`.\AIOS.cmd test-cards all` 验证双架构传输、卡片契约、Core 写入及固定十卡交互。不得将测试页面或阻塞开关加入日常入口。
+**Windows 原生 Linux 应用实验。** [学习记录 50](docs/learning/50-linux-apps.md)和[程序坞](docs/dock.md)说明统一窗口管理。用 `.\AIOS.cmd linux-build all` 构建，[联网版](docs/learning/51-linux-online.md)双击 `AIOS-Linux-Online.cmd` 或 `AIOS-Linux-Online-ARM64.cmd`，按 F7。微信使用专用网卡和分架构的 64 GiB 稀疏资料盘。Orbit WA 与已有 DeepSeek 配置复用原通道。`AIOS-Linux.cmd` 或 `AIOS-Linux-ARM64.cmd` 仍离线，应用 HOME 临时。各入口分开保存对象盘。`.\AIOS.cmd test-dock all`、`linux-test all`、`test-drag all` 使用离线临时盘。`test-drag all --online` 复测微信联网时的拖动。`linux-test-online all` 单独访问微信登录页和公开 HTTPS，使用临时盘及合成凭据，不登录、不保存登录码、不提交问题。普通构建与发布包不包含 Linux 应用卷或微信。新增兼容入口要同步更新受信目录、[能力清单](docs/capabilities.md)与临时来宾验证。
+
+**v0.0.7 卡片。** [动态卡片与首批绑定](docs/learning/43-ai-web-cards.md)在 Orbit 开发镜像启用 `AIOS_WEB_CARDS`。WPE 浏览服务和离线 UI 服务分别运行，保留无 WPE 基础版。卡片接受[受检的 HTML、CSS 与内联 SVG](docs/html-cards.md)，兼容原有元素声明。只运行镜像自带的 WidgetSDK。模型脚本、私有草稿和凭证不得跨入其他通道。常规 A/B、WA/WB 会预备 daily 预制件，首帧只显示空地址框。`.\AIOS.cmd test-mcp all` 包括临时机动态卡片与编辑回归。[P0 十卡白板](docs/learning/42-surface-cards.md)另加 `AIOS_CARDS` 测试开关。`.\AIOS.cmd run-cards` 试用，`.\AIOS.cmd test-cards all` 验证双架构传输、卡片契约、Core 写入及固定十卡交互。不得将测试页面或阻塞开关加入日常入口。
+
+**[桌面恢复](docs/learning/49-desktop-restore.md)。** 每次正常开机，Orbit 空地址框位于顶栏下方左上角。内容卡片在同一用户和对象盘内恢复。已关闭卡片、设置面板和网页会话不自动打开。原生场景、纯展示 WebView 和有对象绑定的卡片都必须可离线重建。只从 Core 读业务数据，不重放模型请求、输入、导航或业务写入。新增卡片类型时核对保存、重建、关闭和换分辨率，使用 `tools/cross/desktop_test.py` 的临时盘。
 
 **个人对象服务。** [系统对象和授权边界](docs/system-objects.md)适用于基础和 Orbit 开发镜像。新增业务先定义受检的系统数据、操作和本机持久化，再按需要接入视图。Core 持有 SQLite 与计时截止点。新记录显式声明 `data`，HTML 只绑定稳定字段，重排、关闭和重启不产生业务写入。手输正文和清单文字不进云端摘要、视图源码或普通日志。用户明确要求时可用 `system.personal` 创建、追加和修改，删除需本机系统界面单独确认。Orbit 卡片用 `F3` 恢复最近关闭的已保存视图。分别运行 `.\AIOS.cmd test all`、`.\AIOS.cmd test-objects all` 和 `.\AIOS.cmd test-mcp all`，见[独立服务回归](docs/learning/46-personal-core.md)。
 
@@ -65,7 +69,7 @@ AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建�
 
 - 允许开发者交付从轻应用到普通窗口的[完整自主界面](docs/app-surface.md)，内部页面、控件、业务、导航和状态可以完全不注册给 AI。与 A/B 互相独立，可按功能混用。无需把 App 重写为 Prefab。外层容器可以参与画布布局，内部仍由 App 控制。
 - 系统负责启动与表面归属、合成、焦点、输入路由和资源隔离。AI 仅能申请获准的容器操作。管理窗口不授予读取内部、截图、模拟输入、业务调用、强制关闭或上传权限。可选的语义接口须单独公开、发现和授权。没有接口时不能替用户在内部发消息或推断业务结果。
-- 收起、解除附着、请求关闭、终止进程各有语义。尊重固定、输入捕获、未保存内容和用户拒绝。轻应用运行环境、合成器、Wayland 与 XWayland 后端待评审。当前原生窗口不等于已兼容外部 Linux 应用。
+- 收起、解除附着、请求关闭、终止进程各有语义。尊重固定、输入捕获、未保存内容和用户拒绝。独立 Windows 实验机以 wlroots 提供 Wayland，已验证官方微信的联网登录页、独立盘冷启动和 GTK 示例。Xwayland 仅测试 xeyes。托盘和真实登录尚未验收。
 
 ## Orbit · 首个系统自带 App
 

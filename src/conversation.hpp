@@ -126,7 +126,7 @@ private:
     void systemTools();
     bool dismissalVerified() const;
     Json dismissViews(const Json& arguments);
-    bool boardReady() const;
+    bool boardReady(bool acceptingQuestion=false) const;
     bool beginQuestion(long long);
 #ifdef AIOS_ORBIT
     Json browserWindow() const;

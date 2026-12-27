@@ -59,7 +59,9 @@ def exercise(ask, run, monitor, serial):
                 return wc.ctx.window_pixels(screen, wc.frame(screen), bounds).count(blue)
 
             def flash():
-                return pixels((74, 0, 18, 6)) > 8
+                # At 160 VU the live notice replaces the Living Canvas
+                # subtitle. The F4/F5/F6 tiles have their own accent colors.
+                return pixels((15, 0, 20, 6)) > 8
 
             for _ in range(2):
                 check("objects due", "page=4 quiet=4 more=0")
