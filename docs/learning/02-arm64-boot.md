@@ -25,7 +25,7 @@
 | 能运行 version 但 status 失败 | [Core 的启动检查与本地 IPC](06-ipc.md)，包括 /proc、/run、Unix 套接字和权限 |
 | status 返回 storage=unavailable | [VirtIO 块设备与 ext4](09-virtio-ext4.md)，检查 vda 探测和 /data 挂载 |
 
-`earlycon=pl011,0x09000000` 对应本机型的早期轮询输出。正式驱动初始化后，PL011 作为 TTY 支持双向通信。早期能打印并不能证明中断接收已经工作。用 `make test` 的串口日志对照上述分界点，再按 [调试说明](../../README.md#内核调试) 在 `start_kernel`、`kernel_init`、`run_init_process` 处依次观察。此版关闭内核基址随机化以方便对照符号，适用于隔离的开发镜像。
+`earlycon=pl011,0x09000000` 对应本机型的早期轮询输出。正式驱动初始化后，PL011 作为 TTY 支持双向通信。早期能打印并不能证明中断接收已经工作。用 `make test` 的串口日志对照上述分界点，再按 [调试说明](../../DEVELOPMENT.md#内核调试) 在 `start_kernel`、`kernel_init`、`run_init_process` 处依次观察。此版关闭内核基址随机化以方便对照符号，适用于隔离的开发镜像。
 
 ## 为什么写了配置却没有生效
 

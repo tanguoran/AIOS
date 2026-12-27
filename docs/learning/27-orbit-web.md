@@ -2,7 +2,7 @@
 
 > 本文保留早期镜像的实测步骤。当前 Orbit 的 × 直接结束会话，在空地址框提交网址即可重开。F1 恢复已收起的界面。见[窗口操作](36-workspace.md)。
 
-2026-12-21 · AIOS v0.0.6 的独立 ARM64 实验镜像。Linux 6.18.7-aios-orbit，WPE WebKit 2.54.5-1，2 vCPU，2 GiB 内存，1280 × 800。选择 **AIOS Orbit Web**，按 **Ctrl+L**，输入 `www.kernel.org` 并回车。只阅读网页无需模型。首次安装与快捷键见[操作说明](../../README.md#直接浏览公网)。
+2026-12-21 · AIOS v0.0.6 的独立 ARM64 实验镜像。Linux 6.18.7-aios-orbit，WPE WebKit 2.54.5-1，2 vCPU，2 GiB 内存，1280 × 800。选择 **AIOS Orbit Web**，按 **Ctrl+L**，输入 `www.kernel.org` 并回车。只阅读网页无需模型。首次安装与快捷键见[操作说明](../../DEVELOPMENT.md#直接浏览公网)。
 
 ![UTM 中的 AIOS 原生窗口打开 Linux 内核中文文档](orbit/web-zhlinux.png)
 

@@ -4,7 +4,7 @@
 
 **范围说明。** 本章记录旧版 Orbit 专用实验。WA 只能选择四个方位、控件子集和顺序，控件大小及最终排版由 Orbit 实现。下文截图不能证明已实现[通用 A 模式](../canvas-a-refactor.md)。系统顶栏和输入球的最新变化见[第 29 章](29-canvas-overlay.md)。
 
-2026-12-21，Apple Silicon，UTM 的独立 ARM64 来宾，Linux 6.18.7-aios-orbit，WPE WebKit 2.54.5-1。每台 2 核、2 GiB、1280 × 800。先看[操作方法](../../README.md#用自然语言打开公网网页)。此前的 [O1 至 O4](26-orbit.md) 验证三种接入，[W](27-orbit-web.md) 验证了 C 的公网能力。本次把同一个浏览服务接入 A 和 B。
+2026-12-21，Apple Silicon，UTM 的独立 ARM64 来宾，Linux 6.18.7-aios-orbit，WPE WebKit 2.54.5-1。每台 2 核、2 GiB、1280 × 800。先看[操作方法](../../DEVELOPMENT.md#用自然语言打开公网网页)。此前的 [O1 至 O4](26-orbit.md) 验证三种接入，[W](27-orbit-web.md) 验证了 C 的公网能力。本次把同一个浏览服务接入 A 和 B。
 
 ## 实测问题和界面
 
@@ -93,7 +93,7 @@
 
 ## 复现与回归
 
-按 [README](../../README.md#用自然语言打开公网网页) 的命令连接目标实例。通过 `python3 -B tools/utm-orbit.py WA console 'ai orbit status'` 查看状态，WB 更换模式名。首次出现 bound 但没有内容时先查 service、actions、busy 和 error。不要对一个未明确失败的请求立即重发。检查显示时比较 document、shown_document，并查看来宾实际窗口。
+按 [开发手册](../../DEVELOPMENT.md#用自然语言打开公网网页) 的命令连接目标实例。通过 `python3 -B tools/utm-orbit.py WA console 'ai orbit status'` 查看状态，WB 更换模式名。首次出现 bound 但没有内容时先查 service、actions、busy 和 error。不要对一个未明确失败的请求立即重发。检查显示时比较 document、shown_document，并查看来宾实际窗口。
 
 ```sh
 make orbit-build
