@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
 
 import context_test as ctx
 from cloud_fixture import Fixture, Handler, require
@@ -80,7 +81,7 @@ class MCPHandler(Handler):
                     and projection["phase"] == "tool", "Unexpected navigation planner scope")
             test.events.append("plan")
             self.headers_for(200, "text/event-stream")
-            self.event({"content": json.dumps({"ui": None, "open": "targetB"})}, "stop")
+            self.event({"content": json.dumps({"ui": None, "open": "targetA" if test.visit else "targetB"})}, "stop")
             self.wfile.write(b"data: [DONE]\n\n")
             return
         names = {item["function"]["name"]: item["function"] for item in request.get("tools", [])}
@@ -122,6 +123,8 @@ class MCPHandler(Handler):
             call = None
         else:
             board = projection["board"]
+            require(board.get("floating_controls_vu") == {"launcher": [69, 92, 6, 6], "prompt": [77, 92, 6, 6]},
+                    "Missing resting Dock and prompt geometry")
             require(board["frame_ready"] and board["complete"] and board["area_vu"] == [0, 6, 160, 94],
                     "Missing displayed workspace")
             require(all("protected" not in w and "position_locked" not in w for w in board["windows"]),
@@ -461,6 +464,46 @@ def exercise(console, monitor, fixture, case):
         require({"agent=mcp", f"mcp_calls={count}", f"last_commits={writes}", f"last_requests={requests}"}
                 <= set(status), "Wrong MCP, model request or commit counts")
 
+    if case in ("all", "launcher", "visit"):
+        def strip(names, replies, board):
+            row, = board["windows"]
+            if row["role"] == "address_launcher":
+                require(row["state"]=="collapsed" and row["bounds"]==[0,6,42,6] and
+                        row.get("layout_provider")=="Orbit" and row.get("controls_displayed") is False and
+                        {"canvas_layout", "orbit_controls", "orbit_status", "orbit_open"} <= names.keys(),
+                        "Launcher did not expose the prepared provider")
+            else:
+                require(row["role"]=="browser" and row["bounds"]==BOUNDS and row["state"]=="visible",
+                        "Successful plan did not expand the browser")
+            return MCPHandler.action(fixture.question, names, replies, board, row, fixture)
+        fixture.window = strip
+        fixture.question = NAVIGATE
+        fixture.events.clear()
+        if case == "visit":
+            # Separate opt-in public HTTPS exercise. Ordinary tests never
+            # authorize an external destination or depend on public DNS.
+            run("ask open https://example.org/", "AI done. Orbit")
+            console.wait(0, b"Orbit submit id=1 op=navigate", timeout=45)
+            deadline = time.monotonic() + 20
+            observations = set()
+            while True:
+                state = run("ai orbit status", "actions=1")
+                observations.update(re.findall(rb"(?:window|displayed|actions|document)=\w+", state))
+                if b"window=visible" in state and b"displayed=1" in state:
+                    break
+                require(time.monotonic() < deadline, "Open not displayed " + str(observations))
+            print("PASS one authorized open from launcher", sorted(observations), flush=True)
+            require(fixture.events == ["orbit_open","plan"] and
+                    console.serial.path.read_bytes().count(b"Orbit submit") == 1, "Duplicate navigation")
+            return
+        run("ask " + ctx.ORBIT_OPEN, "AI error: orbit_unapproved_target")
+        run("ai orbit status", "window=collapsed", "displayed=0", "actions=0")
+        require(fixture.events == ["orbit_open","plan"], "Unexpected launcher navigation sequence")
+        ask(COMPACT, "orbit_controls", "canvas_layout", writes=1)
+        fixture.window = None
+        ask(LAYOUT, "orbit_controls", "canvas_layout", writes=1)
+        run("ai orbit status", "layout=daily", "window=visible", "displayed=1", "actions=0")
+        print("PASS launcher rejected a forged target, expanded on layout and did not navigate",flush=True)
     initial = inspect_canvas(run)
     require(initial["scene_rev"] == 0 and initial["browser"]["bounds"] == BOUNDS, "Unexpected starting scene")
     if case in ("all", "malformed"):
@@ -506,8 +549,21 @@ def exercise(console, monitor, fixture, case):
         ctx.install_windows(console, monitor, cards, [], base=inspect_canvas(run)["scene_rev"])
         ask(SCOPE, "canvas_inspect", "canvas_apply", "canvas_inspect", "canvas_inspect", "canvas_apply", writes=1)
         run("ai status", "first_apply=rejected", "blocked_applies=1")
-        ctx.drag_window(console, monitor, 125, 21, -75, 15)
-        monitor.move(16, 16)
+        def cover_with_browser(y):
+            # A dragged card is now raised. Bring Orbit forward explicitly
+            # and check the actual pixels before asking about occlusion.
+            ctx.drag_window(console, monitor, 125, y, -75, 15)
+            monitor.move(16, 16)
+            time.sleep(.45)
+            heading = (52, y+17, 22, 5)
+            foreground = ctx.window_pixels(monitor, frame(monitor), heading)
+            monitor.click(260, 116)
+            monitor.move(16, 16)
+            deadline = time.monotonic()+8
+            while ctx.window_pixels(monitor, frame(monitor), heading) == foreground:
+                require(time.monotonic() < deadline, "Orbit did not cover a raised native window")
+                time.sleep(.12)
+        cover_with_browser(21)
         work = re.search(rb" (\d+)@125,51\b", run("ai layout list", "Local root IDs:"))
         require(work, "Missing Work view")
         run("ai layout pin " + work[1].decode(), "View pinned.")
@@ -518,8 +574,7 @@ def exercise(console, monitor, fixture, case):
         empty = ctx.window_pixels(monitor, frame(monitor), revealed)
         ask(UNCOVER, "canvas_inspect", "canvas_apply", writes=1)
         require(ctx.window_pixels(monitor, frame(monitor), revealed) != empty, "Moved title did not repaint")
-        ctx.drag_window(console, monitor, 125, 18, -75, 15)
-        monitor.move(16, 16)
+        cover_with_browser(18)
         heading = (127, 53, 21, 5)
         before = ctx.window_pixels(monitor, frame(monitor), heading)
         ask(PINNED, "canvas_inspect", "canvas_apply", writes=1)
@@ -615,6 +670,9 @@ def flow(console, monitor, fixture, ask, initial):
     for key in ctx.ORBIT_DRAFT:
         monitor.key(key)
     monitor.move(16, 16)
+    # QMP queues keystrokes. Give the guest a turn to handle input and
+    # paint the field before sampling the prefix.
+    run("ai orbit status", "window=visible", "actions=0", "document=0")
     draft = ctx.window_pixels(monitor, frame(monitor), region)
     require(draft != hint, "No synthetic draft in the real Orbit field")
     ask(CLOSE, "canvas_dismiss", writes=1)
@@ -631,12 +689,14 @@ def check(arch, mode, case):
     with tempfile.TemporaryDirectory(dir="build") as tmp, Fixture(Path(tmp)) as fixture:
         fixture.http.RequestHandlerClass = MCPHandler
         fixture.prefab = mode == "WB"
+        fixture.visit = case == "visit"
         fixture.snapshots = set()
         cloud = ctx.checks.cloud
         image = vm.verify(arch, orbit=True)
         cloud.canvas.ROOTFS = image / "rootfs.cpio.gz"
         initrd = cloud.test_initrd(Path(tmp), fixture.ca)
-        with guest(arch, mode, initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
+        with guest(arch, mode, expand=case not in ("all","launcher","visit"),
+                   initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
             console = ctx.Console(serial, fixture)
             console.wait(0, b"AIOS: eth0 ready ip=", cloud.PROMPT, timeout=40)
             run = console.command
@@ -658,7 +718,8 @@ if __name__ == "__main__":
     parser.add_argument("arch", choices=(*vm.ARCHES, "all"), nargs="?", default="all")
     parser.add_argument("--mode", choices=("WA", "WB", "all"), default="all")
     parser.add_argument("--case", choices=("malformed", "navigation", "flow", "batch", "selective",
-                                            "guard", "windows", "all"), default="all")
+                                            "guard", "windows", "launcher", "visit", "all"), default="all",
+                        help="visit issues one real HTTPS navigation to example.org. all excludes visit.")
     args = parser.parse_args()
     openssl = vm.PROJECT / ".cache/win/debug/mingw64/bin"
     if (openssl / "openssl.exe").is_file():

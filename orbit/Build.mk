@@ -5,7 +5,7 @@ SYSROOT := $(abspath sysroot)
 LIB := $(SYSROOT)/usr/lib/aarch64-linux-gnu
 PKG := PKG_CONFIG_LIBDIR=$(LIB)/pkgconfig:$(SYSROOT)/usr/share/pkgconfig PKG_CONFIG_SYSROOT_DIR=$(SYSROOT) $(LIB)/ld-linux-aarch64.so.1 --library-path $(LIB) $(SYSROOT)/usr/bin/pkgconf
 WPE := $(shell $(PKG) --cflags --libs wpe-webkit-2.0 wpe-platform-headless-2.0)
-HOST := protocol_main inference ai_tools conversation conversation_context conversation_mcp protocol protocol_scenes protocol_ui personal_client raster display
+HOST := protocol_main linux_host inference ai_tools conversation conversation_context conversation_mcp protocol protocol_scenes protocol_ui personal_client raster display
 BROWSER := browser controls native_binding native_input native_paint surface session
 objects = $(addprefix obj/,$(addsuffix .o,$1))
 BIN := bin/aios-protocol bin/aios-core bin/orbit bin/orbit-launch bin/web-runtime bin/cards-runtime bin/orbit-site bin/orbit-egress

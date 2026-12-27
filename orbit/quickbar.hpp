@@ -14,6 +14,7 @@ class QuickBar {
     void refresh();
 public:
     static constexpr int handleWidth=canvas::native::dragHandleWidth;
+    bool idle() const { return !ui_ || ui_->view.focus.empty(); }
     void draw(canvas::Raster&,canvas::Rect);
     // Local coordinates. Only an explicit successful submit produces a URL.
     bool input(const Input&,bool online,std::string& committed);

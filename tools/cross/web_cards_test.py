@@ -89,6 +89,10 @@ class CardsHandler(Handler):
                               if row["function"]["name"]=="system_object_apply")
                 require("open" not in action["parameters"]["properties"]["action"]["enum"],
                         "Open offered without a renderer")
+        elif f.launcher:
+            launcher = next((w for w in board["windows"] if w["role"] == "address_launcher"), {})
+            require(launcher.get("state") == "collapsed" and not launcher.get("controls_displayed"),
+                    "Empty launcher was advertised as a displayed browser")
         elif f.catalog_probe and "system_status" in names:
             require("canvas_layout" not in names and not any(n.startswith("orbit_") for n in names),
                     "Storage sharing exposed an app capability")
@@ -155,13 +159,15 @@ def state(run):
     return json.loads(match.group(1))
 
 
-def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog_probe=None):
+def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog_probe=None,
+          expand=True, third_boot=None):
     scratch = tempfile.TemporaryDirectory(dir="build")
     with scratch as tmp, Fixture(Path(tmp)) as fixture:
         fixture.http.RequestHandlerClass = CardsHandler
         cloud = ctx.checks.cloud
         fixture.base = mode is None
         fixture.catalog_probe = catalog_probe
+        fixture.launcher = not expand
         image = vm.verify(arch, orbit=not fixture.base)
         cloud.canvas.ROOTFS = image / "rootfs.cpio.gz"
         initrd = cloud.test_initrd(Path(tmp), fixture.ca)
@@ -172,12 +178,13 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
                 out.write(b"\0" * (-out.tell() % 4))
                 out.write(test_overlay)
         options = dict(scratch=scratch, accelerate=True, resources=None if fixture.base else (6, 8192))
-        with guest(arch, mode, initrd=initrd, logs=tmp, **options) as (_, monitor, serial):
+        with guest(arch, mode, initrd=initrd, logs=tmp, expand=expand, **options) as (_, monitor, serial):
             console = ctx.Console(serial, fixture)
             console.wait(0, b"AIOS: eth0 ready ip=", cloud.PROMPT, timeout=50)
             run = console.command
             if not fixture.base:
-                run("ai orbit status", "layout=daily", "displayed=1", "bound=1", "actions=0", "document=0")
+                run("ai orbit status", "layout=daily", "displayed=1" if expand else "displayed=0",
+                    "bound=1", "actions=0", "document=0")
                 capture(monitor, "orbit")
             run(f"ai endpoint https://10.0.2.2:{fixture.port}", "Endpoint changed.")
             console.wait(console.send("ai key"), b"API key (hidden, session only): ")
@@ -216,7 +223,7 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
                     ok = b"Verified." in result
                 if not ok:
                     print("Diagnostics", [m.decode() for m in re.findall(
-                        rb'(?:CARDS_|WIDGET_|AI error:|\[canvas_web_)[^\r\n]{0,120}', serial.path.read_bytes())][-16:])
+                        rb'(?:CARDS_|WIDGET_|DESKTOP |The whiteboard is updating\.|AI error:|\[canvas_web_)[^\r\n]{0,120}', serial.path.read_bytes())][-16:])
                 require(ok and not fixture.errors, "Model loop failed " + str(fixture.errors))
                 print("PASS", prompt, fixture.events, flush=True)
                 return fixture.last
@@ -238,7 +245,7 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
             with guest(arch, mode, logs=Path(tmp)/"restart", **options) as (_, monitor, serial):
                 run = ctx.Console(serial, fixture).command
                 run("ai status", "cloud=off key=missing")
-                deadline = time.monotonic()+50
+                deadline = time.monotonic()+max(50,20*len(before))
                 while True:
                     snap = state(run)
                     rows = snap["cards"]
@@ -262,8 +269,13 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
                     require(len(rows)==1 and rows[0][5]==2 and rows[0][8] and rows[0][9],
                             "Saved progress did not survive a clean reboot")
                 require(b"WIDGET_SAVE " not in serial.path.read_bytes(), "Reopening replayed a save")
-                run("ai orbit status", "actions=0", "document=0")
+                run("ai orbit status", "actions=0", "document=0", "window=collapsed", "bounds=0,6,42,6")
                 print("PASS", arch, mode, "reboot, restored geometry and no save replay", flush=True)
+            if third_boot:
+                with guest(arch, mode, logs=Path(tmp)/"third", resolution=(1600,900), **options) as (_, monitor, serial):
+                    run = ctx.Console(serial, fixture).command
+                    run("ai status", "cloud=off key=missing")
+                    third_boot(run, monitor, serial)
     print("PASS", arch, "base system MCP" if mode is None else mode + " WebView MCP and Orbit", image.name[:12])
 
 

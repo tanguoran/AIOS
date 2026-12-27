@@ -3,6 +3,7 @@
 #include "board_motion.hpp"
 #include "card_frame.hpp"
 #include "display.hpp"
+#include "desktop_client.hpp"
 #include "native_frame.hpp"
 #include "personal_client.hpp"
 #include "protocol_ui.hpp"
@@ -120,7 +121,23 @@ class CardsHost : public aios::PersonalViews {
     std::vector<int> pending;
     Json receipt;
     string recent;
-    std::deque<string> resumeQueue;
+    // Keep queued rows until their frames commit. A subsequent shutdown
+    // must retain producers still starting and any that failed this boot.
+    std::deque<Json> resumeQueue;
+    std::vector<Json> deferred;
+    bool singleResume=false,publishingResume=false;
+    canvas::DesktopSlot desktop{"web"};
+    using DesktopKey=std::array<std::array<int64_t,10>,count>;
+    DesktopKey savedDesktop{};
+    void checkpoint();
+    struct StoredView {
+        string key;
+        Json record;
+        cp::Box normal{};
+        bool full=false;
+    };
+    string restoreViews(UI&,std::vector<StoredView>,bool);
+    void resumeFailed(size_t);
     static long long millis();
     void coldProgress();
     static bool safeKey(const string&);
@@ -152,7 +169,7 @@ class CardsHost : public aios::PersonalViews {
     bool post(UI&,Card&,View&,unsigned rollback=0);
     static void arm(Card&,int,int,bool);
     int resolve(cp::Id,const string&)const;
-    string restore(UI&,const string&,bool resuming=false) override;
+    string restore(UI&,const string&) override;
     void findRecent();
     static string ref(cp::Id,int,cp::Id);
     enum class Hold { None, Drag, Resize, Fit, Close, Body };
@@ -223,11 +240,11 @@ class CardsHost : public aios::PersonalViews {
     }
     int target(const UI& ui,int x,int y) const {
         const auto hit=ui.hit(x,y);
-        if(hit.action=="web-card")
-            for(auto it=order.rbegin();it!=order.rend();++it){
-                const auto& shown=cards[*it].shown;
-                if(same(hit.rect,shown.frame)||same(hit.rect,shown.body))return *it;
-            }
+        if(hit.action=="web-card"&&hit.window.kind==canvas::wm::Kind::Web&&hit.window.id<count){
+            const auto i=int(hit.window.id);
+            const auto& c=cards[i];
+            if(c.published()&&c.generation==hit.window.generation&&same(hit.rect,c.shown.frame))return i;
+        }
         return -1;
     }
     void paint(UI& ui,int index) {
@@ -336,7 +353,7 @@ public:
     void describe(const UI&,Json&,cp::Id,bool,const string&)const;
     Json inspect(cp::Id,const Json&,const string&)const;
     Json apply(UI&,cp::Id,const Json&);
-    bool objectPortReady()const override{return enabled()&&ports&&!busy()&&!captured();}
+    bool objectPortReady()const override{return enabled()&&ports&&!restoring()&&!busy()&&!captured();}
     bool lookupView(cp::Id,const string&,string&)const override;
     void describeView(cp::Id,const string&,Json&)const override;
     bool project(const string&,const Json&,bool&) override;
@@ -374,7 +391,9 @@ public:
         return cards[index].server->fd();
     }
     bool captured() const {return hold!=Hold::None;}
+    bool placing() const {return hold==Hold::Drag||hold==Hold::Resize;}
     bool hasReopen() const {return !recent.empty();}
+    bool restoring() const {return ports&&(!resumeQueue.empty()||publishingResume);}
     void cancel() {
         if(active>=0){
             auto& c=cards[active];
@@ -413,18 +432,24 @@ public:
         return changed;
     }
     bool settle(UI&);
-    void appendMotion(const UI& ui,std::vector<Motion::Item>& stack,bool front=false) const {
+    void collect(std::vector<canvas::wm::Window>& layers,bool front)const{
         for(int i:order)if(cards[i].published()&&cards[i].front==front){
             const auto& c=cards[i];
-            // Distinct from native root IDs and both Orbit generations.
-            stack.push_back({{0,3+c.generation*count+i},c.box,ui.physical(c.box),int(std::round(ui.unit*1.6))});
+            layers.push_back({{canvas::wm::Kind::Web,cp::Id(i),c.generation},c.box,
+                c.title.empty()?"网页卡片 "+std::to_string(i+1):c.title,
+                canvas::wm::App::None,false,false,!front,c.full});
         }
     }
-    void draw(UI& ui,Motion* motion=nullptr,bool front=false) {
-        for(int i:order)if(cards[i].published()&&cards[i].front==front){
-            if(motion)motion->paint(ui,[&]{paint(ui,i);});
-            else paint(ui,i);
-        }
+    void drawWindow(UI& ui,int index){paint(ui,index);}
+    bool activateWindow(canvas::wm::Key k){
+        if(k.kind!=canvas::wm::Kind::Web||k.id>=count||captured())return false;
+        auto& c=cards[k.id];
+        if(!c.published()||c.closing||c.generation!=k.generation)return false;
+        if(active!=int(k.id))cancel();
+        selectedCard=active=int(k.id);
+        raise(active);
+        if(c.shown.ready&&!c.blurring)c.group.input({Input::Focus,0,0,1});
+        return true;
     }
     void presented(bool success) {
         if(!success)cancel();
@@ -443,6 +468,7 @@ public:
             c.shown=success?c.staged:Layout{};
         }
         if(success&&installed)written();
+        if(success&&enabled())checkpoint();
     }
     bool input(UI& ui,const Raw& ev,bool& redraw) {
         if(ev.type==Raw::Cancel){selectedCard=-1;cancel();return true;}
@@ -548,7 +574,10 @@ public:
                 if(hit==active&&ui.hostCursor)redraw=false;
             }
         }else if(hold==Hold::Resize||hold==Hold::Drag){
+            const auto before=c.box;
             preview(ui,ev);
+            if(ui.hostCursor&&ev.type==Raw::Move&&before.x==c.box.x&&before.y==c.box.y&&
+               before.w==c.box.w&&before.h==c.box.h)redraw=false;
             if(ev.type==Raw::Up){
                 hold=Hold::None;configure(ui,c);rememberGeometry(active);
                 placementChanged=c.manual=true;

@@ -24,12 +24,20 @@ public:
         if(result.substr(0,5)!="OK 1 ")return {};
         return std::string(result.substr(5));
     }
+    std::string desktop(const std::string& packet){
+        return largeRequest("system.desktop",packet);
+    }
     std::string personal(const std::string& packet){
+        return largeRequest("system.objects",packet);
+    }
+private:
+    std::string largeRequest(const std::string& name,const std::string& packet){
         std::string wire(64*1024,'\0');
-        auto result=request("1 system.objects "+packet+"\n",1200,&wire);
+        auto result=request("1 "+name+" "+packet+"\n",1200,&wire);
         if(result.substr(0,5)!="OK 1 ")return {};
         return std::string(result.substr(5));
     }
+public:
 #ifdef AIOS_WEB_CARDS
     std::string widgetProgress(const std::string& command){
         std::string wire(aios::prefab_wire::max_data+16,'\0');

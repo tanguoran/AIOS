@@ -50,7 +50,7 @@ struct Bridge {
     uint64_t drawn=0, shown=0, pendingDocument=0;
     bool online=false, planning=false, opening=false;
     bool prepared=false, controlsOnly=false;
-    bool initialControls=false;
+    bool initialControls=false, requestWindow=false;
     bool scene=false;
     double scale=0;
     SceneView view;
@@ -111,6 +111,12 @@ bool bridgeTick(){
     const bool changed=b.tab.pump();
     if(connected!=b.tab.web.connected())++b.interaction;
     return changed;
+}
+bool takeWindowRequest(){
+    auto& b=bridge();
+    const bool request=b.requestWindow;
+    b.requestWindow=false;
+    return request;
 }
 bool bridgeIdleStart(){
     const auto& b=bridge();
@@ -374,7 +380,7 @@ void bridgeClose(){
     auto& b=bridge();
     discardOrbit();
     ++b.interaction;
-    b.visible=false;
+    b.visible=b.requestWindow=false;
     b.drawn=b.shown=0;
     b.service.shownConditions.clear();
     b.tab.web.closeRequest();
@@ -437,7 +443,10 @@ std::string installLayout(const std::string& args,nlohmann::json& diagnostic){
     if(error.empty())error=applyControls(b,plan,view);
     // Rebase the read-only receipt for this layout's own epoch increment.
     // Both planning flags stay consumed. A later user action still expires it.
-    if(error.empty())b.pending=b.interaction;
+    if(error.empty()){
+        b.pending=b.interaction;
+        b.requestWindow=true;
+    }
     // Only pure, pre-authorization validation failures may be revised.
     // Keep the original frozen window and document, with no navigation grant.
     if(retryableLayout(error)&&currentWindow(b))b.planning=true;
@@ -493,6 +502,8 @@ std::string installBinding(const std::string& json,bool& navigated,bool& canRepa
         navigated=true;
         b.grant=0;
     }
+    // Discovery, rejected plans and ordinary turns never expand a launcher.
+    if(navigated||!plan.ui.empty())b.requestWindow=true;
     return {};
 }
 }

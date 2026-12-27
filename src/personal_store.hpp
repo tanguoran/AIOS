@@ -21,6 +21,11 @@ class PersonalStore {
     std::vector<std::string> batch_;
     uid_t owner_=0;
     bool staging_=false;
+    struct DesktopWrite {
+        uid_t owner=0;
+        size_t total=0;
+        std::string scope,bytes;
+    } desktopWrite_;
     std::string challenge_,deleteKey_;
     uid_t deleteOwner_=0;
     int64_t deleteRevision_=0,expires_=0;
@@ -33,6 +38,7 @@ public:
     // Also called by the event loop when no clients or views are connected.
     bool tick(int64_t nowMs=-1,bool force=false);
     // Only unit tests inject a time. IPC never accepts a caller-supplied clock.
+    std::string desktop(uid_t owner,std::string_view request);
     std::string preferences(uid_t owner,std::string_view request);
     std::string call(uid_t owner,std::string_view request,int64_t nowMs=-1);
 };

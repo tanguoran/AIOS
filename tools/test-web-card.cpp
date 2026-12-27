@@ -1,5 +1,6 @@
 #include "web_card.hpp"
 #include "core.hpp"
+#include "desktop_format.hpp"
 #include <sqlite3.h>
 #include <cassert>
 #include <cstdio>
@@ -410,6 +411,48 @@ static void serviceTests(){
     puts("PASS SQLite ownership, atomic batch, memo, checks, hidden and rebooted timers, confirmation");
 }
 
+static void desktopTests(){
+    char path[]="desktop-snapshot-XXXXXX";
+    assert(mkdtemp(path));
+    constexpr auto size=aios::desktop::chunk;
+    const string original=R"({"items":[],"v":1})";
+    const string large=Json{{"items",Json::array({string(size+37,'z')})},{"v",1}}.dump();
+    auto part=[&](const string& data,size_t offset=0){
+        return "write native "+std::to_string(offset)+" "+std::to_string(data.size())+" "+data.substr(offset,size);
+    };
+    {
+        aios::PersonalStore store(path);
+        assert(store.desktop(1000,"read web 0")=="empty");
+        assert(store.desktop(1000,part(original))=="saved");
+        assert(store.desktop(1000,part(large))=="more");
+        assert(store.desktop(1001,part(large,size))=="stale");
+        assert(store.desktop(1000,"read native 0")=="done "+original);
+        // Simulate a shutdown during a multi-packet update.
+    }
+    {
+        aios::PersonalStore store(path);
+        assert(store.desktop(1000,part(large,size))=="stale");
+        assert(store.desktop(1000,"read native 0")=="done "+original);
+        assert(store.desktop(1000,part(R"({"items":[],"v":2})"))=="invalid");
+        assert(store.desktop(1000,part(string(55,'[')+string(55,']')))=="invalid");
+        assert(store.desktop(1000,"write native 0 4194305 z")=="invalid");
+        assert(store.desktop(1000,"write native 0 12 bad")=="invalid");
+        assert(store.desktop(1000,"read ../ 0")=="invalid");
+        assert(store.desktop(1000,"read native 0")=="done "+original);
+        assert(store.desktop(1000,part(large))=="more");
+        assert(store.desktop(1000,part(large,size))=="saved");
+    }
+    {
+        aios::PersonalStore store(path);
+        assert(store.desktop(1000,"read native 0")=="more "+large.substr(0,size));
+        assert(store.desktop(1000,"read native "+std::to_string(size))=="done "+large.substr(size));
+        assert(store.desktop(1000,"read web 0")=="empty");
+        assert(store.desktop(1001,"read native 0")=="empty");
+    }
+    std::filesystem::remove_all(path);
+    puts("PASS desktop owner, slots, limits, atomic replacement and interrupted upload");
+}
+
 static void progressTests(){
     // Only this temporary store is used. Nothing invokes init or an app.
     char path[]="widget-object-XXXXXX";
@@ -422,9 +465,11 @@ static void progressTests(){
         auto action=[&](const string& op){return core.dispatch(canvas,"2 widget.progress "+op,0).reply;};
         for(auto* peer:{&card,&other}){
             assert(core.dispatch(*peer,"2 widget.progress list",0).reply=="ERR 2 denied\n");
+            assert(core.dispatch(*peer,"2 system.desktop read web 0",0).reply=="ERR 2 denied\n");
             assert(core.dispatch(*peer,"2 system.objects {\"op\":\"list\"}",0).reply=="ERR 2 denied\n");
             assert(core.dispatch(*peer,"2 system.settings {\"op\":\"get\"}",0).reply=="ERR 2 denied\n");
         }
+        assert(core.dispatch(canvas,"2 system.desktop read web 0",0).reply=="OK 2 empty\n");
         const auto settings=core.dispatch(canvas,"2 system.settings {\"op\":\"get\"}",0).reply;
         assert(settings.rfind("OK 2 ",0)==0&&Json::parse(settings.substr(5)).at("dark_mode")==false);
         assert(action("bind 0 1 "+a)=="OK 2 bound\n");
@@ -475,6 +520,7 @@ int main(){
     documentTests();
     markupTests();
     geometryTests();
+    desktopTests();
     progressTests();
     serviceTests();
     service_test::contactInputs();

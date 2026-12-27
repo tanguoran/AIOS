@@ -2,7 +2,9 @@
 
 ## 打开虚拟机
 
-已搭建的电脑双击仓库根目录的 **AIOS.cmd**。默认打开 x86-64 的原生 Canvas 0.2。留白是首屏设计，按 H 看帮助，点击底部小球或按 / 展开输入，Esc 收起。未配置一键连接时默认离线。需要体验可以直接操作的图解时，选下方的 protocol 工作台，用 D 展开明细、方向键调整等待时间、A 设置闹钟。关机请点右上角电源并确认，等 QEMU 退出再启动同一架构。
+**Linux 原生应用实验**　用 `.\AIOS.cmd linux-build all` 构建。双击 [x86-64 联网版](../../AIOS-Linux-Online.cmd)或 [ARM64 联网版](../../AIOS-Linux-Online-ARM64.cmd)，按 F7 展开程序坞。微信数据盘、Orbit WA、DeepSeek、硬件加速和拖动回归见[学习记录 51](51-linux-online.md)。原 [x86-64 离线版](../../AIOS-Linux.cmd)和 [ARM64 离线版](../../AIOS-Linux-ARM64.cmd)保留，离线窗口管理实测见[学习记录 50](50-linux-apps.md)。
+
+已搭建的电脑双击仓库根目录的 **AIOS.cmd**。默认使用 x86-64。已配置 DeepSeek 且已构建 Orbit 时进入 WA，顶栏下方左上角显示空地址框。未配置一键连接时默认进入离线基础版。两者分别恢复上次留在各自白板上的内容卡片。按 H 看帮助，点击底部小球或按 / 展开输入，Esc 收起。需要体验可以直接操作的图解时，选下方的 protocol 工作台，用 D 展开明细、方向键调整等待时间、A 设置闹钟。关机请点右上角电源并确认，等 QEMU 退出再启动同一架构。
 
 在 Windows 项目根目录打开 PowerShell。首次部署到其他电脑需要 Windows x64、7-Zip、系统 curl.exe、tar.exe 和 certutil.exe，以及联网获取依赖的条件。普通运行使用项目内的便携 Python，无需系统 Python、WSL、Docker 或更改系统启动项。
 
@@ -27,9 +29,11 @@
 
 ### 在 Windows 使用 Orbit
 
-**直接浏览网页**。双击根目录的 **AIOS-Orbit.cmd**（x86-64）或 **AIOS-Orbit-ARM64.cmd**（ARM64）。等 Orbit 起始页出现，按 **Ctrl+L** 输入 `www.kernel.org` 并回车。也可输入搜索词。F2 收起，F1 恢复。点 × 直接结束会话，在原窗口左上角留下空地址框。拖左侧六个点移动它，输入网址再按 Enter 或点箭头打开新会话。F1 只负责恢复已收起的界面。浏览器保留单标签、用户手势下的同窗跳转、中文字体和媒体播放。网页只接受公共域名的 HTTPS 443。手动浏览不需要模型或密钥。
+**直接浏览网页**。双击根目录的 **AIOS-Orbit.cmd**（x86-64）或 **AIOS-Orbit-ARM64.cmd**（ARM64）。点顶栏下方左上角的空地址框，输入 `www.kernel.org`，按 Enter 或点箭头。拖动左侧六个点可移动地址框。按 F1 展开空白浏览器后可用 **Ctrl+L** 编辑完整地址栏，支持搜索词。F2 收起，F1 恢复。点 × 直接结束会话，在原窗口左上角留下空地址框。浏览器保留单标签、用户手势下的同窗跳转、中文字体和媒体播放。网页只接受公共域名的 HTTPS 443。手动浏览不需要模型或密钥。
 
-**让 AI 打开网页**。已完成一键配置并构建 Orbit 时，双击 **AIOS.cmd** 或 **AIOS-DeepSeek.cmd** 使用与 Mac 日常机对应的 WA。等云端启用，按 / 后输入 `open www.kernel.org in orbit` 并回车。Orbit 首帧使用日常导航栏，首次访问前可直接按 Ctrl+L 或点击地址框。安装控件不会导航。用户主动提问可能计费。未配置云端时 **AIOS.cmd** 继续启动基础离线画布。显式 `.\AIOS.cmd run --base --deepseek` 可继续在原基础盘上使用云端。
+**让 AI 打开网页**。已完成一键配置并构建 Orbit 时，双击 **AIOS.cmd** 或 **AIOS-DeepSeek.cmd** 使用与 Mac 日常机对应的 WA。等云端启用，按 / 后输入 `open www.kernel.org in orbit` 并回车。开机地址框也可接收获准的浏览请求，浏览器展开后默认使用日常导航栏。仅调整控件不会导航。用户主动提问可能计费。未配置云端时 **AIOS.cmd** 继续启动基础离线画布。显式 `.\AIOS.cmd run --base --deepseek` 可继续在原基础盘上使用云端。
+
+**[恢复内容卡片](49-desktop-restore.md)**　正常关机后用原架构、原模式启动，原生 Canvas、纯展示 WebView 和已绑定对象的卡片自动恢复。设置面板下次按 F6 打开。Orbit 每次回到左上角，不恢复网页、历史或输入。W、WA、WB 和基础版使用不同对象盘。
 
 **让 AI 生成 WebView 卡片**　同一台 WA 或 WB 中点输入球，请它做一张可以勾选的步骤卡和一个倒计时。勾选、拖动后可以指着同一张卡追问。绑定的备忘录、清单文字和勾选自动写入当前来宾对象盘。关闭后按 F3 恢复最近关闭的已保存视图，运行中的计时器跨关窗和重启继续走。删除需在系统弹窗单独确认。详见[个人对象实测](46-personal-core.md)。模型可直接编写 HTML、CSS 与 SVG，旧元素声明保持可用。复现命令、数据边界和验收截图见[记录 43](43-ai-web-cards.md)和[记录 44](44-html-cards.md)。`.\AIOS.cmd test-mcp all` 含动态卡片模拟回归。`.\AIOS.cmd test-cards all` 含无盘契约测试与 P0 固定十卡实验。
 
@@ -74,7 +78,7 @@ W 和 C 都由独立 Orbit 客户端提供手动界面。WA、WB 和对应的本
 
 - 顶栏保留给系统。空白处没有快捷操作。点 Orbit 标题栏的方框铺满下方工作区，再点重叠方框还原。右下角可拖动调整大小，输入球留在底部中央。
 - 移入普通卡片或选中它，点角上的 × 关闭当前视图。已保存的数据保留。固定可阻止自动挪动，也可以明确让 AI 关闭该卡片。
-- Orbit 的减号或 F2 保留网页、输入和历史。用顶栏的 Orbit 或 F1 恢复。点 × 或让 AI 执行 `close orbit` 都会[直接结束会话](40-board-motion.md)，不弹确认框。清空原网页、未提交的输入和历史后，原位置留下可拖动的空地址框。输入有效网址后才启动新会话，沿用原控件布局。尚未绑定布局时使用日常版。小地址框不接收搜索词。
+- Orbit 的减号或 F2 保留网页、输入和历史。用顶栏的 Orbit 或 F1 恢复。点 × 或让 AI 执行 `close orbit` 都会[直接结束会话](40-board-motion.md)，不弹确认框。清空原网页、未提交的输入和历史后，原位置留下可拖动的空地址框。输入有效网址后可启动新会话，沿用原控件布局。尚未绑定布局时使用日常版。小地址框不接收搜索词。
 - 在已连接模型的 WA 或 WB 里，可试 `Use the daily preset in Orbit`、`Switch Orbit to compact`、`Use the reading preset in Orbit`。阅读版用 Enter 提交网址。AI 可选用 `app/orbit/NavigationBar@2.0.0` 的 `daily`、`compact` 或 `reading`，也可按模式组合独立控件。`--scene` 外置控件实验沿用所选分辨率，使用独立的绝对坐标契约。
 
 ### Orbit 构建与验证
@@ -98,7 +102,7 @@ Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密�
 
 ### 拖动后核对白板上的窗口
 
-确认顶栏显示「云端开启」，拖动 Orbit 标题栏后松手，点输入球，输入 `what is on whiteboard` 或 `Where is Orbit?`。按 F2 收起后再问，按 F1 恢复后再问。也可以在调试串口输入 `ask 白板上有什么？`。每次提交都会请求模型，重复提问也可能计费。仅拖动、收起、恢复或刷新画面不会触发模型请求。
+确认顶栏显示「云端开启」，按 F1 展开浏览器，拖动 Orbit 标题栏后松手，点输入球，输入 `what is on whiteboard` 或 `Where is Orbit?`。按 F2 收起后再问，按 F1 恢复后再问。也可以在调试串口输入 `ask 白板上有什么？`。每次提交都会请求模型，重复提问也可能计费。仅拖动、收起、恢复或刷新画面不会触发模型请求。
 
 每一题先请求模型作出决策。需要更多信息时，模型可用 `retrieve` 检索已显示的控件类型与数量、工具用法、获准的任务回执。用 `ai status` 查看 `action`、`decisions`、`retrievals`、`docs` 和 `corrected`。查看 `last_commits` 判断是否写入，`last_requests` 包含决策、执行和收尾。只读检查可以有工具调用并保持零写入。
 

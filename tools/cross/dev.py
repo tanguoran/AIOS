@@ -27,6 +27,7 @@ def release(arch, orbit=False):
         for launcher in ("vm.py", "deepseek.py", "win_key.py"):
             z.write("tools/cross/" + launcher, launcher)
         z.write("tools/cross/packages.json", "packages.json")
+        z.write("LICENSE", "LICENSE")
         z.write(CACHE / "OFL.txt", "OFL.txt")
         z.write("docs/learning/33-windows-cross.md", "README.md")
         z.writestr("arch.txt", arch + "\n")
@@ -58,12 +59,16 @@ def main():
         args = parser.parse_args()
         return projection_test.run(args.arch, args.fault)
     for action in ("build", "test", "test-mcp", "test-cards", "test-shared", "release", "check-debug", "debug",
-                   "orbit-build", "orbit-test", "orbit-test-web", "orbit-test-media", "orbit-release"):
+                   "orbit-build", "orbit-test", "orbit-test-web", "orbit-test-media", "orbit-release",
+                   "linux-build", "linux-test", "linux-test-online", "test-drag", "test-dock"):
         sub = commands.add_parser(action)
         arches = vm.ARCHES if action == "debug" else (*vm.ARCHES, "all")
         sub.add_argument("arch", choices=arches, nargs="?", default="x86_64")
         if action in ("test", "debug"):
             vm.add_resolution_option(sub)
+        if action == "test-drag":
+            sub.add_argument("--online", action="store_true",
+                             help="Allow WeChat network access on disposable disks, without credentials")
         if action == "debug":
             sub.add_argument("program", choices=PROGRAMS, nargs="?", default="aios-core")
     for action, desc in (("test-objects", "Check Core data, archived cards and restart"),
@@ -72,6 +77,12 @@ def main():
         objects.add_argument("arch", choices=(*vm.ARCHES, "all"), nargs="?", default="x86_64")
         objects.add_argument("--mode", choices=("WA", "WB", "all"), default="all",
                              help="Orbit profile for the interactive checks (default: both)")
+    linux = commands.add_parser("run-linux", help="Open Linux apps with a separate AIOS state disk (offline by default)")
+    linux.add_argument("arch", choices=vm.ARCHES, nargs="?", default="x86_64")
+    vm.add_resolution_option(linux)
+    if sys.argv[1] == "run-linux":
+        import linux_guest
+        linux_guest.add_options(linux)
     demo = commands.add_parser("run-cards", help="Open an offline, disposable ten-card VM")
     demo.add_argument("arch", choices=vm.ARCHES, nargs="?", default="x86_64")
     commands.add_parser("run", help="Launch the guest, see AIOS.cmd run -h")
@@ -80,12 +91,15 @@ def main():
     commands.add_parser("setup", help="Install tools in the project cache")
     args = parser.parse_args()
     if args.action in ("test-capabilities", "build", "orbit-build", "release", "orbit-release",
-                       "test-mcp", "test-services", "test-objects"):
+                       "test-mcp", "test-services", "test-objects", "linux-build"):
         check = subprocess.call([sys.executable, "-B", "-X", "utf8", "tools/check-capabilities.py", "--check"])
         if check:
             return check
         if args.action == "test-capabilities":
             return subprocess.call([sys.executable, "-B", "-X", "utf8", "tools/test-capability-guide.py"])
+    if args.action == "run-linux":
+        return linux_guest.run(args.arch, args.resolution or vm.saved_resolution(), online=args.online,
+                               no_deepseek=args.no_deepseek, tcg=args.tcg)
     if args.action == "run-cards":
         import cards_test
         import tempfile
@@ -113,7 +127,7 @@ def main():
                      ("keypad_test.py", ["--mode", args.mode, "--reboot"]),
                      ("settings_test.py", ["--mode", args.mode, "--reboot"])]
         else:
-            cases = [("capability_probe.py", [])]
+            cases = [("capability_probe.py", []), ("desktop_test.py", [])]
             cases += [(suite, ["--mode", "all"]) for suite in (
                 "mcp_test.py", "dismiss_ui_test.py", "web_cards_test.py", "html_cards_test.py")]
             profile = "all"
@@ -126,6 +140,24 @@ def main():
                 return result
         return 0
     targets = vm.ARCHES if args.arch == "all" else [args.arch]
+    if args.action == "test-drag":
+        import drag_test
+        for arch in targets:
+            drag_test.test(arch, online=args.online)
+        return 0
+    if args.action == "linux-test-online":
+        import linux_online_test
+        for arch in targets:
+            linux_online_test.test(arch)
+        return 0
+    if args.action in ("linux-test", "test-dock"):
+        import dock_test
+        for arch in targets:
+            if args.action == "test-dock":
+                dock_test.dock(arch)
+            else:
+                dock_test.linux(arch)
+        return 0
     if args.action == "test-shared":
         import guest_checks
         for arch in targets:
@@ -138,8 +170,9 @@ def main():
             surface_test.test(arch)
             cards_test.test(arch)
         return 0
-    orbit = args.action.startswith("orbit-")
-    action = args.action.removeprefix("orbit-")
+    linux_lab = args.action == "linux-build"
+    orbit = args.action.startswith("orbit-") or linux_lab
+    action = "build" if linux_lab else args.action.removeprefix("orbit-")
     if action in ("build", "release"):
         import assets
         assets.BUILD.mkdir(parents=True, exist_ok=True)
@@ -159,6 +192,9 @@ def main():
                 orbit_web.compile_web(arch)
                 orbit_disk.build_volume(arch)
             image.pack(arch, orbit=orbit)
+            if linux_lab:
+                import linux_guest
+                linux_guest.build(arch)
         if action in ("test", "release"):
             if orbit:
                 import orbit_test

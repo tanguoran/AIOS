@@ -177,36 +177,54 @@ def check_named_widgets(monitor, serial):
 
 def first_visit(arch, mode):
     """A and B must be usable on the very first frame without AI setup."""
-    with tempfile.TemporaryDirectory(dir="build") as tmp:
-        with guest(arch, mode, logs=tmp, accelerate=True, resources=(4, 4096)) as (_, monitor, serial):
-            def status(*fields):
-                until = time.monotonic() + 65
-                while True:
-                    reply = serial.command("ai orbit status", "AIOS > ")
-                    if all(field.encode() in reply.split() for field in fields):
-                        return
-                    if time.monotonic() >= until:
-                        raise RuntimeError(f"{mode} expected {fields}. Last status {reply[-490:]!r}")
+    def status(serial, *fields):
+        until = time.monotonic() + 65
+        while True:
+            reply = serial.command("ai orbit status", "AIOS > ")
+            if all(field.encode() in reply.split() for field in fields):
+                return
+            if time.monotonic() >= until:
+                raise RuntimeError(f"{mode} expected {fields}. Last status {reply[-490:]!r}")
+
+    scratch = tempfile.TemporaryDirectory(dir="build")
+    with scratch as tmp:
+        options = dict(scratch=scratch, accelerate=True, resources=(4, 4096))
+        with guest(arch, mode, logs=tmp, **options) as (_, monitor, serial):
             serial.command("ai status", "cloud=off key=missing")
-            status("layout=daily", "bound=1", "displayed=1", "service=1", "actions=0", "document=0")
-            monitor.click(276, 164)
+            status(serial, "layout=daily", "bound=1", "displayed=0", "service=1", "actions=0", "document=0",
+                   "window=collapsed", "bounds=0,6,42,6")
+            strip = (6, 52, 326, 40)
+            empty = orbit.crop(frame(monitor), strip)
+            monitor.click(138, 72)
             orbit.type_address(monitor, "127.0.0.1:8777/")
-            status("actions=0", "document=0")
+            status(serial, "actions=0", "document=0")
             if b"Orbit submit" in serial.path.read_bytes():
                 raise RuntimeError("Startup or typing triggered navigation")
             if mode == "A":
                 monitor.key("ret")
             else:
-                monitor.click(913, 164)
-            status("actions=1", "document=1", "content=1", "busy=0", "error=none")
+                monitor.click(312, 72)
+            status(serial, "actions=1", "document=1", "content=1", "busy=0", "error=none",
+                   "displayed=1", "window=visible")
             deadline = time.monotonic() + 20
             while not orbit.page_visible(frame(monitor)):
                 if time.monotonic() >= deadline:
                     raise RuntimeError("The local site did not reach the display")
                 time.sleep(.25)
             monitor.click(148, 164)
-            status("actions=2", "document=2", "content=1", "busy=0", "error=none")
-    print("PASS", arch, mode, "daily prefab, manual address, first navigation and reload", flush=True)
+            status(serial, "actions=2", "document=2", "content=1", "busy=0", "error=none")
+            # Power down with a live page and an unsubmitted draft.
+            monitor.click(274, 164)
+            orbit.chord(monitor, "ctrl", "l")
+            orbit.type_address(monitor, "draft")
+            status(serial, "actions=2", "document=2")
+        with guest(arch, mode, logs=Path(tmp)/"restart", **options) as (_, monitor, serial):
+            status(serial, "layout=daily", "bound=1", "displayed=0", "service=1", "actions=0", "document=0",
+                   "window=collapsed", "bounds=0,6,42,6")
+            rgb = frame(monitor)
+            if orbit.crop(rgb, strip) != empty or orbit.page_visible(rgb) or b"Orbit submit" in serial.path.read_bytes():
+                raise RuntimeError("Restart restored the page, replayed a navigation or kept an address draft")
+    print("PASS", arch, mode, "daily controls, manual navigation, reload, empty launcher on reboot", flush=True)
 
 
 def test(arch):

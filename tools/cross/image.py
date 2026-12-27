@@ -81,6 +81,8 @@ def base(arch, output, seed=False, orbit=False):
     root.add("dev/console", mode=0o20600, device=(5, 1))
     init = "#!/bin/sh\nexport PATH=/sbin:/bin:/usr/sbin:/usr/bin\n"
     init += "mount -t devtmpfs devtmpfs /dev || exit 1\nexec </dev/console >/dev/console 2>&1\n"
+    if seed:
+        init += "echo AIOS_HELPER_STARTED\n"
     drivers = ["virtio_blk", "ext4"]
     if orbit:
         drivers.append("virtio_snd")
@@ -113,6 +115,27 @@ def base(arch, output, seed=False, orbit=False):
     return root, init
 
 
+def boot_helper(arch, args, tmp, log, timeout):
+    """Only for offline TCG tests and creation of new disks, never a live VM."""
+    def boot():
+        with log.open("wb") as output:
+            return subprocess.run(args, cwd=tmp, stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
+
+    result = boot()
+    if arch == "x86_64":
+        # On busy Windows hosts the emulated PIT can fail its early kernel
+        # check. Only this specific pre-init panic is safe to retry. Never
+        # replay the formatter, a failed test, or any user-space action.
+        with log.open("rb") as stream:
+            start = stream.read(8192)
+        if (b"Kernel panic - not syncing: IO-APIC + timer doesn't work!" in start
+                and b"setup_IO_APIC+" in start and b"AIOS_HELPER_STARTED" not in start):
+            print("x86_64 helper: early IO-APIC timer panic before init, retrying once", flush=True)
+            log.with_suffix(".preinit.log").write_bytes(start)
+            result = boot()
+    return result
+
+
 def template():
     # This helper VM can only see a newly-created file in a private temporary
     # directory. Its formatter and startup code never enter either release.
@@ -136,17 +159,16 @@ poweroff -f
         root.write(tmp / "init.gz")
         with (tmp / "empty.img").open("xb") as file:
             file.truncate(DISK_BYTES)
-        result = subprocess.run([
+        log = BUILD / "template.log"
+        result = boot_helper("x86_64", [
             (QEMU / "qemu-system-x86_64.exe").resolve(), "-L", (QEMU / "share").resolve(),
             "-nodefaults", "-nic", "none", "-display", "none", "-serial", "stdio",
             "-machine", "q35,accel=tcg", "-cpu", "max", "-m", "512", "-no-reboot",
             "-drive", "if=none,id=empty,format=raw,file=empty.img",
             "-device", "virtio-blk-pci,drive=empty", "-kernel", "Image", "-initrd", "init.gz",
-            "-append", "console=ttyS0 rdinit=/init panic=1"], cwd=tmp, timeout=75,
-            capture_output=True)
-        (BUILD / "template.log").write_bytes(result.stdout + result.stderr)
+            "-append", "console=ttyS0 rdinit=/init panic=1"], tmp, log, timeout=75)
         raw = (tmp / "empty.img").read_bytes()
-        if (result.returncode or b"AIOS_TEMPLATE_OK" not in result.stdout or
+        if (result.returncode or b"AIOS_TEMPLATE_OK" not in log.read_bytes() or
                 len(raw) != DISK_BYTES or raw[1080:1082] != b"\x53\xef"):
             raise RuntimeError("Empty volume creation failed, see build/cross/template.log")
         (tmp / "seed.gz").write_bytes(gzip.compress(raw, mtime=0))

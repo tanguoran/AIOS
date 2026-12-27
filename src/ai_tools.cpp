@@ -144,8 +144,9 @@ string workspaceHint(Box area) {
     return "Root bounds in integer VU: x=0.." + std::to_string(area.w-1) +
            " y=" + std::to_string(top) + ".." + std::to_string(area.h-1) +
            ". Keep important controls clear of the floating input orb centered at (" +
-           std::to_string(area.w/2) + "," + std::to_string(area.h-5) +
-           "). The rest of the bottom row is usable. ";
+           std::to_string(area.w/2) + "," + std::to_string(area.h-ws::bottomInset) +
+           ") and the Dock launcher " + std::to_string(ws::dockPitch) +
+           " VU to its left. Both have 6x6 VU hit boxes. The rest of the bottom row is usable. ";
 }
 
 Json discover(const Workbench& s) {

@@ -5,7 +5,7 @@
 [版本目标、技术栈与验收清单](web-cards.md)覆盖阶段 4 和 5。[应用提供能力，AI 创造界面，操作系统管理运行环境](application-framework.md#下一版的应用分工)。首批覆盖 Windows QEMU 双架构和 Mac UTM ARM64，保留原生白板、现有 MCP、Orbit 独立浏览会话和无 WPE 基础版。
 
 1. **P0　统一显示和输入**　[Windows 双架构实验已通过](learning/42-surface-cards.md)。单表面和双表面共用[统一显示契约](app-surface.md#统一显示契约)，验证了缓冲区释放、过期帧、裁剪、焦点与捕获。十张独立 WebView 接入真实白板。固定卡片可移动，支持调整的卡片可放大、缩小、最大化和还原。保留日常入口，Mac UTM 待验收。
-2. **P1　AI 与应用**　[首批动态 WebView 卡片](learning/43-ai-web-cards.md)在 Windows 双架构验证了 MCP、按元素修改、批量布局、时间订阅和勾选进度保存。[HTML、CSS 与内联 SVG](html-cards.md)已接入相同工具。每张卡独立渲染，[个人对象服务](system-objects.md)管理备忘录、清单、计时与计数。[基础版也能独立工作](learning/46-personal-core.md)。[本机系统服务](local-services.md)已接入 12 类字段、时区、日程占用、通知、换算与来宾采样。界面支持精确文本编辑、追加样式、响应式排版与失败回滚。下一项用 [Orbit](orbit.md#混合卡片验证) 验证同一外框下的离线 UI 与独立网页，重排要保持网页、草稿和焦点。Linux 兼容原型单独接入一个未经修改的 Wayland 客户端，沿用白板外框、格点和输入。
+2. **P1　AI 与应用**　[首批动态 WebView 卡片](learning/43-ai-web-cards.md)在 Windows 双架构验证了 MCP、按元素修改、批量布局、时间订阅和勾选进度保存。[HTML、CSS 与内联 SVG](html-cards.md)已接入相同工具。每张卡独立渲染，[个人对象服务](system-objects.md)管理备忘录、清单、计时与计数。[基础版也能独立工作](learning/46-personal-core.md)。[本机系统服务](local-services.md)已接入 12 类字段、时区、日程占用、通知、换算与来宾采样。界面支持精确文本编辑、追加样式、响应式排版与失败回滚。下一项用 [Orbit](orbit.md#混合卡片验证) 验证同一外框下的离线 UI 与独立网页，重排要保持网页、草稿和焦点。[程序坞与统一窗口列表](dock.md)已接入原生白板，两种架构的[微信 Linux 版](linux-apps.md)已通过 Wayland [离线验证](learning/50-linux-apps.md)。Xwayland 单测 xeyes。[联网入口和独立资料盘](learning/51-linux-online.md)已验证至扫码前。下一阶段处理真实会话、输入法与托盘。应用无需接入 AI 框架。
 3. **P2　性能与回归**　双架构十卡验收，三十卡容量探索。记录内存、CPU、输入延迟、故障影响和关闭回收。对比 Orbit 原生控件与混合卡片的成本，分别报告基础版、Mac UTM 和原生应用兼容结果。
 
 ## 现有能力的持续回归

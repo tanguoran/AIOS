@@ -8,9 +8,9 @@
 
 ## 统一显示契约
 
-[v0.0.7 P0](learning/42-surface-cards.md)已实现 [SurfaceSource](../src/surface_source.hpp) 和 [SurfaceGroup](../src/surface_group.hpp)。首个适配器是现有 App Surface 的 `orbit::Server`。Orbit 自主整窗、实验卡和 [AI 生成的 Web 卡片](learning/43-ai-web-cards.md)使用同一组装与命中逻辑，A/B 仍由原生控件管理页面端口，共用底层像素合成。实验用两路独立连接验证单卡多表面，Orbit 的 WebView 工具栏与 Wayland 适配待后续验证。
+[v0.0.7 P0](learning/42-surface-cards.md)已实现 [SurfaceSource](../src/surface_source.hpp) 和 [SurfaceGroup](../src/surface_group.hpp)。首个适配器是现有 App Surface 的 `orbit::Server`。Orbit 自主整窗、实验卡和 [AI 生成的 Web 卡片](learning/43-ai-web-cards.md)使用同一组装与命中逻辑，A/B 仍由原生控件管理页面端口，共用底层像素合成。实验用两路独立连接验证单卡多表面，Orbit 的 WebView 工具栏待后续验证。独立 Linux 实验镜像另有 [Wayland 顶层与弹出层适配](learning/50-linux-apps.md)。
 
-**Card 管窗口，Surface 提交画面，Buffer 保存一帧像素。** 卡片管理器维护 `card_id` 和窗口状态。每个可独立更新的内容源对应一个带代次的 `surface_ref`，通过卡片内的槽位声明局部区域和层次。一个槽位可以在生产者重启后绑定新的表面，卡片身份保持稳定。模型只需操作卡片、公开控件和内容槽，无需接触进程号、缓冲区或文件描述符。
+**在卡片路径上，Card 管理视图，Surface 提交画面，Buffer 保存一帧像素。** 卡片管理器维护 `card_id` 和窗口状态。每个可独立更新的内容源对应一个带代次的 `surface_ref`，通过卡片内的槽位声明局部区域和层次。一个槽位可以在生产者重启后绑定新的表面，卡片身份保持稳定。模型只需操作卡片、公开控件和内容槽，无需接触进程号、缓冲区或文件描述符。
 
 | 阶段 | 计划中的共同规则 |
 | --- | --- |
@@ -20,9 +20,11 @@
 | 尺寸与焦点 | 同一布局代次下提交有效画面后再启用新命中区。键盘只送往当前焦点。移动整卡复用画面，调整内容大小才协商新视口。试绘、拖动和重排不提交业务操作 |
 | 隐藏与回收 | 最小化通知生产者降低刷新频率。关闭或断联先取消捕获、焦点、订阅和旧代次，再回收缓冲区。离场缓存只可显示。子表面失效时仍能操作系统外框 |
 
-首个后端沿用 [AIOS 自研传输](../orbit/surface.cpp)的 Unix 域套接字、`memfd`、`mmap` 和共享内存双缓冲。WebView、相机和 Wayland 客户端可以采用不同的缓冲区来源。后续可评估 DMA-BUF 传帧。Wayland 适配原型的候选包括 wlroots、Smithay 和 libweston，具体选型待实测。统一契约不要求每个按钮拥有单独进程或缓冲区。
+首个后端沿用 [AIOS 自研传输](../orbit/surface.cpp)的 Unix 域套接字、`memfd`、`mmap` 和共享内存双缓冲。WebView、相机和 Wayland 客户端可以采用不同的缓冲区来源。后续可评估 DMA-BUF 传帧。来宾 Wayland 适配采用 wlroots headless 和 Pixman。每个顶层通过专属通道交付只读 ARGB 帧，在窗口层与卡片共用布局、合成和命中。统一契约不要求每个按钮拥有单独进程或缓冲区。
 
 背景、工作区、系统顶栏与输入球、模态提示和指针按层合成。系统可以合并绘制同层元素。网页或普通卡片不得覆盖可信来源、权限提示和系统关闭操作。
+
+**[Linux 原生窗口与程序坞](linux-apps.md)**　以微信 Linux 版验证完整自主窗口。L6 用统一的窗口记录管理几何、层次、焦点和可用操作。内容卡片关联自己的 `card_id`，外部顶层窗口关联兼容进程发出的短期窗口引用。系统侧适配标准 Wayland 或 X11，应用无需创建 Card、实现 AIOS 的 Surface 接口或接入 AI。独立顶层可与白板卡片交错，图片窗口、弹出层和托盘按实际角色管理。[程序坞](dock.md)按应用归组。已验证官方微信在两种 Windows QEMU 来宾中启动、输入、关闭，以及[联网登录页与独立资料盘](learning/51-linux-online.md)。真实登录、托盘与聊天留待单独验收。
 
 ## 两个独立选择
 

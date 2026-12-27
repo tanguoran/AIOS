@@ -3,6 +3,7 @@
 #include "raster.hpp"
 #include "result_verification.hpp"
 #include "library.hpp"
+#include "window_manager.hpp"
 #include "system_settings.hpp"
 #include <chrono>
 namespace canvas { class BoardMotion; }
@@ -43,6 +44,7 @@ struct Hit {
     int radius=0;
     Rect cardBounds{};
     int cardRadius=0;
+    canvas::wm::Key window{};
     bool contains(int x,int y) const;
     bool overlaps(Rect other) const;
 };
@@ -79,6 +81,8 @@ struct UI : canvas::Raster {
     std::vector<cp::Box> externalAreas() const;
 #endif
     Workbench model;
+    canvas::wm::Windows windows;
+    canvas::wm::Dock dock;
     bool cloud=false,connected=false,enabled=false,working=false,typing=false,reading=false;
     bool localReceipt=false,offlineCanvas=false;
     bool expandAnswer=false;

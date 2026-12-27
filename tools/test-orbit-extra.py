@@ -211,6 +211,7 @@ class Trial:
         self.vm, self.monitor = vm, monitor
         canvas.expect(vm,b"Protocol ready 1280x800 uid=1000",timeout=60)
         canvas.expect(vm,b"Orbit WPE started mode=C",timeout=60)
+        monitor.key("f1")
         self.wait(blank,"blank")
         monitor.move(484,492)
         monitor.button(True)

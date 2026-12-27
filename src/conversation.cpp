@@ -358,7 +358,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     if(control&&terminal&&ui.cloud&&text.rfind("canvas ",0)==0)return canvasCommand(text.substr(7));
     if(control&&text.rfind("local ",0)==0)return "Invalid AI command or cloud disabled. Type ai help.";
     if(isQuestion(line)&&!ui.enabled)return "Inference unavailable. Connect a model.";
-    if(line[0]=='?'&&!compat&&!boardReady())return "The whiteboard is updating. Try again shortly.";
+    if(line[0]=='?'&&!compat&&!boardReady(true))return "The whiteboard is updating. Try again shortly.";
     if(!networkEnabled)return "Network profile disabled.";
     probing=false;
     bool structured=false;
@@ -624,6 +624,16 @@ bool Conversation::launch(){
     if(!active())return false;
     if(toolOp.waiting)return true;
     if(windowOp.waiting)return true;
+#ifdef AIOS_WEB_CARDS
+    // A question submitted during a cold start must not see an empty
+    // rectangle in place of a still-loading content card. The normal turn
+    // deadline and cancellation continue to apply while WebKit starts.
+    if(!probing&&!compat&&context.canvasAllowed()&&ui.cardsHost&&ui.cardsHost->restoring()){
+        awaitFrameUntil=ms()+500;
+        ui.working=true;
+        return true;
+    }
+#endif
     // A tool can commit between two POSTs, before the compositor runs.
     // Yield to it without blocking input or creating a second worker.
     const bool waitingForControls=agent.action=="canvas_layout"&&recovery.commits&&!layoutPresented();
@@ -1631,7 +1641,7 @@ bool Conversation::settleWindow(){
         frame.state=="collapsed"&&frame.launcher;
     else if(verb=="minimize")verified=frame.state==(op.launcher?"closed":"hidden");
     else if(verb=="maximize")verified=frame.state=="visible"&&frame.maximized;
-    else if(verb=="restore")verified=frame.state==(op.launcher?"collapsed":"visible")&&
+    else if(verb=="restore")verified=frame.state==(op.launcher&&frameOffer.at("state")!="collapsed"?"collapsed":"visible")&&
         (frameOffer.at("state")!="visible"||!frame.maximized);
     else if(verb=="move"||verb=="resize")
         verified=frame.bounds.x==op.bounds.x&&frame.bounds.y==op.bounds.y&&

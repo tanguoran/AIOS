@@ -6,6 +6,7 @@
 
 namespace orbit {
 bool bridgeTick();
+bool takeWindowRequest();
 bool bridgeReady();
 bool bridgeIdleStart();
 bool bridgeDiscover();

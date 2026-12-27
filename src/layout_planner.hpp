@@ -169,12 +169,10 @@ struct Planner {
             }
             const int cx=2*b.x+w-right,cy=2*b.y+h-end-top;
             const int edge=std::min({b.x-gridX,b.y-top,right-b.x-w,end-b.y-h});
-            // The orb floats above content. Prefer a clear spot at equal
-            // movement cost, while keeping every location and VU available.
-            namespace ws=canvas::workspace;
-            constexpr int r=ws::orbRadius;
-            const Box orb{right/2-r,end-5-r,2*r,2*r};
-            const int covered=close(b,orb,0)+(first&&close(to,orb,0))+(second&&close(other,orb,0));
+            // Prefer a free spot around both resting shell controls.
+            // The transient expanded Dock never triggers a reflow.
+            auto occluded=[&](Box box){return canvas::workspace::underControls(box,right,end);};
+            const int covered=occluded(b)+(first&&occluded(to))+(second&&occluded(other));
             Rank value{permission,count,delta,!preferred.empty()&&preferred!=dir,covered,neighbor,
                        directionCost,alignment,otherGap,-alignments,ref.w?edge:cx*cx+cy*cy,b.y,b.x};
             if(value>=rank)return;

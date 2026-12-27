@@ -2,6 +2,7 @@
 #include "protocol_ui.hpp"
 #include "prefab.hpp"
 #include "workspace.hpp"
+#include "desktop_canvas.hpp"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -58,6 +59,30 @@ void dial(int u){
     assert(ui.hit(15*u,69*u).target==control&&ui.activate(control));
     ui.draw();
     assert(at(32,47)!=0xe04455&&at(89,47)==0xe04455);
+    {
+        // Rebuild without the original definitions, action log or IDs.
+        UI fresh(160*u,100*u);
+        fresh.cloud=true;
+        auto records=canvas::desktop::capture(s);
+        auto wire=Json{{"v",1},{"items",records}}.dump(-1,' ',true);
+        auto saved=aios::desktop::decode(wire,false);
+        assert(!saved.is_null()&&saved.at("items")==records);
+        assert(canvas::desktop::restore(fresh.model,records)==2);
+        assert(fresh.model.aiRoots.size()==2&&fresh.model.next==1);
+        fresh.secondsOfDay=ui.secondsOfDay;
+        fresh.draw();
+        auto red=[&](int x){return fresh.pixels[47*u*fresh.W+x*u]==0xe04455;};
+        assert(!red(32)&&red(89)&&fresh.liveSeconds);
+        auto toggle=fresh.hit(15*u,69*u).target;
+        assert(toggle&&fresh.activate(toggle));
+        fresh.draw();
+        assert(red(32)&&red(89));
+        // Malformed local events or graphics must not drop a healthy peer.
+        records[0]["node"]["children"][0]["marks"][0]["type"]="unsupported";
+        demo::Workbench clean;
+        assert(canvas::desktop::restore(clean,records)==1&&clean.view.find("ai.another"));
+        assert(!clean.view.find("ai.dial")&&clean.aiRoots.size()==1);
+    }
     ui.secondsOfDay+=15;
     ui.draw();
     assert(at(22,38)!=0xe04455&&at(79,38)==0xe04455);
@@ -66,6 +91,12 @@ void dial(int u){
     assert(at(22,38)==0xe04455&&s.view.revision==2);
     assert(s.move(id,17,21));
     assert(!ui.activate(control)); // stale hit
+    {
+        demo::Workbench moved;
+        assert(canvas::desktop::restore(moved,canvas::desktop::capture(s))==2);
+        const auto* dial=moved.view.find("ai.dial");
+        assert(dial&&dial->bounds.x==17&&dial->bounds.y==21&&moved.runtime.manual(dial->id));
+    }
     ui.draw();
     assert(ui.hit(24*u,75*u).target==control);
     assert(op(ui,{{"kind","remove"},{"target",id}})["status"]=="committed");

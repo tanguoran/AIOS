@@ -299,6 +299,7 @@ const WidgetSDK=(()=>{
     version=next;previous='';
     editing.clear();
     project(data.state);
+    if(Number.isInteger(data.scroll)&&data.scroll>=0&&data.scroll<=1000000)preferredY=data.scroll;
     viewport.scrollTop=preferredY;
     if(markup){
       if(data.validateView&&!markupVisible())invalid('invalid_empty_view');

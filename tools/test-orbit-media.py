@@ -133,7 +133,9 @@ def exercise(vm, monitor, *, serial=None, timeout_scale=1, codec="H.264"):
         if errors:
             raise RuntimeError(f"Unexpected Orbit error(s): {errors}")
 
+    expect(b"Protocol ready 1280x800 uid=1000", timeout=60)
     expect(b"Orbit WPE started mode=C", timeout=60)
+    monitor.key("f1")
     if serial:
         serial.command("ai status", "cloud=off key=missing")
     else:

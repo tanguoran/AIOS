@@ -1,6 +1,8 @@
 # 系统架构
 
-**[v0.0.7 卡片架构](web-cards.md)**　[应用](application-framework.md#下一版的应用分工)发布业务能力和可选界面。L4 Core 管理授权并核实业务结果，L5 通过 MCP 按最新状态设计界面，L6 维护 Card 的身份、VU 外框、焦点和可用动作，按[统一显示契约](app-surface.md#统一显示契约)合成各 Surface 提交的画面。[P0 测试镜像](learning/42-surface-cards.md)已接入十张 Web 卡片，每卡一个独立的 UI WebView。[Orbit](orbit.md#混合卡片验证) 将尝试在同一卡片内组合控件与独立网页。Linux 应用通过 Wayland 适配原型保留原生窗口，沿用白板的外框与格点。[P1 开发镜像](learning/43-ai-web-cards.md)在 Orbit 之外增加了独立的离线卡片服务。无 WPE 基础版保留。
+**[开机桌面](learning/49-desktop-restore.md)**　L6 在画面提交后通过 `system.desktop` 按用户保存原生场景和 WebView 清单。L4 把业务数据与展示记录分开。重启时 L6 校验视图、建立新的运行期身份和绑定，从 `system.objects` 读取当前数据。整个恢复过程无需 L5 推理。Orbit 单独启动为空地址框。
+
+**[v0.0.7 卡片架构](web-cards.md)**　[应用](application-framework.md#下一版的应用分工)发布业务能力和可选界面。L4 Core 管理授权并核实业务结果，L5 通过 MCP 按最新状态设计界面，L6 维护 Card 的身份、VU 外框、焦点和可用动作，按[统一显示契约](app-surface.md#统一显示契约)合成各 Surface 提交的画面。[P0 测试镜像](learning/42-surface-cards.md)已接入十张 Web 卡片，每卡一个独立的 UI WebView。[Orbit](orbit.md#混合卡片验证) 将尝试在同一卡片内组合控件与独立网页。[Linux 原生应用兼容](linux-apps.md)以微信为样例。应用直接使用标准 Linux 接口，AIOS 提供运行环境、[程序坞](dock.md)和窗口管理，不要求应用适配 AI 框架。独立的[双架构实验镜像](learning/50-linux-apps.md)已用 wlroots 验证官方微信和 GTK 3 的 Wayland 窗口，另用 xeyes 验证 Xwayland。[P1 开发镜像](learning/43-ai-web-cards.md)在 Orbit 之外增加了独立的离线卡片服务。无 WPE 基础版保留。
 
 [个人对象服务](system-objects.md)同时编入基础版与 Orbit 版的 Core。没有 WebKit 或推理服务也能经受信串口操作。L5 通过 `system.canvas` 提交 HTML、CSS、内联 SVG 或旧版元素声明，调用 `system.personal` 申请对象操作。L6 处理真实键鼠和绑定刷新，重画只能引用已有字段。来宾内的 L4 Core 使用 SQLite 保存正文、清单、计时状态、计数和视图定义。关闭移除视图，删除需要本机用户单独确认。
 

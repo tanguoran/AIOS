@@ -1861,7 +1861,7 @@ def run_guest(arch, clock=None, *, dismiss=False, edit=False, recipe=False, cont
             with initrd.open("ab") as out:
                 out.write(b"\0" * (-out.tell() % 4))
                 out.write(guard.data)
-        with guest(arch, "WB" if prefab else "WA", initrd=initrd, logs=tmp, accelerate=True, staged=True) as (_, monitor, serial):
+        with guest(arch, "WB" if prefab else "WA", expand=True, initrd=initrd, logs=tmp, accelerate=True, staged=True) as (_, monitor, serial):
             console = Console(serial, fixture)
             if clock or dismiss or edit or recipe or content or orbit_ui:
                 console.wait(0, b"Protocol ready 1280x800 uid=1000", b"AIOS: eth0 ready ip=",

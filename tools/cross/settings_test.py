@@ -62,8 +62,7 @@ def exercise(ask, run, monitor, serial):
             require(board["web_cards"]["bar_vu"]==0 and board["web_cards"]["corner_radius_vu"]>0,
                     "Content viewport still reserves a title bar")
             base = "section{padding:30px;min-height:100vh;"
-            # A persistent record keeps its view after reboot. A graphic
-            # without data is deliberately session-only.
+            # Both cards also exercise binding to existing records on boot.
             def card(title, style):
                 doc = f'<section>{title} <span id="n" data-bind="counter.value"></span></section>'
                 return dict(make(title, doc, base+style, 14), data=[dict(id="n", kind="counter", value=4)])
@@ -184,6 +183,11 @@ def exercise(ask, run, monitor, serial):
     time.sleep(.75)
     ask("Check F6 close", gone)
     sample(monitor,True)
+    # Leave the full settings panel open. The next F6 must open the
+    # panel on a clean desktop, not close an accidentally restored one.
+    monitor.key("f6")
+    time.sleep(.75)
+    ask("Is the full settings panel still open?", read_full)
     print("PASS typed reads, rejected model write, toggle release, Wi-Fi and connection, drag, F6 and close",flush=True)
 
     def restart(run, guest, serial, rows):

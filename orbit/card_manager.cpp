@@ -57,7 +57,10 @@ std::vector<cp::Box> CardsHost::exclusions(const UI& ui)const{
     for(const auto& node:ui.model.view.root.children)
         if(node.visible&&!node.internal)boxes.push_back(node.bounds);
     const auto area=ui.model.runtime.discover().area;
-    boxes.push_back({area.w/2-3,area.h-8,6,6});
+    boxes.push_back(canvas::workspace::prompt(area.w,area.h));
+    if(ui.dock.enabled)boxes.push_back(canvas::workspace::launcher(area.w,area.h));
+    for(const auto& w:ui.windows.written)
+        if(w.key.kind==canvas::wm::Kind::Linux&&!w.minimized)boxes.push_back(w.box);
     return boxes;
 }
 
@@ -348,6 +351,7 @@ bool CardsHost::post(UI& ui,Card& c,View& view,unsigned rollback){
         {"checked",ports&&view.document.compiled?view.checked:Json::array()},{"ports",ports},{"saved",c.saved},
         {"state",ports?projection(view):Json::object()}};
     if(c.next&&!c.next->created)data["trial"]=true;
+    if((!c.next||c.next->resuming)&&view.scroll)data["scroll"]=view.scroll;
     if(c.next&&c.next->legacy)data["legacy"]=true;
     if(c.next&&c.next->action!="layout")data["validateView"]=true;
     if(c.next&&!c.next->resuming&&!c.next->legacy&&
@@ -371,6 +375,8 @@ void CardsHost::abort(UI& ui,const char* error){
                         "Do not repeat the write. Check the current view or reopen the saved record.";
         return;
     }
+    if(!pending.empty()&&cards[pending.front()].next&&cards[pending.front()].next->resuming)
+        resumeFailed(pending.size());
     for(int i:pending){
         auto& c=cards[i];
         if(!c.next)continue;
@@ -403,8 +409,12 @@ bool CardsHost::settle(UI& ui){
     auto missingFrame=[](const Card& c,const View& view){
         return !view.measured||!c.server->ready()||c.server->frameLabel()!=to_string(view.stamp);
     };
-    if(millis()>=timeout||interaction!=ui.model.interactionSerial){
-        if(interaction!=ui.model.interactionSerial){
+    // A boot projection has a saved rectangle and no grants. Moving Orbit
+    // or another card cannot invalidate that independent stored view.
+    const bool boot=!pending.empty()&&cards[pending.front()].next->resuming;
+    const bool stale=!boot&&interaction!=ui.model.interactionSerial;
+    if(millis()>=timeout||stale){
+        if(stale){
             abort(ui,"stale");
             return true;
         }
@@ -516,6 +526,13 @@ void CardsHost::commit(){
             row["checked_count"]=c.checked.size();
             row["scrollable"]=c.overflow;
             raise(i);
+            // Preserve the order among restored cards. The startup address
+            // strip stays reachable even over a maximized WebView.
+            if(d.resuming){
+                c.front=false;
+                publishingResume=true;
+                resumeQueue.pop_front();
+            }
         }
         receipt["results"].push_back(std::move(row));
     }
@@ -534,6 +551,7 @@ void CardsHost::written(){
         }
         bind(i);
     }
+    publishingResume=false;
     installed=false;pending.clear();
     receipt["verified"]=proved;
     receipt["status"]=proved?"committed":"unconfirmed";
@@ -815,31 +833,53 @@ void CardsHost::sampleServices(const View& c,Json& packet,long long tick){
     }
 }
 
-CardsHost::string CardsHost::restore(UI& ui,const string& id,bool resuming){
-    if(!ports||!safeKey(id)||busy()||captured())return "unavailable";
-    for(const auto& c:cards)if(c.server&&c.object==id)return "already_open";
-    auto record=service({{"op","load"},{"key",id}});
-    if(record.value("ok",false)){
-        auto op=record.at("source");
-        auto& g=record.at("geometry");
-        const auto area=canvas::workspace::usable(ui.model.runtime.discover().area);
+CardsHost::string CardsHost::restoreViews(UI& ui,std::vector<StoredView> views,bool boot){
+    const auto area=canvas::workspace::usable(ui.model.runtime.discover().area);
+    auto ops=Json::array();
+    for(auto& view:views){
+        auto& record=view.record;
+        if(!record.contains("source")||!record.contains("geometry"))return "invalid";
+        auto op=std::move(record["source"]);
+        const auto& g=record.at("geometry");
+        if(!keys(op,{"title","resizable","style","elements","html","css"})||
+           !g.is_array()||g.size()!=5||!g[4].is_boolean())return "invalid";
+        for(int i=0;i<4;++i)if(!number(g[i],i<2?0:1,4096))return "invalid";
         const int w=std::clamp(g[2].get<int>(),canvas::web::minWidth,area.w);
         const int h=std::clamp(g[3].get<int>(),canvas::web::minHeight+bar,area.h);
-        cp::Box normal{std::clamp(g[0].get<int>(),area.x,area.x+area.w-w),
-                       std::clamp(g[1].get<int>(),area.y,area.y+area.h-h),w,h};
-        const bool full=g[4].get<bool>()&&op.contains("resizable")&&op["resizable"]==true;
-        auto box=full?area:normal;
+        view.normal={std::clamp(g[0].get<int>(),area.x,area.x+area.w-w),
+                     std::clamp(g[1].get<int>(),area.y,area.y+area.h-h),w,h};
+        view.full=g[4].get<bool>()&&op.contains("resizable")&&op.at("resizable")==true;
+        auto box=view.full?area:view.normal;
         op["op"]="create";op["viewportVU"]=sizeOf(box);op["at"]=Json::array({box.x,box.y});
-        auto response=apply(ui,0,{{"ops",Json::array({op})}});
-        if(field(response,"status")!="pending"||pending.empty())return field(response,"error");
-        auto& c=cards[pending.front()];
-        auto& d=*c.next;
-        d.normal=normal;d.full=full;d.view.object=id;d.resuming=resuming;
-        d.view.values=std::move(record["state"]);
-        checkedFromCore(d.view);
-        c.saved=true;
-        return "pending";
+        ops.push_back(std::move(op));
     }
+    auto response=apply(ui,0,{{"ops",std::move(ops)}});
+    if(field(response,"status")!="pending")return field(response,"error");
+    for(size_t i=0;i<views.size();++i){
+        auto& view=views[i];
+        auto& c=cards[pending[i]];
+        auto& d=*c.next;
+        d.normal=view.normal;d.full=view.full;d.view.object=view.key;d.resuming=boot;
+        if(!view.key.empty()){
+            d.view.values=std::move(view.record["state"]);
+            checkedFromCore(d.view);
+            c.saved=true;
+        }
+        if(boot){
+            const auto& item=resumeQueue[i];
+            c.manual=item.contains("manual")&&item.at("manual")==true;
+            if(item.contains("scroll")&&number(item.at("scroll"),0,1000000))
+                d.view.scroll=item.at("scroll").get<int>();
+        }
+    }
+    return "pending";
+}
+
+CardsHost::string CardsHost::restore(UI& ui,const string& id){
+    if(!objectPortReady()||!safeKey(id))return "unavailable";
+    for(const auto& c:cards)if(c.server&&c.object==id)return "already_open";
+    auto record=service({{"op","load"},{"key",id}});
+    if(record.value("ok",false))return restoreViews(ui,{{id,std::move(record)}},false);
     if(field(record,"error")!="not_found")return field(record,"error");
     // Lazy, one-way import of P1's old explicit checklist snapshots.
     const auto data=ai::parseArguments(canvas::CoreClient{}.widgetProgress("load "+id));
@@ -885,7 +925,7 @@ CardsHost::string CardsHost::control(UI& ui,const string& cmd){
         return Json{{"cards",views},{"html_count",htmlCount},{"pending",busy()||!resumeQueue.empty()},
                     {"deleting",ui.personal&&ui.personal->presented()},{"ports",ports}}.dump();
     }
-    if(busy()||captured())return "busy";
+    if(restoring()||busy()||captured())return "busy";
     if(cmd=="cards list"){
         auto saved=service({{"op","list"}});
         if(!saved.value("ok",false)||!ports)return "unavailable";

@@ -98,6 +98,14 @@ class GuideTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     guide.checked_guide(text, self.catalog)
 
+    def test_linux_entry_and_uid(self):
+        for before, after in (("/usr/bin/wechat", "/usr/bin/test"), ("`1011`", "`1010`")):
+            with self.subTest(before=before):
+                text = self.text.replace(before, after, 1)
+                self.assertNotEqual(text, self.text)
+                with self.assertRaisesRegex(ValueError, "Linux launch catalog"):
+                    guide.checked_guide(text, self.catalog)
+
     def test_key_mismatch(self):
         read = guide.read
 

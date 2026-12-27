@@ -50,6 +50,7 @@ struct Workbench {
     bool showClock();
     bool showExplorer(const string& title,const std::vector<std::pair<string,string>>& items);
     bool selectExplorer(int index);
+    void restored();
     bool compare(bool explicitRequest);
     bool select(int stage);
     bool expand(bool open);

@@ -155,6 +155,26 @@ def click_rounds(monitor, serial, boxes, first):
         print(f"PASS round {i}, {len(boxes)-first} markers changed", flush=True)
 
 
+def overview_page(monitor, serial):
+    # The first row in the overview is the maximized browser. With ten
+    # cards present, Page Down must reach another page and select a card.
+    from dock_test import key
+    boxes = list(layouts(serial).values())
+    def visible_markers():
+        pixels = frame(monitor)
+        return sum(marker(pixels, box) == RED for box in boxes)
+    wait_until(lambda: visible_markers() == 0, "maximized Orbit to cover the ten cards")
+    begin = serial.offset()
+    key(monitor, "f7", "right", "ret", "pgdn", "ret")
+    serial.wait("DOCK action=0 app= kind=2 accepted=1", begin, timeout=10)
+    wait_until(lambda: visible_markers() == 1, "a single card above Orbit from page two")
+    if EVENTS.search(serial.path.read_bytes()[begin:]):
+        raise RuntimeError("Switching windows sent a click to a card")
+    monitor.click(round(65 * UNIT), round(8.5 * UNIT))
+    wait_until(lambda: visible_markers() == 0, "Orbit to regain focus over the selected card")
+    print("PASS Dock overview paged through 11 windows, raised one WebView, returned to Orbit", flush=True)
+
+
 def orbit_resizes(monitor, serial):
     def expect(state, bounds=None):
         def check():
@@ -166,9 +186,11 @@ def orbit_resizes(monitor, serial):
     monitor.key("f1")
     original = [2, 12, 117, 72]
     expect("visible", original)
-    for _ in range(2):
+    for cycle in range(2):
         monitor.click(round(105.5 * UNIT), round(14.5 * UNIT))
         expect("visible", [0, 6, 178, 94])
+        if not cycle:
+            overview_page(monitor, serial)
         monitor.click(RESOLUTION[0] - round(13.5 * UNIT), round(8.5 * UNIT))
         expect("visible", original)
     monitor.key("f2")

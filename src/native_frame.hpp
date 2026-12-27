@@ -42,13 +42,13 @@ public:
     }
 
     template<class Draw>
-    void window(Rect w, Rect content, bool focused, Draw drawContent) const {
+    void window(Rect w, Rect content, bool focused, Draw drawContent, bool opaqueSlot=true) const {
         ui.shade({w.x,w.y+u(1),w.w,w.h},u(3),34);
         ui.box(w,dark?(focused?0x6184bb:0x445775):focused?0x9dbaf9:0xb4c6dc,u(2));
         ui.box({w.x+1,w.y+1,w.w-2,w.h-2},paper,u(1.9));
         const auto previous = ui.clip;
         ui.clip = clipped(content);
-        ui.box(content,dark?0x192639:0xf1f5fc);
+        if(opaqueSlot)ui.box(content,dark?0x192639:0xf1f5fc);
         drawContent();
         ui.clip = previous;
     }
@@ -68,11 +68,13 @@ public:
     // identity information when shortening a long status string.
     template<class Status>
     void caption(Rect w, Rect content, Rect firstButton, const std::string& title,
-                 const std::string& notice, bool pending, Status status) const {
+                 const std::string& notice, bool pending, Status status, bool defaultIcon=true) const {
         const int cy = w.y+u(2.5), x = w.x+u(3);
         ui.line(w.x+2,content.y-1,w.x+w.w-3,content.y-1,divider,1);
-        ui.box({x-u(1.18),cy-u(1.18),u(2.36),u(2.36)},blue,u(1.18));
-        ui.box({x-u(.66),cy-u(.66),u(1.32),u(1.32)},paper,u(.66));
+        if (defaultIcon) {
+            ui.box({x-u(1.18),cy-u(1.18),u(2.36),u(2.36)},blue,u(1.18));
+            ui.box({x-u(.66),cy-u(.66),u(1.32),u(1.32)},paper,u(.66));
+        }
         const int right = (firstButton.w ? firstButton.x : w.x+w.w)-u(1);
         const int split = w.x+std::max(u(13.7),u(7.4+ui.textWidthVU(title,2.12,true)));
         const int left = split+u(3.7);

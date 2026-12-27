@@ -106,7 +106,7 @@ def compile_guest(arch):
     base = [ZIG, "c++", "-target", f"{arch}-linux-musl", "-static", "-O2", "-g",
             "-std=c++17", "-fno-exceptions", "-fno-rtti", "-DNDEBUG", "-Isrc",
             "-I.cache/win/json-3.12.0/include", "-I.cache/win/curl-8.23.0/include", "-I.cache/sqlite"]
-    inputs = sorted(Path("src").glob("*.hpp")) + [Path("src/stb_image.h"), Path(__file__),
+    inputs = sorted(Path("src").glob("*.hpp")) + [Path("src/stb_image.h"), Path("src/linux_catalog.h"), Path(__file__),
                                                  Path("tools/cross/packages.json"), Path("tools/cross/setup.py"),
                                                  Path("tools/sqlite_source.py")]
     common = hashlib.sha256(str(base).encode())

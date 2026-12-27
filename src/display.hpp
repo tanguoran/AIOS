@@ -7,9 +7,9 @@ namespace canvas {
 struct Input {
 #ifdef AIOS_ORBIT
     // The browser needs the physical key state, not a synthesized character.
-    enum Type { Move, Down, Up, Wheel, Key, KeyUp, KeyRepeat, Cancel };
+    enum Type { Move, Down, Up, Wheel, Key, KeyUp, KeyRepeat, Cancel, RightDown, RightUp };
 #else
-    enum Type { Move, Down, Up, Wheel, Key };
+    enum Type { Move, Down, Up, Wheel, Key, RightDown, RightUp };
 #endif
     Type type;
     int x;
@@ -25,6 +25,8 @@ public:
     Display& operator=(const Display&) = delete;
 
     bool open();
+    // Start after dropping privileges. The worker handles evdev only.
+    bool bufferInput();
     int width() const;
     int height() const;
 
@@ -34,9 +36,9 @@ public:
 
     // Zero polls once, negative waits indefinitely. Keys include autorepeat.
     bool next(Input& ev, int timeoutMs);
-    // Inspect only events from the current evdev read. Never wait for a batch.
+    // Inspect only already queued events. Never wait for a batch.
     bool peek(Input& ev) const;
-    // Advance only through adjacent motion reports already in the same read.
+    // Advance through adjacent moves only. Never cross a key or button edge.
     void coalesceMoves(Input& move);
 #ifdef AIOS_ORBIT
     // A surface packet wakes the compositor even if evdev is idle.

@@ -25,7 +25,8 @@ class Host {
     std::string submitted;
     std::chrono::steady_clock::time_point closeDeadline{};
     bool restart();
-    void collapse(const demo::UI& ui);
+    void collapse(const demo::UI& ui, bool startup=false);
+    bool expand(const demo::UI& ui);
     cp::Box bounds{2,12,117,72}, original{}, normal{};
     struct Layout {
         cp::Box vu{};
@@ -65,6 +66,9 @@ public:
     std::string manageWindow(demo::UI& ui, const std::string& action, cp::Box target = {});
     bool closingSession() const { return closing; }
     bool compact() const { return launcher.has_value(); }
+    bool captured() const { return capture != Capture::None; }
+    bool full() const { return maximized && !launcher; }
+    void activate() { requestFocus=true; }
     bool placing() const { return capture == Capture::Drag || capture == Capture::Resize; }
     bool takePlacementChange();
     void start(demo::UI&);

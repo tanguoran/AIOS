@@ -200,6 +200,16 @@ bool Workbench::showExplorer(const string& title,const std::vector<std::pair<str
     explorerIndex=0;
     return true;
 }
+void Workbench::restored(){
+    view=runtime.inspect();
+    if(auto* card=view.find("explorer")){
+        explorerId=card->id;
+        for(int i=0;i<4;++i){
+            auto* body=view.find("explorerBody"+to_string(i));
+            if(body&&body->visible)explorerIndex=i;
+        }
+    }
+}
 bool Workbench::selectExplorer(int index) {
     auto card=view.find("explorer");
     if(!card||card->id!=explorerId||card->pinned||runtime.captured()||index<0||index>=4)return false;

@@ -88,6 +88,17 @@ def catalog():
         raise ValueError("incomplete or duplicate settings catalog")
     data["设置可切换项"] = [key for key, enabled in options if enabled=="true"]
     data["设置只读项"] = [key for key, enabled in options if enabled=="false"]
+    data["system.desktop 操作"] = sorted(set(re.findall(r'\bop\s*[!=]=\s*"(\w+)"',
+        store.split("PersonalStore::desktop(", 1)[1].split("PersonalStore::preferences(", 1)[0])))
+    desktop = store.split("PersonalStore::desktop(", 1)[1].split("PersonalStore::preferences(", 1)[0]
+    data["system.desktop 分区"] = sorted(set(re.findall(r'\bscope\s*[!=]=\s*"(\w+)"', desktop)))
+    installed = capture(read("src/linux_catalog.h"), r'gui_apps\[GUI_COUNT\]\s*=\s*\{(.*?)\};')
+    clients = re.findall(r'\{\s*"([a-z0-9_-]+)"\s*,\s*"[^"]+"\s*,\s*"(/usr/bin/[a-z0-9_-]+)"'
+                         r'\s*,\s*"([a-z0-9_-]+)"\s*,\s*(\d+)\s*\}', installed)
+    if (len(clients) != installed.count("{") or len({a[0] for a in clients}) != len(clients)
+            or len({a[3] for a in clients}) != len(clients)):
+        raise ValueError("invalid Linux launch catalog")
+    data["Linux 兼容入口"] = [name+" @ "+exe+" @ "+uid for name, exe, user, uid in clients]
     data["system.settings 操作"] = sorted(set(re.findall(r'\bop\s*[!=]=\s*"(\w+)"',
         store.split("PersonalStore::preferences(", 1)[1].split("PersonalStore::call(", 1)[0])))
     data["system.objects 操作"] = sorted(set(re.findall(r'\bop\s*[!=]=\s*"(\w+)"',
@@ -218,6 +229,9 @@ def check_tables(head, data):
 
     ipc = [key+" @ "+cells[1] for names, cells in entries("Core 注册表") for key in names[0]]
     equivalent("Core IPC access in guide", ipc, data["Core IPC"])
+    programs = [" @ ".join(col[0] for col in names[:3]) for names, _ in entries("程序坞和原生 Linux 窗口")
+                if len(names) >= 3 and all(len(col)==1 for col in names[:3])]
+    equivalent("Linux launch catalog in guide", programs, data["Linux 兼容入口"])
     functions, providers = [], set()
     for names, cells in entries("模型工具"):
         if len(names[0]) != 1 or len(names[1]) != 1:
@@ -242,7 +256,7 @@ def checked_guide(original, data):
     written = set(re.findall(r"`([^`\n]+)`",head+foot))
     mandatory = ("Core IPC", "system.objects 操作", "MCP 提供方", "MCP 函数",
                  "业务字段类型", "字段与通知动作", "设置可切换项", "设置只读项",
-                 "system.settings 操作", "widget.progress 操作", "web.access 操作",
+                 "system.settings 操作", "system.desktop 操作", "system.desktop 分区", "Linux 兼容入口", "widget.progress 操作", "web.access 操作",
                  "对象管理动作", "WebView 操作", "Canvas 0.2 场景操作", "原生图元",
                  "Orbit 公开端口", "Orbit 内部端口", "窗口动作")
     missing = {v.split(" @ ")[0] for k in mandatory for v in data[k]} - written

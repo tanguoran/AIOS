@@ -4,11 +4,12 @@
 
 | 要查什么 | 入口 | 数量如何理解 |
 | --- | --- | --- |
-| 哪些操作跨进程进入 Core | [Core 注册表](#core-注册表) | 19 个 IPC 入口，部分只在相应构建中存在 |
+| 哪些操作跨进程进入 Core | [Core 注册表](#core-注册表) | 20 个 IPC 入口，部分只在相应构建中存在 |
 | 模型能申请什么 | [模型工具](#模型工具) | 6 个进程内 MCP 提供方，合计 22 个函数 |
 | 日历、计算器等能做什么 | [本机系统应用](#本机系统应用) | 12 类持久字段，29 个字段与通知动作，另有 4 个对象管理动作 |
 | 点一下会改动什么 | [设置](#设置)、[交互卡片](#交互卡片) | 3 个用户开关、2 个状态项。卡片的字段、事件和键值单独绑定 |
 | AI 能画到多细 | [画布和浏览器](#画布和浏览器) | 分清原生场景、WebView 表达、App 布局和浏览业务 |
+| 程序坞怎样启动桌面软件 | [程序坞和原生 Linux 窗口](#程序坞和原生-linux-窗口) | 兼容实验镜像有两个独立 Linux 入口。应用没有注册 MCP 函数 |
 | 逐项核对源码里的枚举 | [机器索引](#机器索引) | 覆盖动作、字段、单位、控件、标签、预制件和端口 |
 | 新能力如何登记 | [更新流程](#更新流程) | 先写语义和边界，再生成索引并运行检查 |
 
@@ -31,8 +32,15 @@
 | `system.reboot`、`system.poweroff` | guest | 来宾重启或关机，未注册为模型工具 |
 | `system.objects` | guest_runtime | 结构化业务、视图持久化、日程、通知、设备和计算，见下表 |
 | `system.settings` | guest_runtime | `get` 读偏好与当前设备状态，`set` 按所有者和预期修订改一个开关。受信 UI 提交 |
+| `system.desktop` | guest_runtime | 基础版和 Orbit 版。按 UID 读写本机内容卡片快照和程序坞偏好。仅受信 Canvas 运行时调用，不对模型、Shell 或 WebView 开放 |
 | `widget.progress` | guest_runtime | Web 卡片构建。`bind`、`list`、`load`、`save`、`revoke` 管理旧版进度绑定和存取 |
 | `web.access` | guest_runtime | Orbit 构建。`discover`、`bind`、`relayout`、`reserve`、`revoke` 管理浏览权限。`open`、`navigate`、`back`、`forward`、`reload`、`stop` 依会话和动作授权执行 |
+
+### system.desktop 的所有子操作
+
+`read` 按分区和字节偏移分片读取，`write` 传分区、偏移、总字节数和本片内容。内容卡片每片最多 40 KiB，每个内容分区最多 4 MiB，末片通过版本和结构检查后才替换。原生 `native` 保存声明和局部交互状态，`web` 保存纯展示定义、层次、位置和已绑定对象的本地引用。业务值由 `system.objects` 重新读取。设置面板、网页会话、模型历史和授权均不进入桌面记录。[桌面恢复回归](learning/49-desktop-restore.md)用独立临时对象盘关机再启动，核对可见卡片、已关闭项和业务修订。
+
+程序坞的 `dock` 分区单独使用 `dock_preferences` 表，读写偏移必须为 0，单次最多 512 字节。版本 1 的 `items` 恰好一项。其 `pins` 按顺序保存去重的已知入口 ID，`auto` 为离开后自动收起的布尔值。Core 拒绝未知 ID、额外字段和程序路径。偏好不启动应用，不恢复进程和窗口内容。
 
 ### system.objects 的所有子操作
 
@@ -191,10 +199,24 @@
 | 场景事务 | `create`、`patch`、`move`、`remove`、`bind`、`unbind` | 创建、修改、移动、移除、绑定和解绑。自动布局与用户指定操作分别校验 |
 | WebView | `create`、`patch`、`layout`、`close` | 由一张卡片承载受限的 HTML、CSS、SVG 和事件绑定。独立渲染，不把整个页面当原生图元 |
 | Canvas 0.3 | `surface`、`panel`、`text_input`、`button`、`prefab` 等 | 通用布局节点、控件和条件显隐。确切种类依当前接入模式和端口授权 |
-| Orbit 窗口 | `move`、`resize`、`maximize`、`restore`、`minimize`、`close` | 当前视图按状态提供动作子集。最小化保留会话，关闭销毁临时会话并在原位保留空地址框 |
+| Orbit 窗口 | `move`、`resize`、`maximize`、`restore`、`minimize`、`close` | 当前视图按状态提供动作子集。开机在工作区左上角显示空地址框。`restore` 可展开地址框。最小化保留会话，关闭销毁临时会话并在原位保留空地址框 |
 | Orbit 业务 | `tabA.page`、`tabA.address`、`tabA.back`、`tabA.forward`、`tabA.reload`、`tabA.stop`、`tabA.go` | 单标签内容表面、地址编辑和导航。`tabA.home` 与 `tabA.start` 为内部端口 |
 
+在启用程序坞的白板上，[上下文与画布检查](../src/conversation_context.cpp)的 `floating_controls_vu` 给出四格和输入球各自常驻的 `[x,y,w,h]`。自动摆放会避开这两处，请勿把关键按钮放在下面。窗口仍可铺到底边，程序坞展开不改变工作区高度。
+
 [Orbit 的公开端口与预制件](../orbit/controls.cpp)由同一个浏览服务提供。A/WA 允许 AI 自由组合，B/WB 允许使用预绑定组件，C/W 由应用管理内部界面。`daily`、`compact`、`reading` 是可选的日常、紧凑、阅读布局。新建、改变外观和恢复布局均不应自行导航。外框操作不授权读取网页、历史、账号信息或任意模拟输入。更多见[原生 Canvas](learning/35-native-canvas.md)和[窗口操作](learning/39-window-actions.md)。
+
+## 程序坞和原生 Linux 窗口
+
+| 兼容入口 ID | 固定 Linux 可执行文件 | 来宾 UID | 所有者与使用范围 |
+| --- | --- | --- | --- |
+| `wechat` | `/usr/bin/wechat` | `1010` | [微信 Linux 版](linux-apps.md)。官方应用拥有登录、业务、界面和私有文件。仅在独立 Linux 镜像中可启动。联网版为微信提供专用网卡和独立 HOME，离线版使用临时 HOME |
+| `gtk` | `/usr/bin/gtk3-widget-factory` | `1011` | GTK 3 示例。使用相同的标准 Wayland 路径验证独立窗口、菜单和键盘操作 |
+
+- **本地入口。** [底部程序坞](dock.md)在基础版与 Orbit 的白板上可用。四格或 F7 展开，方向键选项，Enter 激活，右键或 Shift+F10 管理固定顺序，Esc 返回。Orbit 的 `orbit` 项由内置浏览器提供。窗口总览直接列出内容卡片。设置、提醒、资料库复用现有服务。
+- **授权与目标。** 表中两个受信入口来自[镜像安装目录](../src/linux_catalog.h)。只接受本地输入选择，启动参数固定。系统通过内置通道传递应用编号、当前窗口引用、区域和输入。Linux 应用不需要 AIOS SDK。模型目录没有任意启动命令，也没有微信业务、截图、读取输入或代发消息的能力。
+- **窗口管理。** L6 对已写帧的窗口执行聚焦、拖动、最小化、恢复和请求关闭。有尺寸协商能力的窗口还可缩放和最大化。按窗口代次处理操作，菜单归属其父窗口。关闭结果以应用撤下窗口为准，退出另看进程。输入焦点、像素、标题和账号数据不会写入程序坞配置。
+- **验证。** Windows 用 `AIOS.cmd test-dock all` 验证程序坞，用 `AIOS.cmd linux-build all` 和 `AIOS.cmd linux-test all` 构建并验证独立实验盘。运行 `AIOS.cmd test-drag all` 检查高频拖动，`AIOS.cmd linux-test-online all` 验证微信联网、Orbit HTTPS、合成凭据握手与独立盘冷启动。见[离线记录](learning/50-linux-apps.md)及[联网记录](learning/51-linux-online.md)。两种入口的网络与挂载由启动器选择，Core 和 MCP 没有新增微信业务权限。新增 Linux 入口时同时更新本表、受信安装目录、只读卷、运行身份、程序坞和对应的临时来宾测试。
 
 ## 更新流程
 
@@ -212,9 +234,12 @@
 
 | 来源或能力组 | 数量 | 当前声明 |
 | --- | ---: | --- |
-| Core IPC | 19 | `system.objects @ guest_runtime` `system.settings @ guest_runtime` `widget.progress @ guest_runtime` `web.access @ guest_runtime` `system.status @ user` `capability.list @ user` `event.subscribe @ user` `event.unsubscribe @ user` `object.put @ user` `object.get @ user` `object.list @ user` `admin.stats @ admin` `system.reboot @ guest` `system.poweroff @ guest` `clock.alarm.get @ runtime` `clock.alarm.set @ runtime` `session.check_shell @ guest_runtime` `canvas.prefab.save @ guest_runtime` `canvas.prefab.load @ guest_runtime` |
+| Core IPC | 20 | `system.objects @ guest_runtime` `system.settings @ guest_runtime` `system.desktop @ guest_runtime` `widget.progress @ guest_runtime` `web.access @ guest_runtime` `system.status @ user` `capability.list @ user` `event.subscribe @ user` `event.unsubscribe @ user` `object.put @ user` `object.get @ user` `object.list @ user` `admin.stats @ admin` `system.reboot @ guest` `system.poweroff @ guest` `clock.alarm.get @ runtime` `clock.alarm.set @ runtime` `session.check_shell @ guest_runtime` `canvas.prefab.save @ guest_runtime` `canvas.prefab.load @ guest_runtime` |
 | 设置可切换项 | 3 | `dark_mode` `show_grid` `reduce_motion` |
 | 设置只读项 | 2 | `wifi` `network` |
+| system.desktop 操作 | 2 | `read` `write` |
+| system.desktop 分区 | 3 | `dock` `native` `web` |
+| Linux 兼容入口 | 2 | `wechat @ /usr/bin/wechat @ 1010` `gtk @ /usr/bin/gtk3-widget-factory @ 1011` |
 | system.settings 操作 | 2 | `get` `set` |
 | system.objects 操作 | 27 | `action` `add` `agenda` `begin` `calculate` `cancel_delete` `clock` `close` `confirm_delete` `create` `device` `discard` `finish` `geometry` `hide` `inbox` `inspect` `list` `load` `notifications` `read` `recent` `request_delete` `resume` `search` `stage` `summary` |
 | widget.progress 操作 | 5 | `bind` `list` `load` `revoke` `save` |

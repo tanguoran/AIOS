@@ -14,7 +14,7 @@ struct PersonalViews {
     virtual bool objectPortReady()const=0;
     virtual bool lookupView(uint64_t turn,const std::string& target,std::string& key)const=0;
     virtual void describeView(uint64_t turn,const std::string& key,Json& row)const=0;
-    virtual std::string restore(demo::UI&,const std::string& key,bool resuming=false)=0;
+    virtual std::string restore(demo::UI&,const std::string& key)=0;
     virtual bool project(const std::string& key,const Json& state,bool& published)=0;
     virtual void forgetView(const std::string& key)=0;
 protected:

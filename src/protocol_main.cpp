@@ -3,6 +3,8 @@
 #include "board_controls.hpp"
 #include "board_motion.hpp"
 #include "canvas_core.hpp"
+#include "desktop_canvas.hpp"
+#include "dock_input.hpp"
 #include "personal_client.hpp"
 #include "canvas_questions.hpp"
 #include "display.hpp"
@@ -10,6 +12,7 @@
 #include "key_port.hpp"
 #ifdef AIOS_ORBIT
 #include "host.hpp"
+#include "linux_host.hpp"
 #endif
 #ifdef AIOS_WEB_CARDS
 #include "cards-host.hpp"
@@ -27,6 +30,7 @@ using canvas::Input;
 class Session {
 #ifdef AIOS_ORBIT
     orbit::Host app;
+    canvas::wm::LinuxHost linuxApps;
 #endif
 #ifdef AIOS_WEB_CARDS
     orbit::CardsHost cards;
@@ -34,6 +38,10 @@ class Session {
     UI& ui;
     Workbench& s;
     canvas::CoreClient core;
+    canvas::desktop::Native desktop;
+    canvas::wm::DockInput shelf;
+    void dockAction(const string&);
+    bool systemInput(const Input&,bool&);
     aios::PersonalClient personal;
     ai::Conversation& chat;
     Hit held{};
@@ -60,6 +68,99 @@ public:
     Session(UI& u,ai::Conversation& chat):ui(u),s(ui.model),chat(chat){}
     void run(canvas::Display&,Questions&,ai::KeyPort&);
 };
+void Session::dockAction(const string& id){
+    using namespace canvas::wm;
+    Dock::Button b;
+    Action operation=Action::Activate;
+    if(!shelf.resolve(ui,id,b,operation))return;
+    const auto k=b.target;
+    auto* win=ui.windows.get(k);
+    auto* external=ui.windows.external;
+    ui.focus.clear();
+    if(external&&k.kind!=Kind::Linux)external->blur();
+#ifdef AIOS_ORBIT
+    if(k.kind!=Kind::Orbit)app.cancel();
+#endif
+#ifdef AIOS_WEB_CARDS
+    if(k.kind!=Kind::Web)cards.cancel();
+#endif
+    if(b.id=="library"||b.id=="inbox"||b.id=="preferences"){
+        dispatch(b.id);
+        return;
+    }
+    bool accepted=false;
+    if(!k&&external&&b.app!=App::None)accepted=external->launch(b.app);
+    if(win){
+        if(k.kind==Kind::Linux&&external)accepted=external->manage(ui,k,operation);
+#ifdef AIOS_ORBIT
+        if(k.kind==Kind::Orbit){
+            const string action=operation==Action::Close?"close":operation==Action::Minimize?"minimize":
+                operation==Action::Maximize?"maximize":"restore";
+            if(operation==Action::Activate&&!win->minimized&&!win->compact){
+                app.activate();
+                accepted=true;
+            }else accepted=app.manageWindow(ui,action)=="committed";
+        }
+#endif
+#ifdef AIOS_WEB_CARDS
+        if(k.kind==Kind::Web)accepted=cards.activateWindow(k);
+#endif
+        if(k.kind==Kind::Board){
+            auto n=s.view.get(k.id);
+            if(n&&n->generation==k.generation&&n->visible){chat.point(k.id);accepted=true;}
+        }
+        if(k.kind==Kind::Settings)accepted=ui.prefs.visible()&&k.generation==ui.prefs.generation;
+        if(accepted&&operation!=Action::Minimize&&operation!=Action::Close&&k.kind!=Kind::Linux)ui.windows.raise(k);
+    }
+    if(k.kind!=Kind::Board)chat.point(0);
+    if(!accepted)s.notice="操作未完成，请检查窗口状态";
+    std::fprintf(stderr,"DOCK action=%d app=%s kind=%d accepted=%d\n",int(operation),code(b.app),int(k.kind),accepted);
+}
+
+bool Session::systemInput(const Input& e,bool& redraw){
+    using namespace canvas::wm;
+    (void)redraw;
+    bool heldElsewhere=!held.action.empty();
+#ifdef AIOS_ORBIT
+    if(e.type==Input::Cancel){shelf.cancel();ui.dock.fold();linuxApps.blur();return false;}
+    heldElsewhere|=app.captured();
+#endif
+#ifdef AIOS_WEB_CARDS
+    heldElsewhere|=cards.captured();
+#endif
+    string command;
+    if(!heldElsewhere&&
+#ifdef AIOS_ORBIT
+       !linuxApps.captured()&&
+#endif
+       shelf.input(ui,e,command)){
+        if(!command.empty())dockAction(command);
+        if(!s.notice.empty())noticeUntil=std::time(nullptr)+3;
+        return true;
+    }
+#ifdef AIOS_ORBIT
+    // The same reserved keys have the same owner over every client.
+    const bool shellKey=(e.type==Input::Key||e.type==Input::KeyUp||e.type==Input::KeyRepeat)&&
+        (e.value==KEY_F1||e.value==KEY_F2||e.value==KEY_F4||e.value==KEY_F5||e.value==KEY_F6);
+    if(!heldElsewhere&&!shellKey&&linuxApps.input(ui,e,redraw)){
+        if(e.type==Input::Down||e.type==Input::RightDown||e.type==Input::Wheel){
+            app.cancel();
+#ifdef AIOS_WEB_CARDS
+            cards.cancel();
+#endif
+            ui.focus.clear();
+            chat.point(0);
+        }
+        return true;
+    }
+#endif
+    if(!heldElsewhere&&ui.panel==Panel::None&&(e.type==Input::Down||e.type==Input::Wheel)){
+        const auto hit=ui.hit(e.x,e.y);
+        if(auto w=ui.windows.get(hit.window))ui.windows.raise(w->popup?w->parent:w->key);
+        if(hit.window.kind!=Kind::Linux&&ui.windows.external)ui.windows.external->blur();
+    }
+    return e.type==Input::RightDown||e.type==Input::RightUp;
+}
 static void logAlarm(const Alarm& a) {
     std::fprintf(stderr,"CP alarm=%d minute=%d rev=%u core=%d\n",a.enabled,a.minute,a.rev,a.ready);
 }
@@ -338,7 +439,7 @@ void Session::keyboard(int key) {
     if(key==KEY_TAB){
         ui.slider={};
         std::vector<string> choices;
-        for(auto& h:ui.hits)if(!h.action.empty()&&h.action!="drag"&&h.action!="prefs-move"&&!BoardControls::owns(h)&&
+        for(auto& h:ui.hits)if(!h.action.empty()&&h.action.rfind("dock/",0)!=0&&h.action.rfind("linux/",0)!=0&&h.action!="drag"&&h.action!="prefs-move"&&!BoardControls::owns(h)&&
 #ifdef AIOS_ORBIT
                 h.action!="surface"&&
 #endif
@@ -451,6 +552,10 @@ void Session::cancelGesture() {
         ui.prefs.box=ui.prefs.origin;
         ui.prefs.dragging=false;
     }
+    shelf.cancel();
+#ifdef AIOS_ORBIT
+    linuxApps.blur();
+#endif
     s.runtime.busy(0);
     held={};
     ui.drag={};
@@ -466,9 +571,20 @@ void Session::paint(canvas::Display& display) {
     sparePixels.swap(ui.pixels);
     ui.layoutPending=chat.previewAvailable();
     ui.selectedView=chat.selectedView();
-    ui.draw(&motion);
+    // During a captured move/resize the frame and its hit map are live,
+    // but no exit animation can start from an intermediate placement.
+    // Refresh the motion cache on release, just as for native card drags.
+    bool placing=false;
+#ifdef AIOS_ORBIT
+    placing=app.placing()||linuxApps.placing();
+#ifdef AIOS_WEB_CARDS
+    placing|=cards.placing();
+#endif
+#endif
+    ui.draw(placing&&!motion.pending()?nullptr:&motion);
     if(!display.present(ui.pixels.data())){
         motion.reset();
+        ui.windows.publish(false);
 #ifdef AIOS_ORBIT
         app.presented(false);
 #endif
@@ -494,6 +610,20 @@ void Session::paint(canvas::Display& display) {
     s.frameReady=true;
     ui.recordFrame(true);
 #ifdef AIOS_ORBIT
+    const auto previous=ui.windows.focused();
+#endif
+    ui.windows.publish(true);
+#ifdef AIOS_ORBIT
+    if(linuxApps.syncFocus(ui,previous)){
+        ui.focus.clear();
+        app.cancel();
+#ifdef AIOS_WEB_CARDS
+        cards.cancel();
+#endif
+    }
+#endif
+    desktop.presented(s);
+#ifdef AIOS_ORBIT
     app.presented(true);
 #endif
 #ifdef AIOS_WEB_CARDS
@@ -510,10 +640,17 @@ void Session::paint(canvas::Display& display) {
     }
 }
 void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& port) {
+    if(ui.cloud&&!display.bufferInput())
+        std::fputs("canvas: buffered input unavailable, using synchronous input\n",stderr);
     ui.personal=&personal;
     if(ui.cloud)personal.readPreferences(ui);
+    shelf.start(ui);
+#ifndef AIOS_CARDS
+    if(ui.cloud)desktop.open(s);
+#endif
 #ifdef AIOS_ORBIT
     app.start(ui);
+    linuxApps.start(ui);
 #endif
 #ifdef AIOS_WEB_CARDS
     ui.cardsHost=&cards;
@@ -531,18 +668,30 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         Input e;
         const int wait=motion.wait(Clock::now());
 #ifdef AIOS_WEB_CARDS
-        int wake[1+orbit::CardsHost::capacity()]={app.fd()};
+        int wake[1+orbit::CardsHost::capacity()+GUI_COUNT]={app.fd()};
+        for(int i=0;i<GUI_COUNT;++i)wake[1+cards.capacity()+i]=linuxApps.fd(i);
         for(int i=0;i<cards.capacity();++i)wake[1+i]=cards.fd(i);
         bool input=display.next(e,wait,wake,int(std::size(wake)));
 #elif defined(AIOS_ORBIT)
-        bool input=display.next(e,wait,app.fd());
+        int wake[1+GUI_COUNT]={app.fd()};
+        for(int i=0;i<GUI_COUNT;++i)wake[1+i]=linuxApps.fd(i);
+        bool input=display.next(e,wait,wake,int(std::size(wake)));
 #else
         bool input=display.next(e,wait);
-        // Preserve the first crossing of the drag threshold and every button
-        // edge. Later drag previews only need the freshest tablet position.
-        if(input&&ui.hostCursor&&(held.action!="drag"||ui.drag.owner))
-            display.coalesceMoves(e);
 #endif
+        // Keep the first threshold crossing and every discrete edge. Drag
+        // geometry is computed from the press anchor and the latest position.
+        // Leave captured content gestures (e.g. drawing) to the application.
+        if(input&&e.type==Input::Move&&
+           (held.action!="drag"||ui.drag.owner)&&
+           (held.action!="prefs-move"||ui.prefs.dragging)
+#ifdef AIOS_ORBIT
+           &&(!app.captured()||app.placing())&&(!linuxApps.captured()||linuxApps.placing())
+#ifdef AIOS_WEB_CARDS
+           &&(!cards.captured()||cards.placing())
+#endif
+#endif
+          )display.coalesceMoves(e);
         if(input&&motion.pending()){
             if(e.type==Input::Move){
                 ui.mx=e.x;ui.my=e.y;positioned=true;
@@ -552,7 +701,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                 input=false;
 #endif
             }else{
-                const bool blocked=(e.type==Input::Down||e.type==Input::Wheel)&&motion.occludes(e.x,e.y);
+                const bool blocked=(e.type==Input::Down||e.type==Input::RightDown||e.type==Input::Wheel)&&motion.occludes(e.x,e.y);
                 motion.finish();
                 paint(display);
                 if(blocked)input=false;
@@ -598,6 +747,8 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
             cards.cancel();
 #endif
             if(e.type==Input::Key&&e.value==KEY_ESC)chat.stop();
+        }else if(input&&systemInput(e,redraw)){
+            // The whole gesture belongs to the shell, including its release.
 #ifdef AIOS_ORBIT
         }else if(input&&ui.cloud&&held.action.empty()&&(e.value==KEY_F4||e.value==KEY_F5||e.value==KEY_F6)&&
                  (e.type==Input::Key||e.type==Input::KeyUp||e.type==Input::KeyRepeat)){
@@ -622,6 +773,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
 #ifdef AIOS_WEB_CARDS
             if(e.type==Input::Down||e.type==Input::Wheel||
                (e.type==Input::Key&&(e.value==KEY_F1||e.value==KEY_F2))){
+                if(e.type==Input::Key&&e.value==KEY_F1)ui.windows.raise({canvas::wm::Kind::Orbit,0,app.compact()?2u:1u});
                 cards.cancel();
                 cards.raiseApp();
             }
@@ -688,6 +840,8 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                 }else if(e.type==Input::Move){
                     if(held.target)ui.previewSlider(held.target,ui.mx);
                     if(held.action=="slider")preview();
+                    const auto previousPrefs=ui.prefs.box;
+                    const auto previousDrag=ui.drag;
                     if(held.action=="prefs-move"&&heldPreferences==ui.prefs.generation&&
                        (ui.prefs.dragging||std::max(std::abs(ui.mx-sx),std::abs(ui.my-sy))>=std::max(4.,ui.unit)))
                         ui.dragPreferences(ui.mx-sx,ui.my-sy);
@@ -695,13 +849,23 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                     if(held.action=="drag"&&(ui.drag.owner||
                        std::max(std::abs(ui.mx-sx),std::abs(ui.my-sy))>=std::max(4.,ui.unit)))
                         ui.previewDrag(held.owner,ui.mx-sx,ui.my-sy);
+                    // Cursor movement below the drag threshold must not queue a
+                    // full desktop redraw for every tablet sample either.
+                    if(ui.hostCursor&&held.action=="prefs-move"&&
+                       previousPrefs.x==ui.prefs.box.x&&previousPrefs.y==ui.prefs.box.y)
+                        redraw=false;
+                    if(ui.hostCursor&&held.action=="drag"&&
+                       previousDrag.owner==ui.drag.owner&&previousDrag.target.x==ui.drag.target.x&&
+                       previousDrag.target.y==ui.drag.target.y)redraw=false;
                 }else if(e.type==Input::Up)release();
             }
             if(!s.notice.empty())noticeUntil=std::time(nullptr)+3;
         }
-        bool changed=false;
+        bool changed=shelf.tick(ui);
 #ifdef AIOS_ORBIT
-        changed=app.tick(ui);
+        changed|=app.tick(ui);
+        changed|=linuxApps.tick(ui);
+        if(linuxApps.takePlacementChange())chat.surfaceChanged();
 #ifdef AIOS_WEB_CARDS
         changed|=cards.tick(ui);
         if(cards.takePlacementChange()){

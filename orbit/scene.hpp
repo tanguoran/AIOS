@@ -10,8 +10,6 @@ namespace canvas::scene {
 inline std::string compile(const nlohmann::json& decl, Limits limits, std::vector<Node>& result,
                            Viewport desktop={160,100}) {
     namespace ws = workspace;
-    constexpr int r = ws::orbRadius;
-    const Rect orb{desktop.width/2-r, desktop.height-5-r, 2*r, 2*r};
     if (!decl.is_object() || decl.size() != 2 || !decl.contains("version") ||
         decl.at("version") != "0.3") return "invalid_scene";
     const auto nodes = decl.find("nodes");
@@ -35,7 +33,8 @@ inline std::string compile(const nlohmann::json& decl, Limits limits, std::vecto
             !integer(item, "y", ws::top, desktop.height, box.y) ||
             !integer(item, "w", minW, desktop.width-box.x, box.w) ||
             !integer(item, "h", minH, desktop.height-box.y, box.h)) return "invalid_geometry";
-        if (!surface && intersects(box, orb)) return "input_obscured";
+        if (!surface && ws::underControls({box.x,box.y,box.w,box.h},desktop.width,desktop.height))
+            return "input_obscured";
         for (const auto& prev : next) {
             const int gap = surface || prev.kind == Kind::Surface ? 1 : 0;
             if (intersects(box, prev.box, gap)) return "node_overlap";
