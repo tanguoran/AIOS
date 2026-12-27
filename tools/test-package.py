@@ -8,8 +8,67 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import credentials
 from data_disk import SIZE
+
+
+class CredentialPaths(unittest.TestCase):
+    """All fixtures belong to a temporary home. Never consult the real profile."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name).resolve()
+        self.checkout = self.home / "checkout"
+        self.checkout.mkdir()
+        self.personal = self.home / ".config/aios/deepseek.key"
+        self.personal.parent.mkdir(parents=True)
+        for change in (patch.object(credentials, "PROJECT", self.checkout),
+                       patch.object(Path, "home", return_value=self.home),
+                       patch.dict(os.environ, {"AIOS_KEY_FILE": ""})):
+            change.start()
+            self.addCleanup(change.stop)
+
+    def test_no_legacy_fallback(self):
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.checkout)
+        for name in ("apikey.textClipping", "apikey.key", "apikey"):
+            Path(name).write_text("fixture")
+        with self.assertRaisesRegex(SystemExit, "Provide a private"):
+            credentials.read_key()
+        self.personal.write_text("fixture")
+        self.assertEqual(credentials.key_path(), self.personal)
+
+    def test_explicit_path_must_be_external(self):
+        self.personal.write_text("fixture")
+        alternate = self.home / "personal.key"
+        os.environ["AIOS_KEY_FILE"] = str(alternate)
+        with self.assertRaisesRegex(SystemExit, "Provide a private"):
+            credentials.key_path()
+        alternate.write_text("fixture")
+        self.assertEqual(credentials.key_path(), alternate)
+        local = self.checkout / "local.key"
+        local.write_text("fixture")
+        os.environ["AIOS_KEY_FILE"] = str(self.checkout / ".." / "checkout" / local.name)
+        with self.assertRaisesRegex(SystemExit, "outside the project"):
+            credentials.read_key()
+
+    @unittest.skipUnless(os.name == "posix", "POSIX key ownership and file permissions")
+    def test_external_key_permissions_and_links(self):
+        self.personal.write_text("fixture\n")
+        self.personal.chmod(0o600)
+        self.assertEqual(credentials.read_key(), b"fixture")
+        self.personal.chmod(0o644)
+        with self.assertRaises(SystemExit):
+            credentials.read_key()
+        self.personal.chmod(0o600)
+        link = self.home / "link"
+        link.symlink_to(self.personal)
+        os.environ["AIOS_KEY_FILE"] = str(link)
+        with self.assertRaises(SystemExit):
+            credentials.read_key()
 
 
 class Upgrade(unittest.TestCase):
@@ -97,11 +156,13 @@ class Upgrade(unittest.TestCase):
 
     def test_cloud_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            home = Path(tmp)
+            root = home / "checkout"
             tools = root / "tools"
-            tools.mkdir()
+            tools.mkdir(parents=True)
             command = tools / "run-cloud.sh"
             shutil.copy(Path(__file__).with_name(command.name), command)
+            shutil.copy(Path(__file__).with_name("credentials.py"), tools)
             (tools / "data_disk.py").write_text("import sys; assert sys.argv[1] == 'out/state/cloud.img'\n")
             # An inert substitute checks argv and the inherited descriptor. No VM or network.
             stub = root / ".cache/qemu/bin/qemu-system-aarch64"
@@ -113,7 +174,7 @@ if [[ " $* " == *" -fw_cfg "* ]]; then
 fi
 """)
             stub.chmod(0o700)
-            env = {"HOME": str(root), "PATH": os.environ["PATH"], "AIOS_DISPLAY": "none"}
+            env = {"HOME": str(home), "PATH": os.environ["PATH"], "AIOS_DISPLAY": "none"}
 
             def launch(success):
                 result = subprocess.run([command], cwd=root, env=env, capture_output=True)
@@ -128,14 +189,21 @@ fi
             self.assertIn("virtio-rng-pci", args)
             self.assertIn("stdio", args)
             self.assertNotIn("hostfwd", str(args))
-            key = root / ".config/aios/deepseek.key"
+            key = home / ".config/aios/deepseek.key"
             key.parent.mkdir(parents=True)
             key.write_text("dummy-secret\n")
             key.chmod(0o644)
             launch(False)
             key.chmod(0o600)
             self.assertIn("name=opt/aios/key,file=/dev/fd/9", launch(True))
-            env["AIOS_KEY_FILE"] = str(root / "alternate.key")
+            env["AIOS_KEY_FILE"] = str(key)
+            self.assertIn("name=opt/aios/key,file=/dev/fd/9", launch(True))
+            local = root / "apikey"
+            local.write_text("dummy-secret\n")
+            local.chmod(0o600)
+            env["AIOS_KEY_FILE"] = str(local)
+            launch(False)
+            env["AIOS_KEY_FILE"] = str(home / "alternate.key")
             launch(False)
             Path(env["AIOS_KEY_FILE"]).symlink_to(key)
             launch(False)

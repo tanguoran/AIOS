@@ -6,16 +6,30 @@ import re
 import stat
 
 
-def read_key():
+PROJECT = Path(__file__).resolve().parents[1]
+
+
+def require_external(source):
+    """Check the resolved location, but keep the original path for O_NOFOLLOW."""
+    try:
+        inside = source.resolve().is_relative_to(PROJECT)
+    except (OSError, RuntimeError, ValueError):
+        raise SystemExit("Cannot resolve the private AIOS key path.") from None
+    if inside:
+        raise SystemExit("Keep the AIOS key outside the project, e.g. ~/.config/aios/deepseek.key.")
+
+
+def key_path():
     path = os.environ.get("AIOS_KEY_FILE")
-    if path:
-        choices = (Path(path),)
-    else:
-        choices = (Path.home() / ".config/aios/deepseek.key",
-                   Path("apikey.textClipping"), Path("apikey.key"), Path("apikey"))
-    source = next((p for p in choices if p.exists()), None)
-    if source is None:
+    source = Path(path) if path else Path.home() / ".config/aios/deepseek.key"
+    require_external(source)
+    if not source.exists():
         raise SystemExit("Provide a private AIOS_KEY_FILE or ~/.config/aios/deepseek.key.")
+    return source
+
+
+def read_key():
+    source = key_path()
     try:
         fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as handle:
