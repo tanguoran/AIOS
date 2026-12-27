@@ -183,7 +183,7 @@ def card_actions(monitor, serial, boxes):
         return wait_until(lambda: layouts(serial, offset).get(index), f"card {index} layout")
 
     x, y, w, h = boxes[0]
-    moved = update(0, lambda: drag(monitor, x+60, y-13, 0, 3*UNIT))
+    moved = update(0, lambda: drag(monitor, x+w//2, y+7, 0, 3*UNIT))
     if moved != (x, y+3*UNIT, w, h):
         raise RuntimeError(f"Moving a fixed card changed its size or grid position: {moved}")
     check_pixels(monitor, [moved], RED)
@@ -198,7 +198,7 @@ def card_actions(monitor, serial, boxes):
 
     def toggle(box):
         x, y, w, _ = box
-        return update(2, lambda: monitor.click(x+w-round(4.5*UNIT), y-13))
+        return update(2, lambda: monitor.click(x+w-round(4.5*UNIT), y+13))
     full = toggle(resized)
     if full[2] < RESOLUTION[0] - UNIT or full[3] < RESOLUTION[1] - 10*UNIT:
         raise RuntimeError(f"Maximized card did not fill the workspace: {full}")
@@ -211,7 +211,7 @@ def card_actions(monitor, serial, boxes):
     monitor.click(x+w//2, y+h-24)
     check_pixels(monitor, [boxes[1]], GREEN)
     offset = serial.offset()
-    monitor.click(x+w-13, y-13)
+    monitor.click(x+w-13, y+13)
     serial.wait("CARDS_CLOSED 1", offset)
     serial.wait("CARDS_RELEASED 1", offset)
     wait_until(lambda: marker(frame(monitor), boxes[1]) not in (GREEN, RED), "closed card")

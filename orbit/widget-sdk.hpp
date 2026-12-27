@@ -9,7 +9,14 @@ inline std::string page(const std::string& nonce){
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';connect-src 'none';img-src 'none';media-src 'none';object-src 'none';frame-src 'none';form-action 'none';base-uri 'none';style-src 'unsafe-inline';script-src 'nonce-)WEB"+nonce+R"WEB('">
 <style>
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;height:100%;background:#fff;font:16px/1.5 sans-serif;color:#182439;overflow:hidden}
+:root{--aios-bg:#fff;--aios-fg:#182439;--aios-muted:#53657e;--aios-panel:#f4f7fc;--aios-accent:#285bcd;--aios-line:#dde5ef}
+:root[data-dark]{--aios-bg:#202d40;--aios-fg:#edf2fc;--aios-muted:#b0c1d9;--aios-panel:#172436;--aios-accent:#91b6ff;--aios-line:#394e69;color-scheme:dark}
+html,body{margin:0;height:100%;background:var(--aios-bg);font:16px/1.5 sans-serif;color:var(--aios-fg);overflow:hidden}
+:root[data-dark] #commit{background:var(--aios-panel);border-color:var(--aios-line)}
+:root[data-dark] .badge{background:#2b4269;color:#b8d2ff}
+:root[data-dark] .input{background:var(--aios-panel);border-color:var(--aios-line);color:var(--aios-fg)}
+:root[data-dark] .meter{background:#374964}
+:root[data-dark] .check input:not(:checked){background:var(--aios-panel)}
 body{display:flex;flex-direction:column}
 #viewport{height:100%;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 #commit{flex:none;background:#f7f9fd;border-top:1px solid #dee5ef;padding:5px 10px;text-align:right}
@@ -181,7 +188,7 @@ const WidgetSDK=(()=>{
       else if(e.kind==='button'&&!n.text){
         if(n.bind==='progress.save')continue;
         const t=elements.get(n.target);
-        label=({'timer.toggle':timerState(t)?.state==='running'?'Pause':'Start',
+        label=n.press??({'timer.toggle':timerState(t)?.state==='running'?'Pause':'Start',
                 'stopwatch.start':'Start','stopwatch.pause':'Pause','stopwatch.reset':'Reset','stopwatch.lap':'Lap',
                 'timer.reset':'Reset','counter.increment':'+','counter.decrement':'−','counter.reset':'Reset'})[n.bind];
       }
@@ -198,7 +205,7 @@ const WidgetSDK=(()=>{
       notify('save',{x:Math.round(ev.clientX),y:Math.round(ev.clientY),keyboard:ev.detail===0});
       return;
     }
-    command(ev,bind,target);
+    command(ev,bind,target,e.spec.press);
   }
   function decorate(e,style={}){
     const s=e.style;s.cssText='';
@@ -273,8 +280,19 @@ const WidgetSDK=(()=>{
       if(prior&&e.kind==='input')Object.assign(e,prior);
     }
   }
+  // User-authored colors are not inverted. HTML opts in via any declared
+  // system token. Simple legacy cards follow the shell unless styled.
+  let followsTheme=false;
+  function theme(dark){
+    document.documentElement.toggleAttribute('data-dark',!!dark&&followsTheme);
+  }
   function apply(data){
-    const next=data.version;
+    const next=data.version, doc=data.document;
+    const colors=s=>!!(s?.background||s?.color);
+    followsTheme=typeof doc.html==='string'?
+      /var\(\s*--aios-(?:bg|fg|muted|panel|accent|line)\b/.test(doc.html+' '+(doc.css||'')):
+      !colors(doc.style)&&!doc.elements.some(n=>colors(n.style));
+    theme(data.dark);
     if(typeof data.document.html==='string')applyMarkup(data);
     else applyElements(data);
     if(save&&ports&&data.saved)save.textContent='进度已保存';
@@ -312,6 +330,7 @@ const WidgetSDK=(()=>{
           stampFrame();
           return;
         }
+        if(data.type==='theme'){theme(data.dark);return}
         if(data.type==='commit')undo=null;
         if(data.type==='time'){
           utc=data.utc;

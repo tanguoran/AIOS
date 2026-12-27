@@ -1,0 +1,2420 @@
+[
+  {
+    "function": {
+      "description": "Search current authorized capability notes, public window structure and task receipts. Use a short search phrase.",
+      "name": "aios_retrieve",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "maxLength": 160,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Compose using only 0.2 ops, graphic marks, local controls and optional definitions. Use all three revisions.",
+      "name": "canvas_apply",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "base_rev": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "catalog_rev": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "definitions": {
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 2,
+            "type": "array"
+          },
+          "ops": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "binding": {},
+                "kind": {
+                  "enum": [
+                    "create",
+                    "patch",
+                    "move",
+                    "remove",
+                    "bind",
+                    "unbind"
+                  ],
+                  "type": "string"
+                },
+                "node": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bindings": {
+                      "type": "object"
+                    },
+                    "children": {
+                      "items": {
+                        "description": "Same node schema, depth <=4. Each text is a single line of at most 160 UTF-8 bytes. Use separate text nodes for paragraphs.",
+                        "type": "object"
+                      },
+                      "maxItems": 24,
+                      "type": "array"
+                    },
+                    "events": {
+                      "type": "object"
+                    },
+                    "gap": {
+                      "maximum": 8,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "h": {
+                      "maximum": 94,
+                      "minimum": -1,
+                      "type": "integer"
+                    },
+                    "marks": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "maxItems": 128,
+                      "type": "array"
+                    },
+                    "max": {
+                      "type": "number"
+                    },
+                    "min": {
+                      "type": "number"
+                    },
+                    "name": {
+                      "pattern": "^[A-Za-z0-9_-]{1,24}$",
+                      "type": "string"
+                    },
+                    "pad": {
+                      "maximum": 8,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "props": {
+                      "type": "object"
+                    },
+                    "ref": {
+                      "type": "string"
+                    },
+                    "slots": {
+                      "type": "object"
+                    },
+                    "state": {
+                      "type": "object"
+                    },
+                    "step": {
+                      "type": "number"
+                    },
+                    "style": {
+                      "enum": [
+                        "heading",
+                        "headline",
+                        "label",
+                        "note",
+                        "strong",
+                        "subtle",
+                        "value",
+                        "result",
+                        "primary"
+                      ],
+                      "type": "string"
+                    },
+                    "text": {
+                      "description": "One plain UTF-8 line, <=160 bytes.",
+                      "maxLength": 160,
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "column",
+                        "row",
+                        "window",
+                        "group",
+                        "text",
+                        "title",
+                        "label",
+                        "rule",
+                        "graphic",
+                        "button",
+                        "switch",
+                        "slider",
+                        "prefab"
+                      ],
+                      "type": "string"
+                    },
+                    "w": {
+                      "maximum": 160,
+                      "minimum": -1,
+                      "type": "integer"
+                    },
+                    "x": {
+                      "maximum": 159,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "y": {
+                      "maximum": 99,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                "parent": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "type": "string"
+                },
+                "set": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "h": {
+                      "maximum": 94,
+                      "minimum": -1,
+                      "type": "integer"
+                    },
+                    "marks": {
+                      "items": {
+                        "type": "object"
+                      },
+                      "maxItems": 128,
+                      "type": "array"
+                    },
+                    "style": {
+                      "enum": [
+                        "heading",
+                        "headline",
+                        "label",
+                        "note",
+                        "strong",
+                        "subtle",
+                        "value",
+                        "result"
+                      ],
+                      "type": "string"
+                    },
+                    "text": {
+                      "description": "One plain UTF-8 line, <=160 bytes.",
+                      "maxLength": 160,
+                      "type": "string"
+                    },
+                    "w": {
+                      "maximum": 160,
+                      "minimum": -1,
+                      "type": "integer"
+                    },
+                    "x": {
+                      "maximum": 159,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "y": {
+                      "maximum": 99,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "target": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "x": {
+                  "maximum": 159,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "y": {
+                  "maximum": 99,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          },
+          "placement": {
+            "enum": [
+              "slot1",
+              "slot2",
+              "slot3"
+            ],
+            "type": "string"
+          },
+          "relation": {
+            "enum": [
+              "independent",
+              "nearby",
+              "steps",
+              "compare",
+              "update"
+            ],
+            "type": "string"
+          },
+          "requires": {
+            "items": {
+              "enum": [
+                "graphics",
+                "controls",
+                "bindings",
+                "local_events",
+                "prefab",
+                "transient_defs",
+                "content_fit",
+                "local_proof",
+                "series",
+                "relative_layout",
+                "local_reflow",
+                "batch_create"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "series": {
+            "additionalProperties": false,
+            "properties": {
+              "axis": {
+                "enum": [
+                  "w",
+                  "h"
+                ],
+                "type": "string"
+              },
+              "keys": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "total": {
+                "type": "number"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "values": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "axis",
+              "unit",
+              "keys",
+              "values"
+            ],
+            "type": "object"
+          },
+          "viewport_rev": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base_rev",
+          "viewport_rev",
+          "catalog_rev",
+          "ops"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Get drawable types, styles, VU workspace, limits and revisions.",
+      "name": "canvas_discover",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Close exactly the requested whiteboard views by board.windows ref, including pinned, dragged or obscured ones. Batch web_card refs separately from native views. Submit an app alone. Closing it ends the session immediately and leaves its launcher. Closing the launcher hides it. Never deletes stored objects.",
+      "name": "canvas_dismiss",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "targets": {
+            "items": {
+              "enum": [
+                "<browser>",
+                "<web_card>"
+              ],
+              "type": "string"
+            },
+            "maxItems": 1,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Read live revisions, editable node aliases and layout capacity. Optional draft measures one proposed root. Call before canvas_apply. For edits set plan.targets to current board window refs, relation=update. For a running clock set plan.goal=live_time. No write.",
+      "name": "canvas_inspect",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "draft": {
+            "additionalProperties": false,
+            "properties": {
+              "bindings": {
+                "type": "object"
+              },
+              "children": {
+                "items": {
+                  "description": "Same node schema, depth <=4. Each text is a single line of at most 160 UTF-8 bytes. Use separate text nodes for paragraphs.",
+                  "type": "object"
+                },
+                "maxItems": 24,
+                "type": "array"
+              },
+              "events": {
+                "type": "object"
+              },
+              "gap": {
+                "maximum": 8,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "h": {
+                "maximum": 94,
+                "minimum": -1,
+                "type": "integer"
+              },
+              "marks": {
+                "items": {
+                  "type": "object"
+                },
+                "maxItems": 128,
+                "type": "array"
+              },
+              "max": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "name": {
+                "pattern": "^[A-Za-z0-9_-]{1,24}$",
+                "type": "string"
+              },
+              "pad": {
+                "maximum": 8,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "props": {
+                "type": "object"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "slots": {
+                "type": "object"
+              },
+              "state": {
+                "type": "object"
+              },
+              "step": {
+                "type": "number"
+              },
+              "style": {
+                "enum": [
+                  "heading",
+                  "headline",
+                  "label",
+                  "note",
+                  "strong",
+                  "subtle",
+                  "value",
+                  "result",
+                  "primary"
+                ],
+                "type": "string"
+              },
+              "text": {
+                "description": "One plain UTF-8 line, <=160 bytes.",
+                "maxLength": 160,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "column",
+                  "row",
+                  "window",
+                  "group",
+                  "text",
+                  "title",
+                  "label",
+                  "rule",
+                  "graphic",
+                  "button",
+                  "switch",
+                  "slider",
+                  "prefab"
+                ],
+                "type": "string"
+              },
+              "w": {
+                "maximum": 160,
+                "minimum": -1,
+                "type": "integer"
+              },
+              "x": {
+                "maximum": 159,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "y": {
+                "maximum": 99,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          "plan": {
+            "additionalProperties": false,
+            "properties": {
+              "goal": {
+                "enum": [
+                  "default",
+                  "live_time",
+                  "digital_clock",
+                  "analog_clock",
+                  "graphic",
+                  "control",
+                  "effect",
+                  "schematic",
+                  "marker",
+                  "red_marker"
+                ],
+                "type": "string"
+              },
+              "new_view": {
+                "type": "boolean"
+              },
+              "relation": {
+                "enum": [
+                  "independent",
+                  "nearby",
+                  "steps",
+                  "compare",
+                  "update"
+                ],
+                "type": "string"
+              },
+              "sizing": {
+                "enum": [
+                  "fit",
+                  "exact"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Compose the authorized app window's inner Canvas scene. Keep the outer frame, application data and navigation unchanged.",
+      "name": "canvas_layout",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "background": {
+            "enum": [
+              "neutral",
+              "blue",
+              "teal",
+              "amber",
+              "rose",
+              "ink"
+            ],
+            "type": "string"
+          },
+          "height": {
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "nodes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "bind": {
+                  "enum": [
+                    "tabA.page",
+                    "tabA.address",
+                    "tabA.back",
+                    "tabA.forward",
+                    "tabA.reload",
+                    "tabA.stop",
+                    "tabA.go"
+                  ],
+                  "type": "string"
+                },
+                "children": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bind": {
+                        "enum": [
+                          "tabA.page",
+                          "tabA.address",
+                          "tabA.back",
+                          "tabA.forward",
+                          "tabA.reload",
+                          "tabA.stop",
+                          "tabA.go"
+                        ],
+                        "type": "string"
+                      },
+                      "font": {
+                        "maximum": 32,
+                        "minimum": 12,
+                        "type": "integer"
+                      },
+                      "h": {
+                        "maximum": 4096,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "overlay": {
+                        "type": "boolean"
+                      },
+                      "ref": {
+                        "enum": [
+                          "app/orbit/NavigationBar@1.0.0",
+                          "app/orbit/AddressField@1.0.0",
+                          "app/orbit/Page@1.0.0",
+                          "app/orbit/NavigationBar@2.0.0"
+                        ],
+                        "type": "string"
+                      },
+                      "style": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "display": {
+                            "enum": [
+                              "icon",
+                              "label"
+                            ],
+                            "type": "string"
+                          },
+                          "shape": {
+                            "enum": [
+                              "soft",
+                              "round",
+                              "square"
+                            ],
+                            "type": "string"
+                          },
+                          "tone": {
+                            "enum": [
+                              "neutral",
+                              "blue",
+                              "teal",
+                              "amber",
+                              "rose",
+                              "ink"
+                            ],
+                            "type": "string"
+                          },
+                          "variant": {
+                            "enum": [
+                              "filled",
+                              "outline"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "text": {
+                        "maxLength": 48,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": {
+                        "enum": [
+                          "surface",
+                          "text_input",
+                          "button",
+                          "panel",
+                          "prefab",
+                          "text",
+                          "line",
+                          "ellipse"
+                        ],
+                        "type": "string"
+                      },
+                      "variant": {
+                        "enum": [
+                          "compact",
+                          "daily",
+                          "normal",
+                          "reading"
+                        ],
+                        "type": "string"
+                      },
+                      "visible_when": {
+                        "enum": [
+                          "busy",
+                          "canBack",
+                          "canForward",
+                          "idle"
+                        ],
+                        "type": "string"
+                      },
+                      "w": {
+                        "maximum": 4096,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "x": {
+                        "maximum": 4096,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "y": {
+                        "maximum": 4096,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "x",
+                      "y",
+                      "w",
+                      "h"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 12,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "font": {
+                  "maximum": 32,
+                  "minimum": 12,
+                  "type": "integer"
+                },
+                "h": {
+                  "maximum": 4096,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "overlay": {
+                  "type": "boolean"
+                },
+                "ref": {
+                  "enum": [
+                    "app/orbit/NavigationBar@1.0.0",
+                    "app/orbit/AddressField@1.0.0",
+                    "app/orbit/Page@1.0.0",
+                    "app/orbit/NavigationBar@2.0.0"
+                  ],
+                  "type": "string"
+                },
+                "style": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "display": {
+                      "enum": [
+                        "icon",
+                        "label"
+                      ],
+                      "type": "string"
+                    },
+                    "shape": {
+                      "enum": [
+                        "soft",
+                        "round",
+                        "square"
+                      ],
+                      "type": "string"
+                    },
+                    "tone": {
+                      "enum": [
+                        "neutral",
+                        "blue",
+                        "teal",
+                        "amber",
+                        "rose",
+                        "ink"
+                      ],
+                      "type": "string"
+                    },
+                    "variant": {
+                      "enum": [
+                        "filled",
+                        "outline"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "text": {
+                  "maxLength": 48,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "surface",
+                    "text_input",
+                    "button",
+                    "panel",
+                    "prefab",
+                    "text",
+                    "line",
+                    "ellipse",
+                    "group"
+                  ],
+                  "type": "string"
+                },
+                "variant": {
+                  "enum": [
+                    "compact",
+                    "daily",
+                    "normal",
+                    "reading"
+                  ],
+                  "type": "string"
+                },
+                "visible_when": {
+                  "enum": [
+                    "busy",
+                    "canBack",
+                    "canForward",
+                    "idle"
+                  ],
+                  "type": "string"
+                },
+                "w": {
+                  "maximum": 4096,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "x": {
+                  "maximum": 4096,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "y": {
+                  "maximum": 4096,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "type",
+                "x",
+                "y",
+                "w",
+                "h"
+              ],
+              "type": "object"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "type": "array"
+          },
+          "ref": {
+            "enum": [
+              "app/orbit/NavigationBar@1.0.0",
+              "app/orbit/NavigationBar@2.0.0"
+            ],
+            "type": "string"
+          },
+          "variant": {
+            "enum": [
+              "compact",
+              "daily",
+              "normal",
+              "reading"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "enum": [
+              "0.3"
+            ],
+            "type": "string"
+          },
+          "width": {
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "One atomic batch, one op per card. create requires title, viewportVU {w,h} (content only), html and optional css. Title <=96 UTF-8 bytes, single line. Document <=12 KiB. Optional resizable=true for expansion, at=[x,y] outer top left. Assign unique stable ids to text inputs, checkboxes, textareas, timers and counters. No input value. Use data-bind on text: counter.value, checks.done, checks.total, checks.percent. When time_and_save: clock (data-offset minutes east of UTC), timer.remaining, timer.progress (data-target). For new memo, check, timer and counter fields include matching data outside HTML at create only. Percent bindings work on progress or SVG circle/path. Buttons require data-action from the binding enum and data-target ID except progress.save (system footer). For existing cards copy target=web_card ref. Supply revision for patch and layout. For close use only op and target. HTML patch may set title, html or edits (find exactly once in html and replace in order), css or append_css. Preserve unchanged IDs. Old elements format uses changes [{id,text?,style?,...}], append or remove. Never mix formats. layout sets at, viewportVU or mode=window (maximize) / widget (restore). Only resizable cards can change size. close removes the view only. No URLs, scripts or executable code.",
+      "name": "canvas_web_apply",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "ops": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "append": {
+                  "description": "Compatibility format. Omit entirely when using html. Use id only for check, countdown and counter data bindings. Their values come from system fields. value is for meter only.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bind": {
+                        "enum": [
+                          "progress.save",
+                          "timer.toggle",
+                          "timer.reset",
+                          "counter.increment",
+                          "counter.decrement",
+                          "counter.reset"
+                        ],
+                        "type": "string"
+                      },
+                      "id": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "heading",
+                          "text",
+                          "badge",
+                          "divider",
+                          "row",
+                          "column",
+                          "check",
+                          "input",
+                          "clock",
+                          "countdown",
+                          "counter",
+                          "meter",
+                          "button"
+                        ],
+                        "type": "string"
+                      },
+                      "offset": {
+                        "maximum": 840,
+                        "minimum": -720,
+                        "type": "integer"
+                      },
+                      "parent": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "style": {
+                        "additionalProperties": false,
+                        "description": "Only for legacy elements cards. Omit entirely with HTML.",
+                        "properties": {
+                          "accent": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "align": {
+                            "enum": [
+                              "left",
+                              "center",
+                              "right"
+                            ],
+                            "type": "string"
+                          },
+                          "background": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "color": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "fontSize": {
+                            "maximum": 64,
+                            "minimum": 11,
+                            "type": "integer"
+                          },
+                          "gap": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "padding": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "radius": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "weight": {
+                            "maximum": 900,
+                            "minimum": 300,
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "target": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 64,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "append_css": {
+                  "type": "string"
+                },
+                "at": {
+                  "items": {
+                    "maximum": 512,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "changes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bind": {
+                        "enum": [
+                          "progress.save",
+                          "timer.toggle",
+                          "timer.reset",
+                          "counter.increment",
+                          "counter.decrement",
+                          "counter.reset"
+                        ],
+                        "type": "string"
+                      },
+                      "id": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "offset": {
+                        "maximum": 840,
+                        "minimum": -720,
+                        "type": "integer"
+                      },
+                      "style": {
+                        "additionalProperties": false,
+                        "description": "Only for legacy elements cards. Omit entirely with HTML.",
+                        "properties": {
+                          "accent": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "align": {
+                            "enum": [
+                              "left",
+                              "center",
+                              "right"
+                            ],
+                            "type": "string"
+                          },
+                          "background": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "color": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "fontSize": {
+                            "maximum": 64,
+                            "minimum": 11,
+                            "type": "integer"
+                          },
+                          "gap": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "padding": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "radius": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "weight": {
+                            "maximum": 900,
+                            "minimum": 300,
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "target": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "css": {
+                  "description": "Card-local CSS, e.g. flex, grid, gradients, :has(), @media, @keyframes. Use classes, no URLs.",
+                  "type": "string"
+                },
+                "data": {
+                  "description": "New system fields in saved order. Each has unique id, kind and value. memo: body string (max 4096 UTF-8 bytes, 4 memos), check: one-line label string (max 512 bytes), timer: integer seconds (1..86400, starts), counter: integer (-999999..999999). event: {start,end,all_day?,lead_minutes?} end exclusive, lead -1 off. reminder: {at?,done?,label?}, untimed allowed. Date-only at is quiet. alarm: {at,enabled?}. All three accept label, zone (IANA, default Asia/Tokyo), fold for ambiguous times. Include each item's label for display. For a single new schedule, an omitted label defaults to the title. All three can repeat (requires a date) with optional inclusive until date. Local YYYY-MM-DDTHH:MM[:SS] without offset. Dates including all_day use YYYY-MM-DD (1971..2099). stopwatch: boolean running. contact: {name?,phone?,email?,organization?,address?,birthday?}. journal: {date,body}. document: plain string. Body max 4096 bytes. calculator: expression string or empty.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "checked": {
+                        "description": "Only for check. Default false.",
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "memo",
+                          "check",
+                          "timer",
+                          "counter",
+                          "event",
+                          "reminder",
+                          "alarm",
+                          "stopwatch",
+                          "contact",
+                          "journal",
+                          "document",
+                          "calculator"
+                        ],
+                        "type": "string"
+                      },
+                      "value": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "address": {
+                                "type": "string"
+                              },
+                              "all_day": {
+                                "type": "boolean"
+                              },
+                              "at": {
+                                "type": "string"
+                              },
+                              "birthday": {
+                                "type": "string"
+                              },
+                              "body": {
+                                "type": "string"
+                              },
+                              "date": {
+                                "type": "string"
+                              },
+                              "done": {
+                                "type": "boolean"
+                              },
+                              "email": {
+                                "type": "string"
+                              },
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "end": {
+                                "type": "string"
+                              },
+                              "fold": {
+                                "enum": [
+                                  "earlier",
+                                  "later"
+                                ],
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "lead_minutes": {
+                                "maximum": 10080,
+                                "minimum": -1,
+                                "type": "integer"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "organization": {
+                                "type": "string"
+                              },
+                              "phone": {
+                                "type": "string"
+                              },
+                              "repeat": {
+                                "enum": [
+                                  "once",
+                                  "daily",
+                                  "weekdays",
+                                  "weekly",
+                                  "monthly",
+                                  "yearly"
+                                ],
+                                "type": "string"
+                              },
+                              "start": {
+                                "type": "string"
+                              },
+                              "until": {
+                                "type": "string"
+                              },
+                              "zone": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind",
+                      "value"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 64,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "edits": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "find": {
+                        "type": "string"
+                      },
+                      "replace": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "find",
+                      "replace"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 32,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "elements": {
+                  "description": "Compatibility format. Omit entirely when using html. Use id only for check, countdown and counter data bindings. Their values come from system fields. value is for meter only.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bind": {
+                        "enum": [
+                          "progress.save",
+                          "timer.toggle",
+                          "timer.reset",
+                          "counter.increment",
+                          "counter.decrement",
+                          "counter.reset"
+                        ],
+                        "type": "string"
+                      },
+                      "id": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "heading",
+                          "text",
+                          "badge",
+                          "divider",
+                          "row",
+                          "column",
+                          "check",
+                          "input",
+                          "clock",
+                          "countdown",
+                          "counter",
+                          "meter",
+                          "button"
+                        ],
+                        "type": "string"
+                      },
+                      "offset": {
+                        "maximum": 840,
+                        "minimum": -720,
+                        "type": "integer"
+                      },
+                      "parent": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "style": {
+                        "additionalProperties": false,
+                        "description": "Only for legacy elements cards. Omit entirely with HTML.",
+                        "properties": {
+                          "accent": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "align": {
+                            "enum": [
+                              "left",
+                              "center",
+                              "right"
+                            ],
+                            "type": "string"
+                          },
+                          "background": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "border": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "color": {
+                            "description": "#RGB or #RRGGBB",
+                            "type": "string"
+                          },
+                          "fontSize": {
+                            "maximum": 64,
+                            "minimum": 11,
+                            "type": "integer"
+                          },
+                          "gap": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "padding": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "radius": {
+                            "maximum": 32,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "weight": {
+                            "maximum": 900,
+                            "minimum": 300,
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "target": {
+                        "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 64,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "html": {
+                  "description": "Preferred: an HTML fragment. Optional inline SVG. No active or external content.",
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "widget",
+                    "window"
+                  ],
+                  "type": "string"
+                },
+                "object_ref": {
+                  "description": "REQUIRED for a new view of an existing object. Use system_objects_list or system_agenda ref and its field IDs. No data.",
+                  "type": "string"
+                },
+                "op": {
+                  "enum": [
+                    "create",
+                    "patch",
+                    "layout",
+                    "close"
+                  ],
+                  "type": "string"
+                },
+                "remove": {
+                  "items": {
+                    "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "resizable": {
+                  "type": "boolean"
+                },
+                "revision": {
+                  "maximum": 16777215,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "style": {
+                  "additionalProperties": false,
+                  "description": "Only for legacy elements cards. Omit entirely with HTML.",
+                  "properties": {
+                    "accent": {
+                      "description": "#RGB or #RRGGBB",
+                      "type": "string"
+                    },
+                    "align": {
+                      "enum": [
+                        "left",
+                        "center",
+                        "right"
+                      ],
+                      "type": "string"
+                    },
+                    "background": {
+                      "description": "#RGB or #RRGGBB",
+                      "type": "string"
+                    },
+                    "border": {
+                      "description": "#RGB or #RRGGBB",
+                      "type": "string"
+                    },
+                    "color": {
+                      "description": "#RGB or #RRGGBB",
+                      "type": "string"
+                    },
+                    "fontSize": {
+                      "maximum": 64,
+                      "minimum": 11,
+                      "type": "integer"
+                    },
+                    "gap": {
+                      "maximum": 32,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "padding": {
+                      "maximum": 32,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "radius": {
+                      "maximum": 32,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "weight": {
+                      "maximum": 900,
+                      "minimum": 300,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "target": {
+                  "enum": [
+                    "<web_card>"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "unbound": {
+                  "description": "Only for a separate illustration unrelated to any fetched records. No object_ref or data.",
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                },
+                "viewportVU": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "h": {
+                      "maximum": 512,
+                      "minimum": 9,
+                      "type": "integer"
+                    },
+                    "w": {
+                      "maximum": 512,
+                      "minimum": 16,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "w",
+                    "h"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "ops"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Read approved source (HTML + CSS or legacy elements), checked IDs, revision and size. No input drafts, web pages, object keys or write access.",
+      "name": "canvas_web_inspect",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "enum": [
+              "<web_card>"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Operate an app frame or its launcher using its board.windows ref and one listed action. Close ends a live session immediately, discards unsaved input and leaves the compact launcher. Closing the launcher hides it. Minimize preserves the session. Restore reopens a hidden frame or undoes maximize. Never navigates.",
+      "name": "canvas_window",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "close",
+              "minimize",
+              "maximize",
+              "move",
+              "resize"
+            ],
+            "type": "string"
+          },
+          "bounds": {
+            "description": "Required only for move or resize: final [x,y,w,h] in VU. Move keeps size.",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "target": {
+            "enum": [
+              "<browser>"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "List Orbit Canvas 0.3 prefabs, variants and any publicly bindable control ports. Read-only. Use canvas_layout for authorized layout changes.",
+      "name": "orbit_controls",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Begin a navigation plan only for a user-requested homepage. Use exact site name in user text and an official ASCII hostname without scheme or path. If unsure, ask.",
+      "name": "orbit_open",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "hostname": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "site",
+          "hostname"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Read Orbit's binding mode, current layout, control display receipt and viewport in VU. No page data. Does not navigate or change controls.",
+      "name": "orbit_status",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "List events, scheduled reminders and enabled alarms in a date range, or mode=due for undismissed alerts including missed offline ones (omit date and days). Same-turn object_ref and field for updates. For availability use mode=busy, only merged event intervals [start,end) clipped to the range, with UTC equivalents. No titles or references. Use next_offset for more. For month overview choose mode=month with any date in it, no days or offset. Returns first date, ISO weekday (Mon=1), today and daily counts of events, pending reminders and enabled alarms without names or references. Query calendar for a day's details.",
+      "name": "system_agenda",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "description": "Starting YYYY-MM-DD, or 'recent' for that day from the last single-day lookup or saved schedule (source zone unless zone given). Omit only for today or mode=due.",
+            "type": "string"
+          },
+          "days": {
+            "maximum": 42,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "calendar",
+              "due",
+              "busy",
+              "month"
+            ],
+            "type": "string"
+          },
+          "offset": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "zone": {
+            "description": "IANA name. Default Asia/Tokyo.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Evaluate arithmetic + - * / ^ ( ) postfix %, pi, e, sqrt, abs, ln, log10 written log, round, floor, ceil, exp, sin/cos/tan in radians. Optional from AND to for conversion.",
+      "name": "system_calculate",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "expression": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "from": {
+            "enum": [
+              "mm",
+              "cm",
+              "m",
+              "km",
+              "in",
+              "ft",
+              "yd",
+              "mi",
+              "mm2",
+              "cm2",
+              "m2",
+              "ha",
+              "km2",
+              "ft2",
+              "acre",
+              "mg",
+              "g",
+              "kg",
+              "t",
+              "oz",
+              "lb",
+              "mL",
+              "L",
+              "m3",
+              "gal_us",
+              "cup_us",
+              "tsp_us",
+              "tbsp_us",
+              "ms",
+              "s",
+              "min",
+              "h",
+              "day",
+              "C",
+              "F",
+              "K",
+              "m/s",
+              "km/h",
+              "mph",
+              "kn",
+              "B",
+              "kB",
+              "MB",
+              "GB",
+              "TB",
+              "KiB",
+              "MiB",
+              "GiB",
+              "TiB",
+              "J",
+              "kJ",
+              "kcal",
+              "Wh",
+              "kWh",
+              "Pa",
+              "kPa",
+              "bar",
+              "atm",
+              "rad",
+              "deg"
+            ],
+            "type": "string"
+          },
+          "to": {
+            "enum": [
+              "mm",
+              "cm",
+              "m",
+              "km",
+              "in",
+              "ft",
+              "yd",
+              "mi",
+              "mm2",
+              "cm2",
+              "m2",
+              "ha",
+              "km2",
+              "ft2",
+              "acre",
+              "mg",
+              "g",
+              "kg",
+              "t",
+              "oz",
+              "lb",
+              "mL",
+              "L",
+              "m3",
+              "gal_us",
+              "cup_us",
+              "tsp_us",
+              "tbsp_us",
+              "ms",
+              "s",
+              "min",
+              "h",
+              "day",
+              "C",
+              "F",
+              "K",
+              "m/s",
+              "km/h",
+              "mph",
+              "kn",
+              "B",
+              "kB",
+              "MB",
+              "GB",
+              "TB",
+              "KiB",
+              "MiB",
+              "GiB",
+              "TiB",
+              "J",
+              "kJ",
+              "kcal",
+              "Wh",
+              "kWh",
+              "Pa",
+              "kPa",
+              "bar",
+              "atm",
+              "rad",
+              "deg"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "expression"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "One instant in multiple cities, UTC, local date, ISO weekday (Mon=1), month length and first weekday. Ask which fold for ambiguous local times. Never shift a missing time.",
+      "name": "system_clock",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "Local YYYY-MM-DDTHH:MM[:SS]. Omit for now.",
+            "type": "string"
+          },
+          "fold": {
+            "enum": [
+              "earlier",
+              "later"
+            ],
+            "type": "string"
+          },
+          "zone": {
+            "description": "IANA name. Default Asia/Tokyo.",
+            "type": "string"
+          },
+          "zones": {
+            "items": {
+              "description": "IANA name. Default Asia/Tokyo.",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Read AIOS guest architecture, kernel, CPU count, cpu_percent over sample_ms when available, RAM, data volume, uptime and load averages. No host or individual process data.",
+      "name": "system_device",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "One explicit user instruction, one operation, no batching with other calls. For a new background record use create with title and data. To extend an existing record use add with object_ref and data. Either may use kind, field and value instead of data for one new field. To edit use exactly action, object_ref, field, and (when required) value. No title, kind or data. value for memo/journal/document.set or append is text, check.set/reminder.set (done)/alarm.set (enabled) boolean, check.rename one line, timer.set seconds 1..86400 (starts), calculator.set expression string. calculator.press takes one key string only if explicitly asked to press it on an existing calculator. For an interactive keypad instead create a card with bound buttons. *.update takes a partial object of the same type. Repeating reminder.set true completes only the earliest pending occurrence (current=true in agenda), false undoes the latest completion. Never use done on a recurring series. notice.dismiss or notice.snooze (9 minutes) takes exact fire_ms as value. Neither completes the reminder. No value on other actions. request_delete takes only object_ref. Deletion always requires separate human confirmation. open takes only object_ref and restores a saved view. For a NEW visible record prefer a single canvas_web_apply create with data and bound controls, not two calls.",
+      "name": "system_object_apply",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "add",
+              "request_delete",
+              "memo.set",
+              "memo.append",
+              "check.set",
+              "check.rename",
+              "timer.set",
+              "timer.start",
+              "timer.pause",
+              "timer.reset",
+              "counter.increment",
+              "counter.decrement",
+              "counter.reset",
+              "event.update",
+              "reminder.update",
+              "reminder.set",
+              "alarm.update",
+              "alarm.set",
+              "stopwatch.start",
+              "stopwatch.pause",
+              "stopwatch.reset",
+              "stopwatch.lap",
+              "contact.update",
+              "journal.set",
+              "journal.append",
+              "document.set",
+              "document.append",
+              "calculator.set",
+              "calculator.press",
+              "notice.dismiss",
+              "notice.snooze",
+              "open"
+            ],
+            "type": "string"
+          },
+          "background_only": {
+            "description": "Only with create. Set true when the user explicitly wants background storage without a view.",
+            "type": "boolean"
+          },
+          "data": {
+            "description": "New system fields in saved order. Each has unique id, kind and value. memo: body string (max 4096 UTF-8 bytes, 4 memos), check: one-line label string (max 512 bytes), timer: integer seconds (1..86400, starts), counter: integer (-999999..999999). event: {start,end,all_day?,lead_minutes?} end exclusive, lead -1 off. reminder: {at?,done?,label?}, untimed allowed. Date-only at is quiet. alarm: {at,enabled?}. All three accept label, zone (IANA, default Asia/Tokyo), fold for ambiguous times. Include each item's label for display. For a single new schedule, an omitted label defaults to the title. All three can repeat (requires a date) with optional inclusive until date. Local YYYY-MM-DDTHH:MM[:SS] without offset. Dates including all_day use YYYY-MM-DD (1971..2099). stopwatch: boolean running. contact: {name?,phone?,email?,organization?,address?,birthday?}. journal: {date,body}. document: plain string. Body max 4096 bytes. calculator: expression string or empty.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "checked": {
+                  "description": "Only for check. Default false.",
+                  "type": "boolean"
+                },
+                "id": {
+                  "pattern": "^[A-Za-z0-9_-]{1,32}$",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "memo",
+                    "check",
+                    "timer",
+                    "counter",
+                    "event",
+                    "reminder",
+                    "alarm",
+                    "stopwatch",
+                    "contact",
+                    "journal",
+                    "document",
+                    "calculator"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "address": {
+                          "type": "string"
+                        },
+                        "all_day": {
+                          "type": "boolean"
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "birthday": {
+                          "type": "string"
+                        },
+                        "body": {
+                          "type": "string"
+                        },
+                        "date": {
+                          "type": "string"
+                        },
+                        "done": {
+                          "type": "boolean"
+                        },
+                        "email": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "end": {
+                          "type": "string"
+                        },
+                        "fold": {
+                          "enum": [
+                            "earlier",
+                            "later"
+                          ],
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "lead_minutes": {
+                          "maximum": 10080,
+                          "minimum": -1,
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "organization": {
+                          "type": "string"
+                        },
+                        "phone": {
+                          "type": "string"
+                        },
+                        "repeat": {
+                          "enum": [
+                            "once",
+                            "daily",
+                            "weekdays",
+                            "weekly",
+                            "monthly",
+                            "yearly"
+                          ],
+                          "type": "string"
+                        },
+                        "start": {
+                          "type": "string"
+                        },
+                        "until": {
+                          "type": "string"
+                        },
+                        "zone": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "value"
+              ],
+              "type": "object"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "field": {
+            "description": "Required on updates. Copy the saved ID from the state map or item.field, never the kind.",
+            "pattern": "^[A-Za-z0-9_-]{1,32}$",
+            "type": "string"
+          },
+          "kind": {
+            "description": "For single-field create or add. Omit on edits.",
+            "enum": [
+              "memo",
+              "check",
+              "timer",
+              "counter",
+              "event",
+              "reminder",
+              "alarm",
+              "stopwatch",
+              "contact",
+              "journal",
+              "document",
+              "calculator"
+            ],
+            "type": "string"
+          },
+          "object_ref": {
+            "description": "Exact object_ref from system_objects_list or system_agenda this turn.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Only for create. A short, recognizable title (96 UTF-8 bytes).",
+            "type": "string"
+          },
+          "value": {
+            "description": "For *.update put only changed properties inside this object.",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "type": "string"
+                  },
+                  "all_day": {
+                    "type": "boolean"
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "birthday": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "date": {
+                    "type": "string"
+                  },
+                  "done": {
+                    "type": "boolean"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "end": {
+                    "type": "string"
+                  },
+                  "fold": {
+                    "enum": [
+                      "earlier",
+                      "later"
+                    ],
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "lead_minutes": {
+                    "maximum": 10080,
+                    "minimum": -1,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "organization": {
+                    "type": "string"
+                  },
+                  "phone": {
+                    "type": "string"
+                  },
+                  "repeat": {
+                    "enum": [
+                      "once",
+                      "daily",
+                      "weekdays",
+                      "weekly",
+                      "monthly",
+                      "yearly"
+                    ],
+                    "type": "string"
+                  },
+                  "start": {
+                    "type": "string"
+                  },
+                  "until": {
+                    "type": "string"
+                  },
+                  "zone": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "List local persistent objects including hidden ones by kind, title query and offset. Returns title, object_ref, view availability, typed field IDs and state. state.check_order is saved item order. memos contains IDs only. No private text. Use next_offset when needed. Or filter by one visible web_card target alone. view_check_order, if different, is the current view's declaration order, not CSS position.",
+      "name": "system_objects_list",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "memo",
+              "check",
+              "timer",
+              "counter",
+              "event",
+              "reminder",
+              "alarm",
+              "stopwatch",
+              "contact",
+              "journal",
+              "document",
+              "calculator"
+            ],
+            "type": "string"
+          },
+          "offset": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Literal title substring, max 96 UTF-8 bytes.",
+            "type": "string"
+          },
+          "target": {
+            "enum": [
+              "<web_card>"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Read selected current AIOS switches and guest network availability. Omit items for all. Wi-Fi means adapter presence. Network means guest link with an address, not Internet reachability.",
+      "name": "system_settings_read",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "enum": [
+                "dark_mode",
+                "show_grid",
+                "reduce_motion",
+                "wifi",
+                "network"
+              ],
+              "type": "string"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Present the actual Settings card with just these items in order (wifi includes network). Default action show. Omit items for all. Use close to hide it, move with at=[x,y] VU to move the current one. This never changes system values. Use only this tool in the batch.",
+      "name": "system_settings_show",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "show",
+              "close",
+              "move"
+            ],
+            "type": "string"
+          },
+          "at": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "enum": [
+                "dark_mode",
+                "show_grid",
+                "reduce_motion",
+                "wifi",
+                "network"
+              ],
+              "type": "string"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Read authorized Core storage availability once.",
+      "name": "system_status",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Read current Japan Standard Time. Does not create a clock.",
+      "name": "system_time",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    "type": "function"
+  }
+]

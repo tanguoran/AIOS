@@ -422,7 +422,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     request=Request{};
     request.jsonMode=structured;
     current=text;
-    windowOp={};frameOffer=nullptr;
+    windowOp={};settingsOp={};frameOffer=nullptr;
     toolOp={};
     toolOp.inputs=std::move(inputs);
     agent={};
@@ -866,17 +866,19 @@ void Conversation::finish(const string& message){
     if(!recovery.catalogIssue.empty())lastDiagnostic+=" catalog_issue="+recovery.catalogIssue;
     if(direct)lastDiagnostic+=" mcp_calls="+std::to_string(mcpCalls);
     if(toolOp.receipt.is_object()){
-        if(toolOp.tool=="system_object_apply")
+        if(toolOp.tool=="system_settings_show")
+            lastDiagnostic+=toolOp.receipt.value("verified",false)?" settings_display=verified":" settings_display=unverified";
+        else if(toolOp.tool=="system_object_apply")
             lastDiagnostic+=" object_result="+toolOp.receipt.value("status",string("unconfirmed"));
         else{
             if(toolOp.attaching())lastDiagnostic+=" object_result=committed";
             lastDiagnostic+=toolOp.receipt.value("verified",false)?" web_display=verified":" web_display=unverified";
         }
     }
-    if(!toolOp.issues.empty())lastDiagnostic+=" web_issues="+toolOp.issues;
-    toolOp={};
-    registry={};latestProjection={};frameOffer=nullptr;
+    if(!toolOp.issues.empty())lastDiagnostic+=(toolOp.tool=="system_settings_show"?" settings_issues=":" web_issues=")+toolOp.issues;
     if(!probing)retireContext(ms());
+    toolOp={};settingsOp={};
+    registry={};latestProjection={};frameOffer=nullptr;
     recovery=TurnRecovery{};
     windowOp={};
     ui.working=false;
@@ -897,7 +899,9 @@ bool Conversation::localReceipt(const string& issue){
     if(!verification.action()){
         ui.answer.clear();
         ui.page=0;
-        if(toolOp.tool=="system_object_apply")
+        if(toolOp.tool=="system_settings_show")
+            publish(recovery.commits?"设置卡片已更新，云端回复未完成。":"设置卡片未核实。");
+        else if(toolOp.tool=="system_object_apply")
             publish(recovery.lastApply=="awaiting_confirmation"?"等待本机确认，尚未删除数据。":
                 recovery.commits?"系统操作已提交，云端回复未完成。":"系统操作未核实，未自动重试。");
         else if(toolOp.attaching())
@@ -979,7 +983,7 @@ bool Conversation::canRevise(){
     const bool viewOnly=toolOp.attaching()&&toolOp.tool=="canvas_web_apply"&&
                         recovery.commits==1&&recovery.lastApply=="rejected";
     return !compat&&(agent.action=="canvas"||agent.action=="web_card"||agent.action=="system_object"||
-        canvasLayout())&&!recovery.resumed&&(!recovery.commits||viewOnly)&&
+        agent.action=="settings"||canvasLayout())&&!recovery.resumed&&(!recovery.commits||viewOnly)&&
         !recovery.textRecovery&&!request.tools.empty()&&!layouts.preview&&ms()+1000<deadline&&
         assistance.active()&&ui.model.view.revision==startRevision&&boardReady()&&
         ui.model.interactionSerial==assistance.inputEpoch&&
@@ -1165,15 +1169,15 @@ const char* Conversation::dispatchCalls(){
         toolOp.isolatedWrite=nullptr;
     }
     if(direct&&operations.size()>1&&!recovery.applies&&
-       count("system_object_apply")+count("canvas_web_apply")==1){
+       count("system_object_apply")+count("canvas_web_apply")+count("system_settings_show")==1){
         const Json* write=nullptr;
         for(const auto& call:operations){
             const auto& fn=call.at("function");
             const auto& name=fn.at("name");
-            if(name=="system_object_apply"||name=="canvas_web_apply")write=&fn;
+            if(name=="system_object_apply"||name=="canvas_web_apply"||name=="system_settings_show")write=&fn;
             else if(name!="system_calculate"&&name!="system_device"&&name!="system_clock"&&
                     name!="system_time"&&name!="system_agenda"&&name!="system_objects_list"&&
-                    name!="canvas_web_inspect"&&name!="aios_retrieve"){
+                    name!="canvas_web_inspect"&&name!="system_settings_read"&&name!="aios_retrieve"){
                 write=nullptr;
                 break;
             }
@@ -1184,13 +1188,31 @@ const char* Conversation::dispatchCalls(){
                 if(!active())return interrupted();
                 toolOp.tool=write->at("name").get<string>();
                 toolOp.isolatedWrite=std::move(args);
-                agent.action=toolOp.tool=="system_object_apply"?"system_object":"web_card";
+                agent.action=toolOp.tool=="system_object_apply"?"system_object":
+                             toolOp.tool=="system_settings_show"?"settings":"web_card";
                 plannedWrite=reviewPending=false;
                 request.messages.push_back(result.message);
                 calls+=operations.size();
                 return toolReceipt({{"status","rejected"},{"error","mixed_read_write"},{"committed",false}});
             }
         }
+    }
+    if(direct&&count("system_settings_show")){
+        if(!active())return interrupted();
+        toolOp.tool="system_settings_show";
+        agent.action="settings";
+        plannedWrite=reviewPending=false;
+        request.messages.push_back(result.message);
+        calls+=operations.size();
+        if(operations.size()!=1)return toolReceipt({{"status","rejected"},{"error","invalid_batch"}});
+        const auto& fn=operations.front().at("function");
+        const auto args=parseArguments(fn.at("arguments").get_ref<const string&>());
+        if(!args.is_object())return toolReceipt({{"status","rejected"},{"error","invalid_arguments"}});
+        ++mcpCalls;
+        auto reply=registry.invoke(toolOp.tool,args);
+        if(reply.value("status","")!="pending")return toolReceipt(std::move(reply));
+        toolOp.waiting=true;
+        return nullptr;
     }
     if(direct&&count("system_object_apply")){
         if(!active())return interrupted();
@@ -1487,7 +1509,7 @@ const char* Conversation::toolReceipt(Json reply){
     toolOp.waiting=false;
     auto status=reply.value("status",string("unconfirmed"));
     const auto issue=reply.value("error",string{});
-    recovery.receipt(toolOp.tool=="system_object_apply"?toolOp.tool:"canvas_web_apply",status);
+    recovery.receipt(toolOp.tool=="canvas_dismiss"?"canvas_web_apply":toolOp.tool,status);
     bool offerView=false;
 #ifdef AIOS_WEB_CARDS
     if(toolOp.tool=="system_object_apply"&&reply.contains("object_ref")){
@@ -1521,8 +1543,10 @@ const char* Conversation::toolReceipt(Json reply){
         issue!="scope_changed"&&issue!="invalid_batch"&&issue!="invalid_arguments";
     aios::personal::explainTimeIssue(reply);
     const bool uiRepair=toolOp.tool=="canvas_web_apply"&&toolOp.scope.is_array()&&repair;
+    const bool settingsRepair=toolOp.tool=="system_settings_show"&&
+        (issue=="invalid_arguments"||issue=="invalid_items"||issue=="invalid_action"||issue=="invalid_move");
     const bool isolate=issue=="mixed_read_write"&&toolOp.isolatedWrite.is_object();
-    recovery.revisionPending=(isolate||fieldRepair||uiRepair)&&status=="rejected"&&
+    recovery.revisionPending=(isolate||fieldRepair||uiRepair||settingsRepair)&&status=="rejected"&&
         recovery.applies<maxCanvasAttempts&&canRevise();
     // Recording a result advances the task revision. Check authority against
     // the just-consumed snapshot first, then project the receipt for retry.
@@ -1539,6 +1563,9 @@ const char* Conversation::toolReceipt(Json reply){
             reply["next"]="The whole batch was rejected. No read or write ran. If the original write stands "
                 "alone without the missing lookup, submit ONLY "+toolOp.tool+" with identical arguments "
                 "(including HTML and data). Otherwise ask the user. Never combine reads and writes.";
+        }else if(settingsRepair){
+            reply["next"]="Correct the arguments for the same requested settings card only. Never pass "
+                "switch values. Use an items array of exact setting names, or omit it for the full panel.";
         }else if(fieldRepair){
             reply["next"]="No data was written. Resubmit the identical system_object_apply correcting only the "
                 "invalid value or invalid property in the zero-based field_index if present. Keep every other "
@@ -1626,6 +1653,39 @@ bool Conversation::settleWindow(){
 }
 #endif
 
+bool Conversation::settleSettings(){
+    auto& op=settingsOp;
+    if(!active()||!ui.enabled||!context.covered()){
+        cancel=true;
+        finish(interrupted());
+        return true;
+    }
+    // The switch must have a live hit on a newly presented, settled frame.
+    // For closure, verify the disappearance of both the view and its hits.
+    if(ui.frame().serial==op.frame||!boardReady())return false;
+    const auto& p=ui.prefs;
+    bool verified=p.generation==op.generation&&p.visible()!=op.closing;
+    if(op.closing){
+        for(const auto& h:ui.hits)if(h.action.rfind("prefs-",0)==0)verified=false;
+    }else{
+        const auto box=ui.physical(p.box);
+        verified&=ui.hit(box.cx(),box.cy()).action.rfind("prefs-",0)==0;
+        for(auto id:p.rows){
+            const auto& row=aios::settings::catalog[id];
+            if(!row.editable)continue;
+            const auto action=string("prefs-set-")+row.key;
+            verified&=std::any_of(ui.hits.begin(),ui.hits.end(),[&](const auto& h){
+                return h.action==action&&ui.hit(h.rect.cx(),h.rect.cy()).action==action;
+            });
+        }
+    }
+    op.receipt["status"]=verified?"committed":"unconfirmed";
+    op.receipt["verified"]=verified;
+    if(auto error=toolReceipt(std::move(op.receipt)))finish(error);
+    else if(!launch())finish(cancel?interrupted():"AI error: worker");
+    return true;
+}
+
 bool Conversation::tick(){
     if(expires&&ms()>=expires){
         expires=0;wipe(upload);uploadSize=0;wipe(saveData);saveName.clear();
@@ -1638,6 +1698,7 @@ bool Conversation::tick(){
         ui.connected=up;
     }
     if(!ui.working)return (approvedRoot&&settleApproval(ms()))||change;
+    if(toolOp.waiting&&toolOp.tool=="system_settings_show")return settleSettings()||change;
 #ifdef AIOS_WEB_CARDS
     if(toolOp.waiting)return settleWeb()||change;
 #endif
@@ -1698,6 +1759,10 @@ bool Conversation::tick(){
     if(direct&&dismissal.requested&&complete&&!part.empty()&&recovery.applies){
         ui.answerNotice=dismissalVerified()?" · 已关闭 "+std::to_string(dismissal.removed.size())+" 个窗口":
                         recovery.commits?" · 关闭未确认":" · 窗口未关闭";
+    }
+    if(agent.action=="settings"&&complete&&!part.empty()&&recovery.applies){
+        if(recovery.revisionPending&&!recovery.revisionReminder&&canRevise())part.clear();
+        else if(!recovery.commits)ui.answerNotice=" · 设置卡片未核实";
     }
     if(agent.action=="system_object"&&complete&&!part.empty()&&recovery.applies){
         if(recovery.revisionPending&&!recovery.revisionReminder&&canRevise())part.clear();

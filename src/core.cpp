@@ -11,7 +11,7 @@
 namespace aios {
 namespace {
 
-enum class Operation { status, capabilities, subscribe, unsubscribe, put, get, list, personal,
+enum class Operation { status, capabilities, subscribe, unsubscribe, put, get, list, personal, settings,
 #ifdef AIOS_WEB_CARDS
                        widget_progress,
 #endif
@@ -30,6 +30,7 @@ struct Capability {
 
 constexpr Capability registry[] = {
     {"system.objects", Operation::personal, Access::guest_runtime},
+    {"system.settings", Operation::settings, Access::guest_runtime},
 #ifdef AIOS_WEB_CARDS
     {"widget.progress", Operation::widget_progress, Access::guest_runtime},
 #endif
@@ -188,7 +189,7 @@ Response Core::dispatch(Session& peer, std::string_view line, std::size_t subscr
         return error("denied");
     }
     const bool needs_args = cap->op == Operation::put || cap->op == Operation::get
-                         || cap->op == Operation::personal
+                         || cap->op == Operation::personal || cap->op == Operation::settings
 #ifdef AIOS_WEB_CARDS
                          || cap->op == Operation::widget_progress
 #endif
@@ -203,6 +204,7 @@ Response Core::dispatch(Session& peer, std::string_view line, std::size_t subscr
     const auto args = needs_args ? line.substr(split + 1) : std::string_view{};
     switch (cap->op) {
     case Operation::personal: return ok(personal_.call(peer.uid,args));
+    case Operation::settings: return ok(personal_.preferences(peer.uid,args));
 #ifdef AIOS_WEB_CARDS
     case Operation::widget_progress: {
         // This IPC is exclusively for the authenticated display owner.

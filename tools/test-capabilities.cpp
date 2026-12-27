@@ -2,6 +2,7 @@
 #include "agent_turn.hpp"
 #include "capability_registry.hpp"
 #include "web_card_tools.hpp"
+#include "settings_tools.hpp"
 #include "controls.hpp"
 
 #include <cstdio>
@@ -30,7 +31,7 @@ Json schemas(const CapabilityRegistry& catalog) {
         const auto& name = fn.at("name").get_ref<const string&>();
         const bool read = name == "system_time" || name == "system_status" || name == "aios_retrieve" ||
                           name == "system_clock" || name == "system_agenda" || name == "system_device" ||
-                          name == "system_calculate" ||
+                          name == "system_calculate" || name == "system_settings_read" ||
                           name == "canvas_discover" || name == "canvas_inspect" ||
                           name == "system_objects_list" || name == "canvas_web_inspect";
         CHECK(tool.at("annotations").at("readOnlyHint") == read);
@@ -58,6 +59,26 @@ Json describe() {
     CHECK(queries.at("system_clock").at("properties").contains("fold"));
     CHECK(queries.at("system_device").at("properties").empty());
     examples["system.local"]={{"tools",local.list()}};
+
+    CapabilityRegistry settings;
+    CHECK(settings.attach("system.settings",ai::settingsCapabilities(),run));
+    const auto prefs = schemas(settings);
+    CHECK(prefs.size()==2 && prefs.contains("system_settings_read") && prefs.contains("system_settings_show"));
+    Json keys = Json::array();
+    for(const auto& opt:aios::settings::catalog)keys.push_back(opt.key);
+    for(auto fn:{"system_settings_read","system_settings_show"}){
+        const auto& schema=prefs.at(fn);
+        const auto& fields=schema.at("properties");
+        const auto& options=fields.at("items");
+        CHECK(schema.at("additionalProperties")==false && options.at("uniqueItems")==true);
+        CHECK(options.at("items").at("enum")==keys && options.at("maxItems")==keys.size());
+        CHECK(!fields.contains("value") && !fields.contains("set") && !fields.contains("revision"));
+        if(string(fn)=="system_settings_show"){
+            CHECK(fields.size()==3 && fields.contains("at"));
+            CHECK(fields.at("action").at("enum")==Json::array({"show","close","move"}));
+        }else CHECK(fields.size()==1);
+    }
+    examples["system.settings"]={{"tools",settings.list()}};
 
     CapabilityRegistry runtime;
     CHECK(runtime.attach("system.runtime", ai::runtimeCapabilities(true,true), run));
@@ -168,6 +189,9 @@ Json describe() {
         const auto& actions=fields.at("action").at("enum");
         CHECK((std::find(actions.begin(),actions.end(),"open")!=actions.end())==renderer);
         CHECK(std::find(actions.begin(),actions.end(),"add")!=actions.end());
+        CHECK(actions.size()==std::size(aios::personal::actions)+(renderer?4:3));
+        for(auto action:aios::personal::actions)
+            CHECK(std::count(actions.begin(),actions.end(),action)==1);
         CHECK(std::find(actions.begin(),actions.end(),"confirm_delete")==actions.end());
         CHECK(!fields.contains("key")&&!fields.contains("challenge"));
         if(renderer){

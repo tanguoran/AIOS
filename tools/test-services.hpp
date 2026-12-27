@@ -76,6 +76,58 @@ struct Fixture {
         return call({{"op","agenda"},{"date",date},{"zone",zone}}).at("items");
     }
 };
+inline void settingsCard(){
+    Fixture f;
+    auto call=[&](Json q,uid_t uid=1000){return Json::parse(f.db->preferences(uid,q.dump()));};
+    const Json get={{"op","get"}};
+    auto value=call(get);
+    assert(value["ok"]&&value["rev"]==0&&!value["dark_mode"]&&value["show_grid"]&&!value["reduce_motion"]);
+    assert(value.contains("network")&&value.contains("wifi")&&!value.contains("ssid")&&!value.contains("ip"));
+    Json write={{"op","set"},{"rev",0},{"key","dark_mode"},{"value",true}};
+    assert(call(write)["rev"]==1);
+    assert(call(write)["error"]=="stale");
+    assert(call(get,1010)["rev"]==0&&!call(get,1010)["dark_mode"]);
+    write["rev"]=1;
+    assert(call(write)["rev"]==1); // No extra revision for an unchanged value.
+    for(auto bad:{"wifi","network","unknown","op","show-grid","delete","system.objects"}){
+        write["key"]=bad;
+        assert(!call(write)["ok"]);
+    }
+    write["key"]="show_grid";write["value"]="false";
+    assert(!call(write)["ok"]);
+    write["value"]=false;write["owner"]=1000;
+    assert(!call(write)["ok"]);
+    write.erase("owner");
+    assert(call(write)["rev"]==2);
+    write["rev"]=2;write["key"]="reduce_motion";write["value"]=true;
+    assert(call(write)["rev"]==3);
+    assert(!call({{"op","get"},{"extra",true}})["ok"]);
+    assert(!f.send(get)["ok"]);
+    const auto oid=f.create("memo","before migration");
+    f.db.reset();
+    // Synthesize a V3 outer frame and verify that its saved source, anchor,
+    // maximized flag and business contents survive two boots.
+    sqlite3* sqlite=nullptr;
+    assert(sqlite3_open((string(f.path)+"/personal.sqlite3").c_str(),&sqlite)==SQLITE_OK);
+    auto sql="PRAGMA user_version=3;INSERT INTO views VALUES(1000,'"+oid+
+        "','{}','[122,12,34,33,true]',1,1)";
+    assert(sqlite3_exec(sqlite,sql.c_str(),nullptr,nullptr,nullptr)==SQLITE_OK);
+    sqlite3_close(sqlite);
+    for(int n=0;n<2;++n){
+        f.boot();
+        auto current=call(get);
+        assert(current["rev"]==3&&current["dark_mode"]&&!current["show_grid"]&&current["reduce_motion"]);
+        assert(f.state(oid).dump().find("before migration")!=string::npos);
+        assert(sqlite3_open((string(f.path)+"/personal.sqlite3").c_str(),&sqlite)==SQLITE_OK);
+        sqlite3_stmt* query=nullptr;
+        assert(sqlite3_prepare_v2(sqlite,"SELECT geometry FROM views",-1,&query,nullptr)==SQLITE_OK);
+        assert(sqlite3_step(query)==SQLITE_ROW);
+        assert(string(reinterpret_cast<const char*>(sqlite3_column_text(query,0)))=="[122,12,34,30,true]");
+        sqlite3_finalize(query);
+        sqlite3_close(sqlite);
+    }
+    puts("PASS settings: owner, revision, immutable hardware facts, persistence and once-only frame migration");
+}
 inline void dayReference(){
     Fixture f;
     personal::AgendaReference ref;
@@ -565,6 +617,39 @@ inline void records(){
     assert(f.send({{"op","action"},{"action","alarm.set"},{"key",key},{"field","friend"},
        {"rev",f.state(key)["rev"]},{"value",true}})["error"]=="invalid_action");
     puts("PASS contact patches, private journal and document edits, calculator projection, laps, isolation and rollback");
+}
+inline void keypad(){
+    Fixture f;
+    const auto q=f.create("calculator","");
+    auto press=[&](const string& key){return f.edit(q,"calculator.press",key).at("calculators").at("a");};
+    auto invalid=[&](const string& key){
+        auto prev=f.state(q);
+        auto rejected=f.send({{"op","action"},{"action","calculator.press"},{"field","a"},
+                              {"key",q},{"rev",prev.at("rev")},{"value",key}});
+        assert(!rejected.at("ok").get<bool>()&&f.state(q)==prev);
+    };
+    for(auto key:{"1","2","+","3","*","4"})press(key);
+    assert(press("=")["expression"]=="24");
+    f.boot();
+    assert(press("3")["expression"]=="3"); // Begin afresh after '=' survived reboot.
+    assert(press("sign")["result"]=="-3");
+    assert(press("square")["result"]=="9");
+    press("=");f.boot();press("/");press("0");
+    invalid("=");
+    assert(f.state(q)["calculators"]["a"]["error"]=="division_by_zero");
+    press("backspace");press("3");assert(press("=")["expression"]=="3");
+    press("clear");press(".");invalid(".");press("5");press("+");
+    press("(");press("1");press("0");press("0");press("%");press(")");
+    assert(press("=")["result"]=="1.5");
+    press("clear");press("9");assert(press("sqrt")["result"]=="3");
+    press("clear");press("2");press("*");press("-");press("3");
+    assert(press("=")["result"]=="-6");
+    f.edit(q,"calculator.set","25");assert(press("6")["expression"]=="256");
+    f.edit(q,"calculator.set","3秒");assert(press("backspace")["result"]=="3");
+    invalid("55");invalid("8/2");invalid("paste");invalid("erase");invalid("");
+    f.edit(q,"calculator.set",string(256,'3'));invalid("5");
+    assert(f.state(q,true)["calculators"]["a"]==true);
+    puts("PASS keypad keys, restart after equals, invalid buttons, math recovery and privacy");
 }
 inline void utilities(){
     Fixture f;

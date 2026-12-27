@@ -45,7 +45,7 @@ def box_pixels(monitor, box, top=6, height=8):
     x, y, w, _ = box
     # Stay inside the editor's rounded corners. The surrounding paper
     # changes color on a CSS patch, while every glyph must remain identical.
-    return wc.ctx.window_pixels(monitor, wc.frame(monitor), (x+3, y+3+top, w-6, height))
+    return wc.ctx.window_pixels(monitor, wc.frame(monitor), (x+3, y+top, w-6, height))
 
 
 def wait_text(monitor, box, predicate):
@@ -63,7 +63,7 @@ def wait_text(monitor, box, predicate):
 
 def item_pixels(monitor, box):
     x,y,_,_=box
-    return wc.ctx.window_pixels(monitor, wc.frame(monitor), (x+9, y+3+19, 19, 4))
+    return wc.ctx.window_pixels(monitor, wc.frame(monitor), (x+9, y+19, 19, 4))
 
 
 def dialog(monitor, visible):
@@ -108,7 +108,7 @@ def exercise(ask, run, monitor, serial):
                                                field="a",value="Task ")
         require(replies[-1].get("verified") and replies[-1].get("projection_sent"),"Rename failed")
     ask("rename the checklist item to Task",rename)
-    x, y = note[0]*8, (note[1]+3)*8
+    x, y = note[0]*8, note[1]*8
     monitor.click(x+68, y+72)
     for k in "secretmemo":
         monitor.key(k)
@@ -313,7 +313,7 @@ def exercise(ask, run, monitor, serial):
         # the system close control while WPE is still handling the last keys.
         rev = next(r[11] for r in data["cards"] if r[3]==note)
         monitor.click(x+60,y+72)
-        monitor.move(x+note[2]*8-12,y-12)
+        monitor.move(x+note[2]*8-12,y+12)
         time.sleep(.2)
         for letter in "abcd":
             monitor.execute("input-send-event",events=press(letter))

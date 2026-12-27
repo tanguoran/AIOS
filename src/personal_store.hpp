@@ -33,6 +33,7 @@ public:
     // Also called by the event loop when no clients or views are connected.
     bool tick(int64_t nowMs=-1,bool force=false);
     // Only unit tests inject a time. IPC never accepts a caller-supplied clock.
+    std::string preferences(uid_t owner,std::string_view request);
     std::string call(uid_t owner,std::string_view request,int64_t nowMs=-1);
 };
 } // namespace aios

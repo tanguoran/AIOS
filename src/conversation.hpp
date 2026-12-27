@@ -40,9 +40,7 @@ public:
     void point(cp::Id owner);
     void userClosed(cp::Id owner);
     cp::Id selectedView()const{return selection;}
-#ifdef AIOS_ORBIT
     void surfaceChanged();
-#endif
     bool previewAvailable() const {return bool(layouts.preview);}
     std::string preview() const {return layoutPreview(layouts);}
     void showPreview(){
@@ -82,6 +80,13 @@ private:
         std::string tool,issues,attachRef;
         bool attaching()const{return !attachRef.empty();}
     } toolOp;
+    struct SettingsOperation {
+        uint64_t frame=0,generation=0;
+        bool closing=false;
+        Json receipt;
+    } settingsOp;
+    Json settingsTool(const std::string&,const Json&);
+    bool settleSettings();
     const char* toolReceipt(Json);
 #ifdef AIOS_WEB_CARDS
     const char* dispatchWeb(const Json&);

@@ -10,8 +10,9 @@ namespace canvas::native {
 template<class UI>
 class FramePainter {
     UI& ui;
-    static constexpr RGB blue = 0x315eee, green = 0x128375, dim = 0x526781;
-    static constexpr RGB paper = 0xffffff, ink = 0x142440, divider = 0xcfdae9;
+    const bool dark=ui.darkChrome;
+    const RGB blue=dark?0x85aaff:0x315eee,green=dark?0x57d2ad:0x128375,dim=dark?0xafc0da:0x526781;
+    const RGB paper=dark?0x1c293d:0xffffff,ink=dark?0xeaf2ff:0x142440,divider=dark?0x3c5069:0xcfdae9;
 
     int u(double n) const { return std::max(1,int(std::lround(ui.unit*n))); }
     bool hover(Rect r) const { return r.contains(ui.mx,ui.my); }
@@ -26,7 +27,7 @@ public:
     explicit FramePainter(UI& target) : ui(target) {}
 
     void restore(Rect r, const std::string& title, const std::string& shortcut) const {
-        const auto fill = hover(r) ? 0xd6e6ff : 0xeaf2ff;
+        const auto fill = dark?(hover(r)?0x334b72:0x263756):hover(r)?0xd6e6ff:0xeaf2ff;
         const int cy = r.cy(), x = r.x+u(2.6), radius = u(1);
         ui.box({r.x+u(.4),r.y+u(.9),r.w-2*u(.4),r.h-2*u(.9)},fill,u(2.1));
         ui.box({x-radius,cy-radius,2*radius,2*radius},blue,radius);
@@ -35,7 +36,7 @@ public:
         const auto previous = ui.clip;
         const int end = r.x+r.w-u(1.65), start = r.x+u(4.25);
         ui.clip = clipped({start,r.y,end-start-u(ui.textWidthVU(shortcut,1.55)+.4),r.h});
-        ui.text(title,start,cy,u(1.75),0x204da7,0,true);
+        ui.text(title,start,cy,u(1.75),dark?0x99bbff:0x204da7,0,true);
         ui.clip = previous;
         ui.text(shortcut,end,cy,u(1.55),dim,2);
     }
@@ -43,11 +44,11 @@ public:
     template<class Draw>
     void window(Rect w, Rect content, bool focused, Draw drawContent) const {
         ui.shade({w.x,w.y+u(1),w.w,w.h},u(3),34);
-        ui.box(w,focused ? 0x9dbaf9 : 0xb4c6dc,u(2));
+        ui.box(w,dark?(focused?0x6184bb:0x445775):focused?0x9dbaf9:0xb4c6dc,u(2));
         ui.box({w.x+1,w.y+1,w.w-2,w.h-2},paper,u(1.9));
         const auto previous = ui.clip;
         ui.clip = clipped(content);
-        ui.box(content,0xf1f5fc);
+        ui.box(content,dark?0x192639:0xf1f5fc);
         drawContent();
         ui.clip = previous;
     }
@@ -99,17 +100,17 @@ public:
                 ui.line(x-q,y-q*sign,x+q,y+q*sign,hover(close) ? 0xbc3645 : dim,1.7);
         }
         if (hide.w) {
-            if (hover(hide)) ui.box(hide,0xe9f0fd,u(1));
+            if (hover(hide)) ui.box(hide,(dark?0x304566:0xe9f0fd),u(1));
             ui.line(hide.cx()-u(.8),hide.cy(),hide.cx()+u(.8),hide.cy(),dim,1.8);
         }
         if (fit.w) {
-            if (hover(fit)) ui.box(fit,0xe9f0fd,u(1));
+            if (hover(fit)) ui.box(fit,(dark?0x304566:0xe9f0fd),u(1));
             const int k = u(maximized?.65:.74);
             const int offset=maximized?u(.2):0;
             auto outline=[&](int d){
                 const int x=fit.cx()-k+d,y=fit.cy()-k-d;
                 ui.box({x,y,2*k,2*k},dim,2);
-                ui.box({x+2,y+2,2*k-4,2*k-4},hover(fit)?0xe9f0fd:paper,1);
+                ui.box({x+2,y+2,2*k-4,2*k-4},hover(fit)?(dark?0x304566:0xe9f0fd):paper,1);
             };
             if(maximized)outline(offset);
             outline(-offset);

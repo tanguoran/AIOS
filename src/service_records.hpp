@@ -84,12 +84,24 @@ inline string editRecord(sqlite3* db,uid_t uid,const string& key,const string& i
         if(!contactFields(value,c))return "invalid_contact";
         return saveContact(db,uid,key,id,c);
     }
-    if(action!=kind+".set"&&(action!=kind+".append"||kind=="calculator"))return "invalid_action";
+    const bool press=kind=="calculator"&&action=="calculator.press";
+    if(!press&&action!=kind+".set"&&(action!=kind+".append"||kind=="calculator"))return "invalid_action";
     if(kind=="calculator"?!expressionText(value):!memoText(value))return "invalid_value";
     Statement q(db,"SELECT body FROM entries WHERE owner=?1 AND oid=?2 AND field=?3 AND kind=?4");
     if(q.object(uid,key).put(3,id).put(4,kind).step()!=SQLITE_ROW)return "not_found";
     auto body=action==kind+".set"?string{}:q.text(0);
-    body+=value.get_ref<const string&>();
+    if(kind=="calculator"){
+        bool total=false;
+        if(press){
+            Statement prior(db,"SELECT EXISTS(SELECT 1 FROM calculator_totals WHERE owner=?1 AND oid=?2 AND field=?3)");
+            if(prior.object(uid,key).put(3,id).step()!=SQLITE_ROW)return "storage";
+            total=prior.num(0)!=0;
+            if(auto issue=math::press(body,total,value.get_ref<const string&>());!issue.empty())return issue;
+        }else body=value.get<string>();
+        Statement latch(db,total?"INSERT OR IGNORE INTO calculator_totals VALUES(?1,?2,?3)":
+                                 "DELETE FROM calculator_totals WHERE owner=?1 AND oid=?2 AND field=?3");
+        if(!latch.object(uid,key).put(3,id).done())return "storage";
+    }else body+=value.get_ref<const string&>();
     if(body.size()>memoBytes)return "invalid_value";
     Statement w(db,"UPDATE entries SET body=?4 WHERE owner=?1 AND oid=?2 AND field=?3");
     return w.object(uid,key).put(3,id).put(4,body).done()?"":"storage";

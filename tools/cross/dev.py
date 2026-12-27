@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 from pathlib import Path
+import subprocess
 import sys
 import zipfile
 
@@ -49,6 +50,7 @@ def main():
         return vm.run(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="AIOS.cmd", description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("test-capabilities", help="Check the registered capability catalog and its documentation")
     projection = commands.add_parser("test-projection", help="Check saved card recovery after injected failures")
     if sys.argv[1] == "test-projection":
         import projection_test
@@ -77,10 +79,16 @@ def main():
     commands.add_parser("deepseek", help="Manage Windows DeepSeek enrollment (status, set, forget)")
     commands.add_parser("setup", help="Install tools in the project cache")
     args = parser.parse_args()
+    if args.action in ("test-capabilities", "build", "orbit-build", "release", "orbit-release",
+                       "test-mcp", "test-services", "test-objects"):
+        check = subprocess.call([sys.executable, "-B", "-X", "utf8", "tools/check-capabilities.py", "--check"])
+        if check:
+            return check
+        if args.action == "test-capabilities":
+            return subprocess.call([sys.executable, "-B", "-X", "utf8", "tools/test-capability-guide.py"])
     if args.action == "run-cards":
         import cards_test
         import tempfile
-        import subprocess
         with tempfile.TemporaryDirectory(dir="build") as folder:
             tmp = Path(folder)
             root = vm.verify(args.arch, orbit=True)
@@ -95,15 +103,18 @@ def main():
                   flush=True)
             return subprocess.call(launch)
     if args.action in ("test-mcp", "test-objects", "test-services"):
-        import subprocess
         if args.action == "test-objects":
             cases = [("personal_test.py", []), ("legacy_objects_test.py", [])]
             profile = args.mode
         elif args.action == "test-services":
             cases = [("local_services_test.py", []), ("service_power_test.py", []),
-                     ("service_cards_test.py", ["--mode", args.mode, "--reboot"])]
+                     ("service_cards_test.py", ["--mode", args.mode, "--reboot"]),
+                     ("service_ports_test.py", ["--mode", args.mode, "--reboot"]),
+                     ("keypad_test.py", ["--mode", args.mode, "--reboot"]),
+                     ("settings_test.py", ["--mode", args.mode, "--reboot"])]
         else:
-            cases = [(suite, ["--mode", "all"]) for suite in (
+            cases = [("capability_probe.py", [])]
+            cases += [(suite, ["--mode", "all"]) for suite in (
                 "mcp_test.py", "dismiss_ui_test.py", "web_cards_test.py", "html_cards_test.py")]
             profile = "all"
         if args.action != "test-services":

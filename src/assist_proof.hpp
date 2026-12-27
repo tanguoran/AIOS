@@ -96,7 +96,7 @@ void UI::runText(const string& s,int x,int y,int size,RGB color,int align,bool b
 // Allocate only a render target. No wallpaper, network state or input is copied.
 UI::UI(const UI& source,Proof& proof):Raster(source.W,source.H),
     model(source.model.runtime.discover().area),secondsOfDay(source.secondsOfDay),unit(source.unit),left(source.left),top(source.top),
-    checks(&proof) {}
+    checks(&proof) {darkChrome=source.darkChrome;}
 
 string UI::proof(const cp::Runtime& candidate,const std::vector<Id>& changedRoots,bool requireEffect,
                  const std::vector<Id>& adapted,const string& spatialQuestion,const ai::ResultGoal& goal){

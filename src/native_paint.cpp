@@ -5,6 +5,13 @@ namespace canvas::native {
 namespace {
 constexpr RGB ink = 0x142a48, dim = 0x536780, signal = 0x295de6, pale = 0xe6edff;
 constexpr RGB quiet = 0x9daec3, paper = 0xffffff, border = 0xd5dfec, amber = 0xb45121;
+// Only the shell and themeable native controls use this palette. The source
+// of an App Surface is copied unchanged, including images, video and pages.
+struct ControlColors {
+    RGB ink,dim,signal,pale,quiet,paper,border,amber;
+};
+constexpr ControlColors light{ink,dim,signal,pale,quiet,paper,border,amber};
+constexpr ControlColors dark{0xe6efff,0xa7bdd8,0x4b83f7,0x32476a,0x788fab,0x202e42,0x465b77,0xffba8c};
 constexpr double tau = 6.283185307179586;
 
 Rect intersect(Rect a, Rect b) {
@@ -17,7 +24,15 @@ struct Palette {
     RGB accent, background;
 };
 
-Palette palette(const std::string& tone) {
+Palette palette(const std::string& tone,bool night=false) {
+    if(night){
+        if(tone=="blue")return {0x91b6ff,0x234171};
+        if(tone=="teal")return {0x6ddbcc,0x104043};
+        if(tone=="amber")return {0xffc47e,0x583c20};
+        if(tone=="rose")return {0xff92b3,0x502839};
+        if(tone=="ink")return {0xe2ecff,0x17263d};
+        return {0xc4d5ee,0x2d4058};
+    }
     if (tone == "blue") return {0x2159da,0xe4edff};
     if (tone == "teal") return {0x00746c,0xdaf3ee};
     if (tone == "amber") return {0x995007,0xffefd7};
@@ -124,6 +139,7 @@ void symbol(Raster& r, Symbol shape, int x, int y, RGB color, double scale = 1.)
 }
 
 void button(Raster& r, Rect box, const Item& item, const View& view) {
+    const auto& [ink,dim,signal,pale,quiet,paper,border,amber]=r.darkChrome?dark:light;
     const bool active = item.enabled && !item.id.empty();
     const bool hover = active && view.hover == item.id;
     const bool press = hover && view.held == item.id;
@@ -131,8 +147,8 @@ void button(Raster& r, Rect box, const Item& item, const View& view) {
     if (item.skin == Skin::Classic) {
         if (item.primary && !item.label.empty() && !item.vertical && box.w>=128) {
             r.box(box,!active ? border : hover || focus ? 0x204dc6 : signal,12);
-            r.text(item.label,box.x+19,box.cy(),15,paper,0,true);
-            symbol(r,item.icon,box.x+box.w-25,box.cy(),paper);
+            r.text(item.label,box.x+19,box.cy(),15,0xffffff,0,true);
+            symbol(r,item.icon,box.x+box.w-25,box.cy(),0xffffff);
             return;
         }
         if (item.primary || hover || focus) {
@@ -141,26 +157,26 @@ void button(Raster& r, Rect box, const Item& item, const View& view) {
             if (focus && !hover)
                 r.rounded(box.cx(),box.cy(),box.w-2,box.h-2,9,0,{}, {signal,255},1.5);
         }
-        RGB fg = !active ? quiet : item.primary ? paper : hover || focus ? signal : ink;
+        RGB fg = !active ? quiet : item.primary ? 0xffffff : hover || focus ? signal : ink;
         symbol(r,item.icon,item.vertical ? box.x+21 : box.cx(),box.cy(),fg);
         if (item.vertical) r.text(item.label,box.x+43,box.cy(),14,fg,0,true);
         return;
     }
     if (item.skin == Skin::Floating) {
-        RGB fill = !active ? 0xf7faff : press ? 0xd6e4ff : hover ? pale : paper;
-        RGB edge = focus ? signal : hover ? 0x93b1f3 : 0xc2d2e8;
+        RGB fill = !active ? (r.darkChrome?0x29394d:0xf7faff) : press ? (r.darkChrome?0x384c68:0xd6e4ff) : hover ? pale : paper;
+        RGB edge = focus ? signal : hover ? 0x93b1f3 : r.darkChrome?border:0xc2d2e8;
         RGB fg = !active ? quiet : hover || focus ? signal : ink;
         if (item.primary) {
-            fill = !active ? 0xd8e5ff : press ? 0x153dba : hover ? 0x204bd0 : signal;
+            fill = !active ? (r.darkChrome?0x2a4063:0xd8e5ff) : press ? 0x153dba : hover ? 0x204bd0 : signal;
             edge = !active ? 0xb9cef8 : focus ? 0x142f91 : 0x1f51d0;
-            fg = active ? paper : 0x708ec6;
+            fg = active ? 0xffffff : 0x708ec6;
         }
         floatingBox(r,box,fill,edge,focus);
         symbol(r,item.icon,box.cx(),box.cy()+int(press),fg);
         return;
     }
 
-    const auto accent = palette(item.style.tone).accent;
+    const auto accent = palette(item.style.tone,r.darkChrome).accent;
     const bool filled = item.style.variant == "filled";
     if (item.subtle && item.style.display=="icon" && item.icon!=Symbol::None) {
         // Quiet actions sit directly on the row, while an explicitly filled
@@ -207,6 +223,7 @@ void button(Raster& r, Rect box, const Item& item, const View& view) {
 }
 
 void input(Raster& r, Rect box, int origin, const Item& item, View& view) {
+    const auto& [ink,dim,signal,pale,quiet,paper,border,amber]=r.darkChrome?dark:light;
     auto it = view.editors.find(item.id);
     const bool editing = item.enabled && it != view.editors.end() && view.focus == item.id;
     const bool hover = item.enabled && view.hover == item.id;
@@ -216,7 +233,7 @@ void input(Raster& r, Rect box, int origin, const Item& item, View& view) {
     const int size = floating ? 16 : item.subtle ? px(box.h<px(40)?14:15) : box.h == 32 ? 14 : 15;
     int left = box.x + px(12), right = box.x + box.w - px(12);
     if (item.skin == Skin::Styled) {
-        const auto accent = palette(item.style.tone).accent;
+        const auto accent = palette(item.style.tone,r.darkChrome).accent;
         const auto edge = warning ? amber : editing ? accent : item.subtle ?
             blend(paper,accent,hover ? 127 : 49) : hover ? accent : blend(accent,paper,88);
         const auto fill = warning || item.style.variant == "outline" ? paper :
@@ -227,7 +244,7 @@ void input(Raster& r, Rect box, int origin, const Item& item, View& view) {
             left += px(30);
         }
     } else if (floating) {
-        const RGB edge = warning ? amber : editing ? signal : hover ? 0x93b1f3 : 0xc2d2e8;
+        const RGB edge = warning ? amber : editing ? signal : hover ? 0x93b1f3 : r.darkChrome?border:0xc2d2e8;
         floatingBox(r,box,paper,edge,editing);
         if (item.icon != Symbol::None && (!warning || box.w >= 240)) {
             symbol(r,item.icon,left+10,box.cy(),warning ? amber : editing ? signal : dim);
@@ -248,7 +265,7 @@ void input(Raster& r, Rect box, int origin, const Item& item, View& view) {
         right -= std::max(px(72),measure(r,item.status,px(12))+px(10));
     } else if (!editing && !item.shortcut.empty() && box.w >= px(floating ? 360 : 300)) {
         const int width = std::max(px(52),measure(r,item.shortcut,px(12),false)+px(12));
-        r.box({right-width+2,box.cy()-px(10),width,px(20)},0xf1f5fa,px(5));
+        r.box({right-width+2,box.cy()-px(10),width,px(20)},r.darkChrome?0x30405c:0xf1f5fa,px(5));
         r.text(item.shortcut,right-width/2+2,box.cy(),px(12),dim,1);
         right -= width+px(6);
     }
@@ -264,7 +281,7 @@ void input(Raster& r, Rect box, int origin, const Item& item, View& view) {
         if (editing) offset = std::max(0,caret-right+px(2));
         for (auto& stop : editor.stops) stop += left-origin-offset;
         if (editing && caret != anchor)
-            r.box({std::min(caret,anchor)-offset,box.cy()-px(11),std::abs(caret-anchor),px(22)},0xc7dbff,2);
+            r.box({std::min(caret,anchor)-offset,box.cy()-px(11),std::abs(caret-anchor),px(22)},r.darkChrome?0x385692:0xc7dbff,2);
         r.text(editor.draft,left-offset,box.cy(),size,item.enabled ? ink : dim);
     }
     if (it == view.editors.end() || it->second.draft.empty()) {
@@ -277,6 +294,7 @@ void input(Raster& r, Rect box, int origin, const Item& item, View& view) {
 }
 
 void surface(Raster& r, Rect box, const Item& item, const View& view) {
+    const auto& [ink,dim,signal,pale,quiet,paper,border,amber]=r.darkChrome?dark:light;
     const auto it = view.surfaces.find(item.id);
     if (it == view.surfaces.end()) {
         r.box(box,paper);
@@ -303,9 +321,9 @@ void surface(Raster& r, Rect box, const Item& item, const View& view) {
     } else {
         const int center = y+(!source.detail.empty() && box.h>=220 ? 20 : 0);
         if (source.icon != Symbol::None && box.h>=220) {
-            r.rounded(x,center-64,88,88,44,0,{0xf1f6ff,255},{},0);
+            r.rounded(x,center-64,88,88,44,0,{r.darkChrome?0x293f62u:0xf1f6ffu,255},{},0);
             r.rounded(x,center-64,60,60,30,0,{signal,255},{},0);
-            symbol(r,source.icon,x,center-64,paper,2.25);
+            symbol(r,source.icon,x,center-64,0xffffff,2.25);
         }
         r.text(source.title,x,center-7,32,ink,1,true);
         r.text(source.subtitle,x,center+22,15,dim,1);
@@ -349,12 +367,13 @@ RGB readable(RGB color,RGB base){
     return b<=.18?paper:0;
 }
 void decorate(Raster& r, Rect box, const Item& item) {
-    const auto accent = palette(item.style.tone).accent;
+    const auto accent = palette(item.style.tone,r.darkChrome).accent;
+    const auto& [ink,dim,signal,pale,quiet,paper,border,amber]=r.darkChrome?dark:light;
     const auto filled = item.style.variant == "filled";
     const auto classic = item.skin == Skin::Classic;
     switch (item.role) {
     case Role::Panel:
-        if (classic) r.box(box,0xf4f7fb);
+        if (classic) r.box(box,r.darkChrome?0x18253a:0xf4f7fb);
         else if (item.subtle && item.style.shape=="round") {
             r.rounded(box.cx(),box.cy(),box.w-1,box.h-1,box.h/2.,0,
                       {blend(paper,accent,6),255},{blend(paper,accent,32),255},1);

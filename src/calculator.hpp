@@ -143,6 +143,103 @@ inline string format(double n){
     std::snprintf(out,sizeof(out),"%.13g",n==0?0.:n);
     return out;
 }
+// A key is one typed local operation. The stored expression is the only
+// editable state. A view never submits a proposed result or runs code.
+inline string press(string& expression,bool& total,const string& key){
+    if(!calculatorKey(key))return "invalid_calculator_key";
+    string s=expression;
+    auto isNumber=[](char c){return c>='0'&&c<='9';};
+    auto op=[](char c){return c=='+'||c=='-'||c=='*'||c=='/'||c=='^';};
+    const bool binary=key.size()==1&&op(key[0]);
+    if(total&&(isNumber(key[0])||key=="."||key=="("||key=="pi"))s.clear();
+    bool done=false;
+    if(key=="clear")s.clear();
+    else if(key=="backspace"){
+        // A typed editor can contain a multi-byte, unfinished expression.
+        if(!s.empty()){
+            size_t i=s.size()-1;
+            while(i&&(unsigned(s[i])&192u)==128u)--i;
+            s.resize(i);
+        }
+    }else{
+        while(!s.empty()&&s.back()==' ')s.pop_back();
+        const char tail=s.empty()?0:s.back();
+        const bool end=isNumber(tail)||tail=='.'||tail=='%'||tail==')'||tail=='i'||tail=='e';
+        if(key=="="){
+            if(s.empty())s="0";
+            double result=0;
+            if(auto error=Parser(s).evaluate(result);!error.empty())return error;
+            s=format(result);
+            done=true;
+        }else if(key=="sign"){
+            // Toggle the last complete operand, including grouped input.
+            size_t i=s.size();
+            if(i&&s[i-1]=='%')--i;
+            if(i&&s[i-1]==')'){
+                int depth=1;
+                --i;
+                while(i&&depth){
+                    --i;
+                    depth+=(s[i]=='(')-(s[i]==')');
+                }
+                if(depth)return "invalid_expression";
+                while(i&&s[i-1]>='a'&&s[i-1]<='z')--i;
+            }else{
+                while(i&&(isNumber(s[i-1])||s[i-1]=='.'))--i;
+                size_t exp=i;
+                if(exp&&(s[exp-1]=='-'||s[exp-1]=='+'))--exp;
+                if(exp>1&&(s[exp-1]=='e'||s[exp-1]=='E')&&isNumber(s[exp-2])){
+                    i=exp-1;
+                    while(i&&(isNumber(s[i-1])||s[i-1]=='.'))--i;
+                }else if(i>=2&&s.compare(i-2,2,"pi")==0)i-=2;
+                else if(i&&s[i-1]=='e')--i;
+            }
+            if(i&&s[i-1]=='-'&&(i==1||s[i-2]=='('||op(s[i-2])))s.erase(i-1,1);
+            else s.insert(i,"-");
+            done=total;
+        }else if(binary){
+            if(!tail||tail=='('){
+                if(key!="-")return "missing_operand";
+            }else if(op(tail)){
+                const bool unary=tail=='-'&&(s.size()==1||s[s.size()-2]=='('||op(s[s.size()-2]));
+                if(unary)return "missing_operand";
+                if(key!="-"||tail=='+'||tail=='-')s.pop_back();
+            }
+            s+=key;
+        }else if(key=="."){
+            auto i=s.size();
+            while(i&&isNumber(s[i-1]))--i;
+            if(i&&s[i-1]=='.')return "duplicate_decimal";
+            if(!isNumber(tail)){
+                if(end)s+='*';
+                s+='0';
+            }
+            s+='.';
+        }else if(key==")"){
+            if(!end||std::count(s.begin(),s.end(),'(')<=std::count(s.begin(),s.end(),')'))return "invalid_parenthesis";
+            s+=key;
+        }else if(key=="%"){
+            if(!end||tail=='%')return "missing_operand";
+            s+=key;
+        }else if(key=="square"){
+            if(!end)return "missing_operand";
+            s="("+s+")^2";
+        }else if(isNumber(key[0])){
+            if(tail==')'||tail=='%'||tail=='i')s+='*';
+            if(s=="0")s.clear();
+            if(s=="-0")s="-";
+            s+=key;
+        }else if(key=="pi"||key=="("){
+            if(end)s+='*';
+            s+=key;
+        }else if(end)s=key+"("+s+")";
+        else s+=key+"(";
+    }
+    if(s.size()>256)return "number_range";
+    expression=std::move(s);
+    total=done;
+    return {};
+}
 inline Json calculate(const Json& args){
     if(!only(args,{"op","expression","from","to"})||!args.contains("expression")||
        !expressionText(args.at("expression"))||!strings(args,{"from","to"})||

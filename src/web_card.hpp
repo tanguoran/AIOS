@@ -14,7 +14,7 @@
 namespace canvas::web {
 using Json=nlohmann::json;
 using std::string;
-inline constexpr int capacity=10, bar=3, minWidth=16, minHeight=9, maxElements=64;
+inline constexpr int capacity=10, bar=0, minWidth=16, minHeight=9, maxElements=64;
 inline constexpr size_t maxDocument=12*1024;
 inline constexpr const char* kinds[]={"heading","text","badge","divider","row","column","check",
     "input","clock","countdown","counter","meter","button"};
@@ -86,33 +86,14 @@ inline bool point(const Json& v,cp::Box area){
     return v.is_array()&&v.size()==2&&number(v[0],0,area.w)&&number(v[1],area.y,area.y+area.h);
 }
 inline bool overlaps(cp::Box a,cp::Box b){
-    return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+    return workspace::intersects(a,b);
 }
 inline bool clear(cp::Box box,cp::Box area,const std::vector<cp::Box>& occupied){
     if(box.x<area.x||box.y<area.y||box.x+box.w>area.x+area.w||box.y+box.h>area.y+area.h)return false;
     for(auto b:occupied)if(overlaps(box,b))return false;
     return true;
 }
-// Prefer a one-grid gutter. Also try tight packing and the physical edges.
-// Return a real rectangle, used for both the prompt and the actual proposal.
-inline cp::Box place(int width,int height,cp::Box area,const std::vector<cp::Box>& occupied){
-    using namespace canvas::workspace;
-    for(int gap:{gridStep,0}){
-        for(int y=area.y;y+height<=area.y+area.h;++y){
-            if((y-top)%gridStep&&y+height!=area.y+area.h)continue;
-            for(int x=0;x+width<=area.w;++x){
-                if((x-gridX)%gridStep&&x&&x+width!=area.w)continue;
-                cp::Box candidate{x,y,width,height};
-                bool fit=true;
-                for(auto b:occupied)if(overlaps(candidate,{b.x-gap,b.y-gap,b.w+2*gap,b.h+2*gap})){
-                    fit=false;break;
-                }
-                if(fit)return candidate;
-            }
-        }
-    }
-    return {};
-}
+using workspace::place;
 inline cp::Box largest(cp::Box area,const std::vector<cp::Box>& occupied){
     cp::Box best{};
     std::set<int> xs{0},ys{area.y};
@@ -154,12 +135,16 @@ struct Document {
     bool html()const{return spec.contains("html");}
 
     // A button bound to one field never enables the same action on another.
-    bool canWrite(const string& action,const string& id)const{
+    bool canWrite(const string& action,const string& id,const string& key={})const{
         if(!compiled)return false;
         if(action=="check.set")return checks.count(id);
         if(action=="check.rename")return labelEditors.count(id);
         if(action=="memo.set")return std::any_of(fields.begin(),fields.end(),
             [&](const Json& f){return f[0]=="memo"&&f[1]==id;});
+        if(action=="calculator.press"){
+            const auto at=services.keypads.find(id);
+            return at!=services.keypads.end()&&at->second.count(key);
+        }
         return routes.count({action,id});
     }
 
@@ -284,8 +269,14 @@ struct Document {
             const auto& pairs=msg.at("routes");
             if(!pairs.is_array()||pairs.empty()||pairs.size()>maxElements)return false;
             for(const auto& pair:pairs){
-                if(!pair.is_array()||pair.size()!=2||!pair[0].is_string()||!pair[1].is_string())return false;
+                if(!pair.is_array()||pair.size()<2||!pair[0].is_string()||!pair[1].is_string())return false;
                 const auto action=pair[0].get<string>(),id=pair[1].get<string>();
+                if(action=="calculator.press"){
+                    if(pair.size()!=3||!pair[2].is_string()||
+                       !aios::personal::calculatorKey(pair[2].get_ref<const string&>())||
+                       (!plan.reads[id].count("expression")&&!plan.reads[id].count("result")))return false;
+                    plan.keypads[id].insert(pair[2].get<string>());
+                }else if(pair.size()!=2)return false;
                 auto kind=action.substr(0,action.find('.'));
                 if(!allowed.count(action)||(kind!="timer"&&kind!="counter"&&!serviceRoute(action))||
                    !matches(kind,id))return false;

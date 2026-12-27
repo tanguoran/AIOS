@@ -6,6 +6,17 @@ namespace orbit {
 namespace {
 using namespace canvas::web;
 int64_t rev(const Json& state){return state.value("rev",int64_t(0));}
+// A rejected key leaves the preceding expression intact. Do not misreport
+// an arithmetic or editing error as a failed write to the user's disk.
+const char* calculatorNotice(const string& issue){
+    if(issue=="division_by_zero")return "除数不能为零";
+    if(issue=="math_domain")return "超出计算范围";
+    if(issue=="duplicate_decimal")return "已有小数点";
+    if(issue=="invalid_parenthesis")return "括号不匹配";
+    if(issue=="missing_operand"||issue=="invalid_expression")return "算式未完成";
+    if(issue=="expression_depth"||issue=="number_range")return "超出算式限制";
+    return nullptr;
+}
 } // namespace
 
 CardsHost::Json CardsHost::projection(const View& view){
@@ -187,7 +198,7 @@ void CardsHost::act(UI& ui,int i,const Json& msg){
     c.lastCommand=serial;
     const auto action=field(msg,"action"),id=field(msg,"id");
     const bool input=c.draining()&&millis()<c.inputDeadline;
-    if(!input||!c.document.canWrite(action,id)||!c.group.focused()||
+    if(!input||!c.document.canWrite(action,id,action=="calculator.press"?field(msg,"value"):"")||!c.group.focused()||
        (!c.blurring&&(active!=i||blocked(ui)))){
         readState(c,serial,false);
         return;
@@ -204,6 +215,13 @@ void CardsHost::act(UI& ui,int i,const Json& msg){
     }
     auto response=service(op);
     if(!response.value("ok",false)){
+        if(action=="calculator.press"){
+            if(const char* notice=calculatorNotice(field(response,"error"))){
+                ui.model.notice=notice;
+                readState(c,serial,false);
+                return;
+            }
+        }
         std::fprintf(stderr,"WIDGET_ACTION failed\n");
         c.saved=false;
         c.closing=false;

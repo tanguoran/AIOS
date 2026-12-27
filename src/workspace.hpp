@@ -2,6 +2,7 @@
 #include "protocol.hpp"
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 // Integer VU coordinates. The bottom edge is exclusive. Floating controls
 // overlay the workspace and never reserve a row in the scene's layout.
@@ -25,4 +26,26 @@ inline cp::Box extent(int w,int h){
     return {0,0,int(std::lround(w/unit)),int(std::lround(h/unit))};
 }
 inline cp::Box usable(cp::Box area){return {0,top,area.w,area.h-top};}
+inline bool intersects(cp::Box a,cp::Box b){
+    return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+}
+// Prefer a one-grid gutter. Also try tight packing and the physical edges.
+// Return a real rectangle, used for both the prompt and the actual proposal.
+inline cp::Box place(int width,int height,cp::Box area,const std::vector<cp::Box>& occupied){
+    for(int gap:{gridStep,0}){
+        for(int y=area.y;y+height<=area.y+area.h;++y){
+            if((y-top)%gridStep&&y+height!=area.y+area.h)continue;
+            for(int x=0;x+width<=area.w;++x){
+                if((x-gridX)%gridStep&&x&&x+width!=area.w)continue;
+                cp::Box candidate{x,y,width,height};
+                bool fit=true;
+                for(auto b:occupied)if(intersects(candidate,{b.x-gap,b.y-gap,b.w+2*gap,b.h+2*gap})){
+                    fit=false;break;
+                }
+                if(fit)return candidate;
+            }
+        }
+    }
+    return {};
+}
 } // namespace canvas::workspace

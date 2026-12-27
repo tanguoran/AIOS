@@ -28,7 +28,7 @@ READ = (
 DEVICE = ("architecture", "cpus", "cpu_percent", "ram_mib", "available_mib", "data_mib",
           "data_free_mib", "uptime", "load_1m")
 CSS = """section,footer{display:grid;grid-template-columns:128px 128px;padding:0 8px;background:white}
-section{grid-auto-rows:32px}footer{grid-template-columns:repeat(3,1fr);grid-auto-rows:16px}
+section{padding-top:24px;grid-auto-rows:32px}footer{grid-template-columns:repeat(3,1fr);grid-auto-rows:16px}
 input{background:#eff4ff;width:112px;margin:2px 0;height:28px;border:0;font:16px sans-serif}
 input[type=checkbox]{width:24px;margin-left:48px}
 output{color:#512782;font:bold 16px/32px sans-serif;overflow:hidden;white-space:nowrap}
@@ -67,7 +67,7 @@ def exercise(ask, run, monitor, serial):
                 contact=dict(name="N", phone="P", organization="O", address="B", birthday="1999-12-30"),
                 journal=dict(date="2030-01-16", body="J"), document="D", calculator="7",
             )
-            return write(dict(make("Ports", html, CSS, 82),
+            return write(dict(make("Ports", html, CSS, 85),
                               data=[dict(id=k, kind=k, value=v) for k, v in values.items()]))
         require(replies[-1].get("verified") and len(cards) == 1,
                 "Port discovery failed " + str(replies[-1].get("error")))
@@ -77,6 +77,7 @@ def exercise(ask, run, monitor, serial):
     row, = data["cards"]
     require(row[11] == 1, "Creation was replayed")
     box = row[3]
+    # The test document itself leaves the floating system controls clear.
     x, y = box[0], box[1]+3
 
     def readings(guest):
