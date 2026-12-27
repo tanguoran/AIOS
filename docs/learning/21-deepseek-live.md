@@ -105,7 +105,7 @@ USB 平板 / 键盘 → evdev → Display::next → Session → UI::activate
 
 ## 如何复现和定位错误
 
-先按 [README](../../README.md#在-utm-让-deepseek-自己设计界面) 启动独立来宾。下面的命令在项目根目录逐条执行，实际提问需要授权并会产生 API 用量。若当前画布有工作内容，请先保留它。仅在测试空场景中复现。按 C 清屏会暂停主动绘图，需要主动执行 `python3 tools/utm-canvas02.py visuals-on` 才能恢复。
+先按 [开发手册](../../DEVELOPMENT.md#在-utm-让-deepseek-自己设计界面) 启动独立来宾。下面的命令在项目根目录逐条执行，实际提问需要授权并会产生 API 用量。若当前画布有工作内容，请先保留它。仅在测试空场景中复现。按 C 清屏会暂停主动绘图，需要主动执行 `python3 tools/utm-canvas02.py visuals-on` 才能恢复。
 
 ```sh
 python3 tools/utm-canvas02.py inspect
