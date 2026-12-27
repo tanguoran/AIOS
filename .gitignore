@@ -5,8 +5,9 @@ out/
 .env.*
 *.pem
 *.key
-/apikey
-/apikey.*
+*.dpapi
+/[Aa][Pp][Ii][Kk][Ee][Yy]
+/[Aa][Pp][Ii][Kk][Ee][Yy].*
 /*.textClipping
 /deepseek_api_key*
 *.o

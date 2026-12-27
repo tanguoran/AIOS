@@ -43,10 +43,16 @@ if [[ -n "${AIOS_KEY_FILE:-}" || -e "$key" || -L "$key" ]]; then
     fi
     # Check the same opened file QEMU reads, including when its path changes.
     exec 9<"$key"
-    python3 - <<'PY'
+    python3 -B - "$key" <<'PY'
 import os
+from pathlib import Path
 import stat
+import sys
 
+sys.path.insert(0, "tools")
+from credentials import require_external
+
+require_external(Path(sys.argv[1]))
 info = os.fstat(9)
 if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
         or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= 4096):
