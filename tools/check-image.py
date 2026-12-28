@@ -35,10 +35,17 @@ def check(images):
         require(kernel.read(64)[56:60] == b"ARM\x64", "Invalid ARM64 Image magic")
     with gzip.open(images / "rootfs.cpio.gz") as archive:
         files = read_newc(archive.read())
+    _, _, dictionary = files["usr/share/aios/ime.bin"]
+    require(dictionary.startswith(b"AIOSIME1") and len(dictionary) >= 12 and
+            0 < int.from_bytes(dictionary[8:12], "little") <= (len(dictionary)-12)//4,
+            "Missing or malformed offline input index")
+    require(b"Mozc.LICENSE" in files["usr/share/aios/INPUT-NOTICES.txt"][2]
+            and b"Rime.LICENSE" in files["usr/share/aios/INPUT-NOTICES.txt"][2],
+            "Missing input dictionary notices")
     mode, device, _ = files["dev/console"]
     require(stat.S_ISCHR(mode) and device == (5, 1), "Expected /dev/console c 5 1")
     for name in ("init", "bin/busybox", "usr/bin/aios-core", "usr/bin/aios-shell",
-                 "usr/bin/aios-canvas", "usr/bin/aios-protocol"):
+                 "usr/bin/aios-canvas", "usr/bin/aios-protocol", "usr/bin/aios-files"):
         mode, _, data = files[name]
         require(stat.S_ISREG(mode) and mode & 0o111, f"Not executable: {name}")
         if name == "init":

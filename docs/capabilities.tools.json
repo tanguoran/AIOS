@@ -1672,6 +1672,167 @@
   },
   {
     "function": {
+      "description": "Show, redesign, hide or reset the actual app launcher on the Canvas. Use show to edit. Show view apps (default) or windows (live overview). Optional position is the absolute x,y top left in VU, snapped to grid. Fit the 86x53 card above the bottom 10 VU of board.area_vu. Apps only: choose grid or compact to replace layout, or draw a custom first page using slots in a local 80 x 36 VU area. Integer rectangles must not overlap. Tile min 12x13, row min 19x7. Unplaced entries remain on subsequent pages. Accent alone retains geometry. Hide or reset takes no other fields. Reset shows the default grid. Session only. Does not start any application. One call alone.",
+      "name": "dock_card",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "accent": {
+            "enum": [
+              "blue",
+              "mint",
+              "violet",
+              "amber",
+              "rose",
+              "slate"
+            ],
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "show",
+              "hide",
+              "reset"
+            ],
+            "type": "string"
+          },
+          "position": {
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "y": {
+                "maximum": 65535,
+                "minimum": 6,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "type": "object"
+          },
+          "preset": {
+            "enum": [
+              "grid",
+              "compact"
+            ],
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "h": {
+                  "maximum": 36,
+                  "minimum": 7,
+                  "type": "integer"
+                },
+                "key": {
+                  "description": "Exact identity from board.dock.keys, once only.",
+                  "type": "string"
+                },
+                "style": {
+                  "enum": [
+                    "tile",
+                    "row"
+                  ],
+                  "type": "string"
+                },
+                "tone": {
+                  "enum": [
+                    "blue",
+                    "mint",
+                    "violet",
+                    "amber",
+                    "rose",
+                    "slate"
+                  ],
+                  "type": "string"
+                },
+                "w": {
+                  "maximum": 80,
+                  "minimum": 12,
+                  "type": "integer"
+                },
+                "x": {
+                  "maximum": 68,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "y": {
+                  "maximum": 29,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "key",
+                "x",
+                "y",
+                "w",
+                "h"
+              ],
+              "type": "object"
+            },
+            "maxItems": 14,
+            "minItems": 1,
+            "type": "array"
+          },
+          "view": {
+            "enum": [
+              "apps",
+              "windows"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Open, focus or restore a native Linux app, or request graceful closure of one existing window. Only on explicit request. Use the current app ID. Do not substitute Orbit or a card. A close may leave an application in the background or waiting for user input. Cannot force quit, install, type, read content or pass arguments. One call alone.",
+      "name": "linux_app",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "open",
+              "close"
+            ],
+            "type": "string"
+          },
+          "app": {
+            "description": "Exactly one current board.linux_apps[].id. Never a name or path.",
+            "type": "string"
+          },
+          "window": {
+            "description": "Use board.windows[].window for an existing Linux window. Required for closing one of several.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "app"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "List Orbit Canvas 0.3 prefabs, variants and any publicly bindable control ports. Read-only. Use canvas_layout for authorized layout changes.",
       "name": "orbit_controls",
       "parameters": {
@@ -2412,6 +2573,42 @@
       "parameters": {
         "additionalProperties": false,
         "properties": {},
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Customize the native Terminal for this boot only, including the next open. Choose theme, font_size in points, or cursor. Omitted fields stay unchanged. Appearance only. Cannot open a shell, read output, supply input or execute commands. Call alone.",
+      "name": "terminal_style",
+      "parameters": {
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "cursor": {
+            "enum": [
+              "block",
+              "beam",
+              "underline"
+            ],
+            "type": "string"
+          },
+          "font_size": {
+            "maximum": 28,
+            "minimum": 10,
+            "type": "integer"
+          },
+          "theme": {
+            "enum": [
+              "midnight",
+              "paper",
+              "forest",
+              "solar"
+            ],
+            "type": "string"
+          }
+        },
         "type": "object"
       }
     },

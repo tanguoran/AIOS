@@ -24,11 +24,13 @@
 #include <wlr/render/pixman.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_xdg_dialog_v1.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/xwayland/xwayland.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -49,6 +51,7 @@ static struct {
     struct wl_event_loop *loop;
     struct wl_event_source *tick;
     struct wlr_output *output;
+    struct wlr_xdg_decoration_manager_v1 *decorations;
     struct wlr_seat *seat;
     struct wlr_keyboard keyboard;
     struct wlr_compositor *compositor;
@@ -58,7 +61,7 @@ static struct {
     struct view *active;
     uint32_t next_id;
     int slot, count, client, diagnostics, scale;
-    bool use_x, x_ready, pending, stopping;
+    bool use_x, x_ready, pending, stopping, input_blurring;
     uint32_t stop_started;
 } server;
 
@@ -99,7 +102,7 @@ static bool transmit(struct gui_packet p, int fd) {
     do { n = sendmsg(GUI_FD, &h, MSG_NOSIGNAL|MSG_DONTWAIT); } while (n < 0 && errno == EINTR);
     if (n == (ssize_t)sizeof(p)) return true;
     // Retriable frames may coalesce. Never get out of sync on lost lifecycle events.
-    if (fd >= 0 && (errno == EAGAIN || errno == ENOBUFS)) return false;
+    if ((fd >= 0 || p.type == GUI_COPY_WAIT) && (errno == EAGAIN || errno == ENOBUFS)) return false;
     _exit(0);
 }
 
@@ -146,8 +149,16 @@ static void keyboard(uint32_t code, bool down) {
     wlr_seat_keyboard_notify_modifiers(server.seat, &server.keyboard.modifiers);
 }
 
+#include "input.h"
+
 static void focus(struct view *v) {
-    if (v == server.active) return;
+    if (v == server.active) {
+        server.input_blurring = false;
+        return;
+    }
+    drain_input(true);
+    server.input_blurring = false;
+    input_leave();
     if (server.active) {
         struct wlr_keyboard *k = &server.keyboard;
         while (k->num_keycodes) keyboard(k->keycodes[k->num_keycodes-1], false);
@@ -157,6 +168,7 @@ static void focus(struct view *v) {
     if (v) {
         activate(v, true);
         wlr_seat_keyboard_notify_enter(server.seat, v->surface, NULL, 0, &server.keyboard.modifiers);
+        input_enter(v->surface);
     } else {
         wlr_seat_keyboard_notify_clear_focus(server.seat);
         wlr_seat_pointer_notify_clear_focus(server.seat);
@@ -321,6 +333,8 @@ static void map(struct wl_listener *listener, void *data) {
 
 static void gone(struct view *v) {
     if (!v->id) return;
+    v->displayed=0;
+    if (inputs.owner==v->id) copy_done();
     if (server.active == v) focus(NULL);
     emit(GUI_GONE, v->id, 0);
     v->id = 0;
@@ -337,6 +351,14 @@ static void commit(struct wl_listener *listener, void *data) {
     struct view *v = wl_container_of(listener, v, commit);
     if (v->xdg && v->xdg->initial_commit) {
         if (top(v)) {
+            // Negotiate before the first configure. A client that owns a
+            // custom header is still free to render its whole content area.
+            struct wlr_xdg_toplevel_decoration_v1 *decoration;
+            wl_list_for_each(decoration, &server.decorations->decorations, link) {
+                if (decoration->toplevel == top(v))
+                    wlr_xdg_toplevel_decoration_v1_set_mode(decoration,
+                        WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+            }
             wlr_xdg_toplevel_set_wm_capabilities(top(v),
                 WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE|WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE);
             wlr_xdg_toplevel_set_size(top(v), 0, 0);
@@ -376,14 +398,14 @@ static void move_request(struct wl_listener *listener, void *data) {
     struct view *v = wl_container_of(listener, v, move);
     if (top(v) && !wlr_seat_validate_pointer_grab_serial(server.seat, v->surface,
             ((struct wlr_xdg_toplevel_move_event *)data)->serial)) return;
-    if (v->id && v == server.active) emit(GUI_MOVE, v->id, 0);
+    if (!server.input_blurring && v->id && v == server.active) emit(GUI_MOVE, v->id, 0);
 }
 
 static void resize_request(struct wl_listener *listener, void *data) {
     struct view *v = wl_container_of(listener, v, resize);
     if (top(v) && !wlr_seat_validate_pointer_grab_serial(server.seat, v->surface,
             ((struct wlr_xdg_toplevel_resize_event *)data)->serial)) return;
-    if (v->id && v == server.active) emit(GUI_RESIZE, v->id, top(v) ?
+    if (!server.input_blurring && v->id && v == server.active) emit(GUI_RESIZE, v->id, top(v) ?
         ((struct wlr_xdg_toplevel_resize_event *)data)->edges :
         ((struct wlr_xwayland_resize_event *)data)->edges);
 }
@@ -507,6 +529,7 @@ static void start_client(void) {
         signal(SIGPIPE, SIG_DFL);
         setenv("NO_AT_BRIDGE","1",1);
         setenv("GDK_BACKEND","wayland",1);
+        if (server.slot!=GUI_WX) setenv("GTK_IM_MODULE","wayland",1);
         if (server.use_x) {
             setenv("DISPLAY", server.x11->display_name, 1);
             setenv("QT_QPA_PLATFORM","xcb",1);
@@ -515,6 +538,27 @@ static void start_client(void) {
             setenv("QT_QPA_PLATFORM","wayland",1);
         }
         const char *entry = gui_apps[server.slot].entry;
+        char target[512];
+        if (server.slot>=GUI_USER) {
+            // Only the installer can publish this one path. No shell, launcher
+            // flags, user-supplied arguments, or expansion of .desktop fields.
+            int fd=open(entry,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+            if (fd<0) _exit(126);
+            ssize_t n=read(fd,target,sizeof(target)-1);
+            close(fd);
+            if (n<=5 || n>=(ssize_t)sizeof(target)-1) _exit(126);
+            target[n]=0;
+            if (strncmp(target,"/app/",5) || strstr(target,"..") ||
+                    strspn(target,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._+-")!=(size_t)n)
+                _exit(126);
+            entry=target;
+            setenv("XDG_DATA_DIRS","/app/usr/share:/usr/local/share:/usr/share",1);
+            if (!strcmp(entry,"/app/opt/google/chrome/chrome")) {
+                execl("/usr/bin/dbus-run-session","dbus-run-session","--",entry,
+                      "--ozone-platform=wayland","--disable-gpu","--disable-dev-shm-usage",NULL);
+                _exit(127);
+            }
+        }
 #ifdef AIOS_TEST_X11
         if (server.use_x) entry = "/usr/bin/xeyes";
 #endif
@@ -574,10 +618,33 @@ static void resize(struct view *v, struct gui_packet p) {
 #include "../tools/test-linux-stall.h"
 #endif
 
-static void handle(struct gui_packet p) {
+static void handle(struct gui_packet p, const char *text) {
     if (server.stopping) return;
+    if (p.type == GUI_TERMINAL_STYLE) {
+        if (server.slot!=GUI_TERMINAL || (unsigned)p.code>3 || p.value<10 || p.value>28 ||
+                (unsigned)p.x>2) return;
+        // Atomic replace prevents partial styles and never touches the PTY.
+        char file[]="/run/app/appearance.XXXXXX";
+        int fd=mkstemp(file);
+        if (fd<0) {emit(GUI_STYLE_SAVED,p.serial,0);return;}
+        int ok=dprintf(fd,"%d %d %d\n",p.code,p.value,p.x);
+        if (close(fd) || ok<0 || rename(file,"/run/app/appearance")) {
+            unlink(file);emit(GUI_STYLE_SAVED,p.serial,0);
+        } else emit(GUI_STYLE_SAVED,p.serial,1);
+        return;
+    }
     if (p.type == GUI_LAUNCH) { launch(p); return; }
-    if (p.type == GUI_BLUR) { focus(NULL); return; }
+    if (p.type == GUI_BLUR) {
+        // Stop taking new input immediately. A cold GTK client may still
+        // be processing edits that precede an already committed IME string.
+        // Let those events finish in order before sending the Wayland leave.
+        server.input_blurring = true;
+        expire_offer(true);
+        wlr_seat_pointer_notify_clear_focus(server.seat);
+        drain_input(false);
+        if (!ordered.count) focus(NULL);
+        return;
+    }
     if (p.type == GUI_LEAVE) {
         wlr_seat_pointer_notify_clear_focus(server.seat);
         wlr_seat_pointer_notify_frame(server.seat);
@@ -624,13 +691,18 @@ static void handle(struct gui_packet p) {
         else if (popup(v)) wlr_xdg_popup_destroy(popup(v));
         break;
     case GUI_CONFIGURE: resize(v, p); break;
+    case GUI_COPY:
+    case GUI_CUT:
+    case GUI_TEXT:
+    case GUI_PASTE:
     case GUI_KEY:
-        if (server.active == v && p.code > 0 && p.code <= KEY_MAX) keyboard(p.code, p.value);
+        route_input(v,p,text);
         break;
     case GUI_BUTTON:
     case GUI_MOTION:
     case GUI_SCROLL:
         if (p.serial != v->displayed) break;
+        if (p.type==GUI_BUTTON) drain_input(true);
         pointer(v, p.x, p.y);
         if (p.type == GUI_BUTTON && (p.code == BTN_LEFT || p.code == BTN_RIGHT))
             wlr_seat_pointer_notify_button(server.seat, now_ms(), p.code,
@@ -650,10 +722,19 @@ static int dispatch(int fd, uint32_t mask, void *ctx) {
     if (mask & (WL_EVENT_HANGUP|WL_EVENT_ERROR)) _exit(0);
     for (int i=0; i<64; ++i) {
         struct gui_packet packet;
-        ssize_t n = recv(fd, &packet, sizeof(packet), MSG_DONTWAIT|MSG_TRUNC);
+        char text[GUI_TEXT_LIMIT+1];
+        struct iovec parts[] = {{&packet,sizeof(packet)}, {text,GUI_TEXT_LIMIT}};
+        struct msghdr msg = {.msg_iov=parts,.msg_iovlen=2};
+        ssize_t n = recvmsg(fd, &msg, MSG_DONTWAIT|MSG_TRUNC);
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) break;
-        if (n != sizeof(packet) || packet.magic != GUI_MAGIC) _exit(0);
-        handle(packet);
+        if (n < (ssize_t)sizeof(packet) || packet.magic != GUI_MAGIC ||
+            msg.msg_flags & (MSG_CTRUNC|MSG_TRUNC)) _exit(0);
+        if (packet.type==GUI_PASTE || packet.type==GUI_TEXT) {
+            if (packet.code<1 || packet.code>GUI_TEXT_LIMIT ||
+                n!=(ssize_t)sizeof(packet)+packet.code || memchr(text,0,packet.code)) _exit(0);
+            text[packet.code]=0;
+        } else if (n!=sizeof(packet)) _exit(0);
+        handle(packet,text);
     }
     return 0;
 }
@@ -678,6 +759,9 @@ static int stop_session(int fd, uint32_t mask, void *ctx) {
 static int tick(void *ctx) {
     (void)ctx;
     diagnostics();
+    input_expire();
+    drain_input(false);
+    if (server.input_blurring && !ordered.count) focus(NULL);
     // Reap helpers adopted by namespace PID 1. When Xwayland is present its
     // launcher belongs to wlroots, so only reap our own direct application.
     for (int i=0; i<32; ++i) {
@@ -743,10 +827,12 @@ int main(int argc, char **argv) {
     wlr_data_device_manager_create(server.display);
     wlr_xdg_wm_dialog_v1_create(server.display, 1);
     struct wlr_xdg_shell *shell = wlr_xdg_shell_create(server.display, 6);
-    if (!shell || !server.compositor) fail(4);
+    server.decorations = wlr_xdg_decoration_manager_v1_create(server.display);
+    if (!shell || !server.compositor || !server.decorations) fail(4);
     listen_to(&server.top, &shell->events.new_toplevel, new_top);
     listen_to(&server.popup, &shell->events.new_popup, new_popup);
     seat_init();
+    input_init();
     const char *name = wl_display_add_socket_auto(server.display);
     if (!name || setenv("WAYLAND_DISPLAY", name, 1)) fail(5);
     if (!wlr_backend_start(backend)) fail(6);
@@ -759,11 +845,11 @@ int main(int argc, char **argv) {
     wlr_output_state_finish(&state);
     wlr_output_create_global(server.output, server.display);
     if (!wl_event_loop_add_fd(server.loop, GUI_FD, WL_EVENT_READABLE, dispatch, NULL)) fail(9);
-    if (getenv("AIOS_WX_STOP")) {
-        if (server.slot != GUI_WX || fcntl(GUI_SHUTDOWN_FD, F_SETFD, FD_CLOEXEC) < 0 ||
+    if (getenv("AIOS_SESSION_STOP")) {
+        if (fcntl(GUI_SHUTDOWN_FD, F_SETFD, FD_CLOEXEC) < 0 ||
                 !wl_event_loop_add_fd(server.loop, GUI_SHUTDOWN_FD, WL_EVENT_READABLE, stop_session, NULL))
             fail(28);
-        unsetenv("AIOS_WX_STOP");
+        unsetenv("AIOS_SESSION_STOP");
     }
     server.tick = wl_event_loop_add_timer(server.loop, tick, NULL);
     if (!server.tick) fail(13);

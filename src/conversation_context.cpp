@@ -11,6 +11,7 @@
 #ifdef AIOS_ORBIT
 #include "bridge.hpp"
 #include "host.hpp"
+#include "linux_host.hpp"
 #endif
 
 #include <algorithm>
@@ -211,7 +212,7 @@ Json Conversation::browserWindow()const{
 #endif
 
 bool Conversation::boardReady([[maybe_unused]] bool acceptingQuestion)const{
-    if(ui.prefs.dragging)return false;
+    if(ui.prefs.dragging||ui.folders.dragging||ui.dock.dragging)return false;
 #ifdef AIOS_WEB_CARDS
     // Only admission may wait for a cold-start projection. Construction of
     // the provider context and every execution check still need a full frame.
@@ -222,6 +223,7 @@ bool Conversation::boardReady([[maybe_unused]] bool acceptingQuestion)const{
 #endif
 #ifdef AIOS_ORBIT
     if(ui.appHost&&ui.appHost->placing())return false;
+    if(ui.linuxHost&&ui.linuxHost->captured())return false;
 #endif
     return ui.panel==demo::Panel::None&&!ui.model.runtime.captured()&&currentFrame(ui);
 }
@@ -326,6 +328,14 @@ Json Conversation::boardState(){
     const auto& s=ui.model;
     const auto& frame=ui.frame();
     state["revision"]=frame.revision;
+    if(direct)ai::desktop::observe(ui,state);
+    // Only the frame is public. Never project a folder name, path, query,
+    // item count or stable object reference into the model's context.
+    if(direct)for(const auto& v:ui.folders.views){
+        const auto b=v.box;
+        windows.push_back({{"role","folder"},{"title","文件夹"},{"state",v.minimized?"minimized":"visible"},
+            {"bounds",{b.x,b.y,b.w,b.h}},{"maximized",v.maximized}});
+    }
     if(direct&&ui.prefs.visible()){
         const auto& p=ui.prefs;
         Json items=Json::array();
@@ -621,7 +631,9 @@ void Conversation::planLayout(){
     for(const auto& external:ui.externalAreas())
         if(external.w>0&&external.h>0)policy.exclusions.push_back(external);
 #else
+    for(const auto& v:ui.folders.views)if(!v.minimized)policy.exclusions.push_back(v.box);
     if(ui.prefs.visible())policy.exclusions.push_back(ui.prefs.box);
+    if(ui.dock.showing())policy.exclusions.push_back(ui.dock.box);
 #endif
 }
 
@@ -841,6 +853,18 @@ bool Conversation::prepareRequest(long long now){
                 "Business data has been saved. If a visible card was requested, submit one create for the same "
                 "object_ref only. Bind the actual saved fields. No data, no other changes. Otherwise answer now.");
         }
+    }else if(request.tools.empty()&&toolOp.tool=="linux_app"&&toolOp.receipt.is_object()){
+        system="Report the native app receipt briefly in the user's language. Only verified=true confirms a "
+               "visible window or removal of the exact requested window. Never claim process exit, saved data "
+               "or app content. user_dialog means the user needs to handle a dialog. If unconfirmed say so, "
+               "do not retry or suggest force quitting. No internal IDs.\n[AIOS receipt] "+toolOp.receipt.dump();
+    }else if(request.tools.empty()&&toolOp.tool=="dock_card"&&toolOp.receipt.is_object()){
+        system="Report the Dock card result in the user's language briefly. Only verified=true confirms "
+               "the shown or hidden state. This boot only. No app was started.\n[AIOS receipt] "+toolOp.receipt.dump();
+    }else if(request.tools.empty()&&toolOp.tool=="terminal_style"&&toolOp.receipt.is_object()){
+        system="Report the Terminal appearance result in the user's language. verified=true confirms the style "
+               "was stored for this boot, not visibility or execution. No shell commands ran. "
+               "Never claim to have opened a window, read or changed terminal content.\n[AIOS receipt] "+toolOp.receipt.dump();
     }else if(request.tools.empty()&&toolOp.tool=="system_settings_show"&&toolOp.receipt.is_object()){
         system="Report the trusted settings panel result in one short sentence in the user's language. "
                "Only verified=true confirms the panel operation. This action did not change any setting. "
@@ -908,7 +932,7 @@ bool Conversation::prepareRequest(long long now){
         system+=string(revise)+"The previous proposal failed validation. Use the newest tool receipt "
             "and board to correct it now within the same scope. Submit the revision with "+
             (agent.action=="canvas_layout"?"canvas_layout":agent.action=="web_card"?"canvas_web_apply":
-             agent.action=="settings"?"system_settings_show":agent.action=="system_object"?"system_object_apply":"canvas_apply")+". "
+             agent.action=="settings"?"system_settings_show":agent.action=="dock_card"?"dock_card":agent.action=="terminal_style"?"terminal_style":agent.action=="system_object"?"system_object_apply":"canvas_apply")+". "
             "Do not repeat rejected arguments or claim success. Stop if clarification is essential.";
     if(direct&&reviewed&&plannedWrite&&!recovery.applies)
         system+="\n[AIOS pending] Your plan did not draw anything. Submit canvas_apply now, or ask for "
@@ -934,7 +958,8 @@ void Conversation::retireContext(long long now){
                  recovery.lastApply=="committed"?"unconfirmed":recovery.lastApply):
                 (recovery.commits?"shown":recovery.lastApply);
         }
-        if(agent.action=="system_object"){
+        if(agent.action=="system_object"||agent.action=="linux_app"||agent.action=="dock_card"||
+           agent.action=="terminal_style"){
             root=0;
             outcome=recovery.lastApply;
         }

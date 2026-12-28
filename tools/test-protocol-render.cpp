@@ -179,7 +179,7 @@ static void checkOverlay(int w,int h) {
     ui.draw();
     assert(at(65,91).action=="drag"&&at(80,95).action=="edit");
     assert(at(91,95).action=="close-chat");
-    ui.draft="hello";
+    ui.prompt.reset("hello");
     ui.draw();
     assert(at(91,95).action=="send");
     ui.typing=false;ui.working=true;
@@ -194,6 +194,70 @@ static void checkOverlay(int w,int h) {
     ui.previewDrag(ui.drag.owner,0,10000);
     assert(ui.drag.target.y+ui.drag.target.h==ws::bottom);
     std::printf("PASS %.2f px/VU toolbar, alpha, rounded input, pass-through and full height\n",ui.unit);
+}
+
+// Exercise the real hit map at the smallest legal card size. A visible
+// glyph, an action name and an active target are separate assertions.
+static void checkFolders(int width,int height){
+    namespace f=demo::folder;
+    namespace wm=canvas::wm;
+    namespace s=aios::settings;
+    demo::UI ui(width,height);
+    assert(ui.openType("build/native-assets/type.bin"));
+    ui.cloud=true;
+    ui.dock.enabled=true;
+    auto& v=ui.folders.views.emplace_back();
+    v.id=1;
+    v.box={8,15,f::minWidth,f::minHeight};
+    v.path.emplace_back().name="本地目录";
+    v.rows.resize(32);
+    for(size_t i=0;i<v.rows.size();++i){
+        auto& row=v.rows[i];
+        row.name="非常长的文件名 / ここはテスト "+std::to_string(i)+".PDF";
+        row.id="local-only-"+std::to_string(i);
+        row.path="子目录";row.tags={"private"};
+    }
+    auto& q=v.at.filter;
+    q.kind=3;q.period=q.size=1;q.favorite=true;q.tag="private";
+    v.at.deep=true;
+    auto bounds=ui.physical(v.box);
+    auto hit=[&](double x,double y){
+        return ui.hit(bounds.x+int(std::lround(x*ui.unit)),bounds.y+int(std::lround(y*ui.unit))).action;
+    };
+    for(bool dark:{false,true}){
+        s::Snapshot settings;
+        settings.valid=settings.probe=true;
+        settings.values[s::Dark]=dark;
+        ui.applyPreferences(settings);
+        v.readOnly=false;
+        v.icons=false;v.scroll=0;
+        ui.draw();
+        ui.windows.publish(true);
+        const auto& w=ui.windows.written.back();
+        assert(w.key.kind==wm::Kind::Folder&&w.key.id==v.id&&w.title=="文件夹 1");
+        for(int x:{bounds.x,bounds.x+bounds.w-1})for(int y:{bounds.y,bounds.y+bounds.h-1})
+            assert(ui.hit(x,y).window.kind!=wm::Kind::Folder);
+        assert(ui.pixels[(bounds.y+2)*ui.W+bounds.cx()]==(dark?0x22334au:0xf6f9ffu));
+        assert(hit(29,4)=="folder/new"&&hit(57,4)=="folder/close");
+        assert(hit(5,34)=="folder/row/0"&&hit(57,34)=="folder/enter/0");
+        const char* chips[]={"type/0","when/0","bytes/0","clear-tag","favonly"};
+        for(int i=0;i<5;++i)assert(hit(7+9.8*i,23.7)==std::string("folder/")+chips[i]);
+        assert(hit(56,23.7)=="folder/reset"&&hit(58,46)=="folder/resize");
+        v.icons=true;v.readOnly=true;
+        v.scroll=32;v.clamp();
+        assert(v.scroll==30&&v.visible()==3&&v.anchor()==v.rows[30].id);
+        ui.draw();
+        assert(hit(29,4)=="folder/wait"&&hit(7,30)=="folder/row/30");
+        assert(hit(29,30)=="folder/row/31"&&hit(49,30)=="folder/blank");
+        for(const auto& h:ui.hits){
+            assert(h.action.find("local-only-")==std::string::npos);
+            assert(h.action.find("private")==std::string::npos);
+        }
+    }
+    v.minimized=true;
+    ui.draw();
+    assert(hit(7,30).rfind("folder/",0)!=0);
+    std::printf("PASS %dx%d folder corners, compact filters, read-only, grid, dark mode and minimize\n",width,height);
 }
 
 static void checkPreferences(int width,int height) {
@@ -319,6 +383,9 @@ int main() {
     checkOverlay(1360,850);
     checkOverlay(2560,1600);
     checkPreferences(800,600);
+    checkFolders(800,600);
+    checkFolders(1366,768);
+    checkFolders(2560,1600);
     checkPreferences(1360,850);
     checkPreferences(1920,1080);
     checkPreferences(2560,1600);

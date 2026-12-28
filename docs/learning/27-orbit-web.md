@@ -1,6 +1,6 @@
 # 27 · Orbit 怎样在 UTM 里浏览公网
 
-> 本文保留早期镜像的实测步骤。当前 Orbit 的 × 直接结束会话，在空地址框提交网址即可重开。F1 恢复已收起的界面。见[窗口操作](36-workspace.md)。
+> 本文保留早期镜像的实测步骤。当前 Orbit 的 × 直接结束会话，在空地址框提交网址即可重开。F1 恢复已收起的界面。见[窗口操作](36-workspace.md)和[主动下载到「我的文件」](54-orbit-downloads.md)。
 
 2026-12-21 · AIOS v0.0.6 的独立 ARM64 实验镜像。Linux 6.18.7-aios-orbit，WPE WebKit 2.54.5-1，2 vCPU，2 GiB 内存，1280 × 800。选择 **AIOS Orbit Web**，按 **Ctrl+L**，输入 `www.kernel.org` 并回车。只阅读网页无需模型。首次安装与快捷键见[操作说明](../../DEVELOPMENT.md#直接浏览公网)。
 
@@ -25,7 +25,7 @@
 
 ## 从用户按下回车到真正联网
 
-1. [Browser](../../orbit/browser.cpp) 把地址编辑、选区、网页焦点和已提交 URL 分开。裸域名自动补 HTTPS。普通搜索词只在提交时编码给 DuckDuckGo HTML。地址栏使用英文键盘，最多 2048 字节。没有中文输入法或宿主剪贴板共享。按 Esc 可取消地址编辑。
+1. [Browser](../../orbit/browser.cpp) 把地址编辑、选区、网页焦点和已提交 URL 分开。裸域名自动补 HTTPS。普通搜索词只在提交时编码给 DuckDuckGo HTML。当时地址栏使用英文键盘，最多 2048 字节。后续版本已接入[系统输入法和来宾内剪贴板](52-input.md)，宿主剪贴板仍独立。按 Esc 可取消地址编辑。
 2. [Session](../../orbit/session.cpp) 分配动作号，经私有 `web.sock` 发给 [Runtime](../../orbit/runtime.cpp)。两端各自按 [site.hpp](../../orbit/site.hpp) 检查。拒绝 IP 字面量、非 HTTPS、非 443、含登录信息的地址等。A/B/C 仍只认回环站点的固定路径。
 3. [Engine](../../orbit/engine.cpp) 创建临时 WebKit 网络会话。WPE 的网络进程只看见回环网络。它连接 `127.0.0.1:8877`，发出 CONNECT。网页的子资源不一定触发顶层导航检查，所以网络出口也必须检查目标。
 4. [出口进程](../../orbit/egress.cpp) 只从 CONNECT 请求行取主机和端口。头部上限 8192 字节，最多 32 个工作进程。使用来宾 DHCP 提供的解析配置查询 A 记录，逐个检查，跳过私网、环回、共享地址、链路本地、文档网段、多播及其他特殊范围。过滤规则见 [egress.hpp](../../orbit/egress.hpp) 和 [IANA IPv4 特殊用途地址登记表](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml)。直接连接刚检查过的 sockaddr，避免再次解析。TCP 拨号最多试三个候选。监听口不对宿主或来宾其他网络开放。

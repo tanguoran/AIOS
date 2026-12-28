@@ -53,7 +53,7 @@ if grep -E '(^|/)(\._.*|\.DS_Store)$' export/rootfs.list; then
     exit 1
 fi
 for member in init bin/busybox sbin/init etc/inittab etc/aios-data etc/aios-display \
-    usr/bin/aios-{core,shell,canvas,protocol} usr/share/aios/{media,type}.bin; do
+    usr/bin/aios-{core,shell,canvas,protocol} usr/share/aios/{media,type,ime}.bin usr/share/aios/INPUT-NOTICES.txt; do
     grep -Fxq "$member" export/rootfs.list
 done
 (

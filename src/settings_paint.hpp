@@ -21,6 +21,8 @@ void UI::openPreferences(std::vector<aios::settings::Item> rows,bool full){
     std::vector<cp::Box> occupied;
 #ifdef AIOS_ORBIT
     occupied=externalAreas();
+#else
+    for(const auto& v:folders.views)if(!v.minimized)occupied.push_back(v.box);
 #endif
     for(const auto& n:model.view.root.children)
         if(n.visible&&!n.internal)occupied.push_back(n.bounds);
@@ -28,7 +30,7 @@ void UI::openPreferences(std::vector<aios::settings::Item> rows,bool full){
     occupied.push_back(work::prompt(area.w,area.h));
     if(dock.enabled)occupied.push_back(work::launcher(area.w,area.h));
     const int width=full?44:rows.size()==1&&s::catalog[rows.front()].editable?30:39;
-    const int height=full?54:int(rows.size())*7+2;
+    const int height=full?(credential.available?67:54):int(rows.size())*7+2;
     auto next=work::place(width,height,work::usable(area),occupied);
     if(full&&!next.w)next=work::place(38,height,work::usable(area),occupied);
     // Keep a user's position until resizing would cover another window.
@@ -89,6 +91,16 @@ void UI::paintPreferences(){
         label("网络",r.x+px(2.6),r.y+px(36),1.7,soft,0,true);
         box({r.x+px(1.5),r.y+px(11),r.w-2*px(1.5),px(21)},paper,px(1.5));
         box({r.x+px(1.5),r.y+px(38),r.w-2*px(1.5),px(14)},paper,px(1.5));
+        if(credential.available){
+            label("个人 AI",r.x+px(2.6),r.y+px(56),1.7,soft,0,true);
+            const Rect key{r.x+px(1.5),r.y+px(58),r.w-2*px(1.5),px(7)};
+            const bool over=key.contains(mx,my)||focus=="prefs-key";
+            box(key,over?(dark?0x293e60:0xe4edff):paper,px(1.5));
+            label("DeepSeek API Key",key.x+px(2.1),key.cy(),1.94,main,0,true);
+            label(enabled?"管理  >":"设置  >",key.x+key.w-px(2),key.cy(),1.8,
+                  dark?0x91baff:0x2458cd,2,true);
+            add(key,"prefs-key",0,0,px(1.5));
+        }
     }
     for(size_t i=0;i<prefs.rows.size();++i){
         const auto id=prefs.rows[i];
@@ -156,4 +168,78 @@ void UI::paintPreferences(){
         add(close,"prefs-close",0,0,d/2);
         box({r.cx()-px(3),r.y+px(.65),2*px(3),std::max(2,px(.45))},dark?0x65809a:0xc1cfe2,px(.25));
     }
+}
+
+// This modal accepts physical input only. It has no editable scene nodes.
+void UI::paintCredential(){
+    const auto& k=credential;
+    const bool create=k.mode==Credential::Create,unlock=k.mode==Credential::Unlock;
+    const bool dark=prefs.dark();
+    const auto& shell=canvas::chrome(dark);
+    const auto paper=dark?0x19263au:white;
+    const auto soft=dark?0xb5c6dfu:0x536887u;
+    const auto blue=dark?0x94baffu:0x214fc5u;
+    const auto red=dark?0xff9a91u:0xbb263cu;
+    const int wide=px(65),high=px(create?64:unlock?43:34);
+    const Rect r{(W-wide)/2,(H-high)/2,wide,high};
+    const int left=r.x+px(3.6),right=r.x+r.w-px(3.6);
+    auto row=[&](double vu){return r.y+px(vu);};
+    box(r,paper,px(2.7));
+    add(r,"key-dialog",0,0,px(2.7));
+    label("DeepSeek",left,row(4.7),2.8,shell.ink,0,true);
+    label("API KEY    /    本机设置",right,row(4.7),1.58,soft,2,true);
+    auto button=[&](Rect b,const string& name,const string& id,bool primary,bool danger=false){
+        const bool over=!k.busy&&b.contains(mx,my);
+        if(primary){
+            const auto color=danger?0xbd3046u:over?0x2155d5u:0x3066efu;
+            box(b,k.busy?0x7789a6:color,b.h/2);
+        }else if(over)box(b,dark?0x273b57:0xeaf0fa,b.h/2);
+        label(name,b.cx(),b.cy(),1.88,primary?white:danger?red:blue,1,true);
+        if(!k.busy)add(b,id,0,0,b.h/2);
+    };
+    const char* description=create?"设置独立口令。密钥只加密保存在这台虚拟机中。":
+        unlock?"密钥已锁定。输入本机口令，或取消并离线使用。":
+        k.mode==Credential::Active?"云端已开启。锁定会清除本次会话的密钥和对话。":
+        k.mode==Credential::Forget?"移除本机保存的密钥？以后需要重新输入 API Key。":
+        k.mode==Credential::Broken?"密钥文件异常。可移除后重新设置。":
+        "本机密钥存储不可用。请检查对象盘或云端配置。";
+    label(description,left,row(9),1.96,shell.ink);
+    auto field=[&](int i,double y,const string& name,const string& hint){
+        label(name,left,row(y),1.76,soft,0,true);
+        const Rect b{left,row(y+1.8),right-left,px(6.2)};
+        const bool active=!k.busy&&k.field==i;
+        const int stroke=active?2:1;
+        box(b,active?0x3976fd:dark?0x435570:0xcdd8ec,px(1.3));
+        box({b.x+stroke,b.y+stroke,b.w-2*stroke,b.h-2*stroke},dark?0x121e30:0xf8faff,px(1.2));
+        if(!k.length[i])label(hint,b.x+px(2),b.cy(),1.75,soft);
+        else{
+            label(string(std::min(k.length[i],32),'*'),b.x+px(2),b.cy(),2.06,shell.ink,0,true);
+            label(to_string(k.length[i]),b.x+b.w-px(1.7),b.cy(),1.65,soft,2);
+        }
+        if(!k.busy)add(b,"key-field-"+to_string(i),0,0,px(1.3));
+    };
+    if(create){
+        field(0,14,"API Key","sk-");
+        field(1,25,"独立口令   /   Passphrase","12 - 128 个英文字符、数字、空格或符号");
+        field(2,36,"重复口令   /   Confirm","再次输入独立口令");
+    }else if(unlock)field(1,14,"独立口令   /   Passphrase","输入保存密钥时的口令");
+    const int foot=r.y+high-px(9);
+    if(!k.error.empty())label(k.error,left,foot-px(4.6),1.83,red,0,true);
+    else if(k.busy)label("正在处理，请稍候…",left,foot-px(4.6),1.83,blue);
+    else if(create||unlock){
+        label("英文键盘    Tab 切换    Ctrl + A 清空当前栏",left,foot-px(7.2),1.64,soft);
+        label("口令无法找回。解锁不会自动发送问题。",left,foot-px(4.3),1.64,soft);
+    }else if(k.mode==Credential::Forget)
+        label("只删除本机副本，不会撤销提供商的密钥。",left,row(15),1.84,soft);
+    else if(k.mode==Credential::Active)
+        label("锁定后可用本机口令解锁已保存的密钥。",left,row(15),1.84,soft);
+    if(unlock||k.mode==Credential::Broken)
+        button({left-px(1),foot,px(16),px(6)},"移除密钥","key-forget",false,true);
+    button({right-px(34),foot,px(11),px(6)},"取消","key-cancel",false);
+    const Rect go{right-px(22),foot,px(22),px(6)};
+    if(create||unlock)
+        button(go,k.busy?"请稍候":create?"加密保存并启用":"解锁并启用","key-submit",true);
+    else if(k.mode==Credential::Active)button(go,"锁定","key-lock",true);
+    else if(k.mode==Credential::Forget)button(go,"确认移除","key-remove",true,true);
+    else button(go,"返回设置","key-cancel",true);
 }

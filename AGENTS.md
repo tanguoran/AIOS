@@ -8,6 +8,14 @@ AIOS 是一个长期研发和学习项目。目标是基于 Linux Kernel 构建�
 
 ## 用户固定入口
 
+**[v0.0.7-preview.1 便携 UEFI 镜像](docs/learning/58-uefi.md)。** Windows 运行 `.\AIOS.cmd portable-build all`、`.\AIOS.cmd portable-test all`、`.\AIOS.cmd portable-export all`。从 `out/portable` 下导出的独立文件夹启动个人副本，保留原始构建盘。公开镜像只从空白模板构建，含白板、WebView、Orbit、文件、终端，不装微信。发布版的 DeepSeek 密钥在来宾顶栏或 F6 手动输入，通过独立口令加密保存，重启后本人解锁。禁止发布使用过的磁盘、固件变量、快照或凭据。验收只用合成密钥和临时覆盖盘。Windows QEMU 的 ARM64 验收与 Mac UTM 实机验收分开记录。下文独立对象盘和宿主串口注入约定适用于开发入口。
+
+**[Orbit 下载](docs/learning/54-orbit-downloads.md)。** 用户主动下载默认进「我的文件 / 下载」。Shift+单击临时另存，Ctrl+J 切换每次询问。持久偏好由 `system.settings` 管理，重名在 `system.files` 新建提交事务内保留两份。浏览进程只接触隔离暂存区，网页、离线卡片和模型不获得文件权限。用 `.\AIOS.cmd test-downloads all` 和 `--linux` 在断网临时盘验收。单独加 `--web` 时仅通过无密钥 WA 下载项目固定版 SQLite 源码包并断网核对内容，禁止使用日常盘。
+
+**个人文件服务。** [第 0 阶段](docs/file-service.md)使用独立的、按架构和配置配对的文件卷。Windows 开发镜像用 `.\AIOS.cmd test-files all` 在新临时盘验证，另加 `--orbit` 或 `--linux` 核对多盘顺序。日常启动不建卷，显式初始化使用 `files-init`。不可拿对象盘、微信资料盘或日常文件卷做故障注入。文件内容与目录由 `aios-files` 持有，`system.files` 当前只给受信图形进程。新增动作同步[已注册能力](docs/capabilities.md#本机文件服务)。[第 1 阶段文件夹卡片](docs/learning/53-folder-cards.md)从 F5 或程序坞进入，使用 `system.desktop` 的 `folders` 分区。运行 `.\AIOS.cmd test-folders all` 及 `--orbit`、`--linux` 临时来宾，核对真实输入、筛选、跨卡刷新、关机重建、位置失效及隐私。`.\AIOS.cmd run-folders` 使用独立临时双盘和合成资料，`--check` 检查该体验，示例不进入日常启动。通用白板摘要只列外框信息。项目授权和应用共享见[后续计划](docs/filesystem.md)。
+
+**系统输入。** [学习记录 52](docs/learning/52-input.md)说明本机输入法、快捷键和剪贴板。开机英文，Ctrl+Space 或顶栏依次切换中、日、英。系统保有组合串和当前窗口的选择权，选词不触发提交或导航，剪贴板不与宿主、模型或普通日志共享。新增编辑器或输入通道后，用 `.\AIOS.cmd test-input all` 验证基础与 Orbit 镜像，Linux 应用镜像追加 `--linux` 验证临时 GTK 与微信未登录设置页。禁止用日常盘测试。
+
 **Windows 原生 Linux 应用实验。** [学习记录 50](docs/learning/50-linux-apps.md)和[程序坞](docs/dock.md)说明统一窗口管理。用 `.\AIOS.cmd linux-build all` 构建，[联网版](docs/learning/51-linux-online.md)双击 `AIOS-Linux-Online.cmd` 或 `AIOS-Linux-Online-ARM64.cmd`，按 F7。微信使用专用网卡和分架构的 64 GiB 稀疏资料盘。Orbit WA 与已有 DeepSeek 配置复用原通道。`AIOS-Linux.cmd` 或 `AIOS-Linux-ARM64.cmd` 仍离线，应用 HOME 临时。各入口分开保存对象盘。`.\AIOS.cmd test-dock all`、`linux-test all`、`test-drag all` 使用离线临时盘。`test-drag all --online` 复测微信联网时的拖动。`linux-test-online all` 单独访问微信登录页和公开 HTTPS，使用临时盘及合成凭据，不登录、不保存登录码、不提交问题。普通构建与发布包不包含 Linux 应用卷或微信。新增兼容入口要同步更新受信目录、[能力清单](docs/capabilities.md)与临时来宾验证。
 
 **v0.0.7 卡片。** [动态卡片与首批绑定](docs/learning/43-ai-web-cards.md)在 Orbit 开发镜像启用 `AIOS_WEB_CARDS`。WPE 浏览服务和离线 UI 服务分别运行，保留无 WPE 基础版。卡片接受[受检的 HTML、CSS 与内联 SVG](docs/html-cards.md)，兼容原有元素声明。只运行镜像自带的 WidgetSDK。模型脚本、私有草稿和凭证不得跨入其他通道。常规 A/B、WA/WB 会预备 daily 预制件，首帧只显示空地址框。`.\AIOS.cmd test-mcp all` 包括临时机动态卡片与编辑回归。[P0 十卡白板](docs/learning/42-surface-cards.md)另加 `AIOS_CARDS` 测试开关。`.\AIOS.cmd run-cards` 试用，`.\AIOS.cmd test-cards all` 验证双架构传输、卡片契约、Core 写入及固定十卡交互。不得将测试页面或阻塞开关加入日常入口。

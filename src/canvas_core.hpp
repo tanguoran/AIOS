@@ -1,6 +1,7 @@
 #pragma once
 
 #include "store.hpp"
+#include "file_channel.hpp"
 #include <cerrno>
 #include <charconv>
 #include <cstdint>
@@ -27,13 +28,17 @@ public:
     std::string desktop(const std::string& packet){
         return largeRequest("system.desktop",packet);
     }
+    std::string files(const std::string& packet,int bufferFd=-1){
+        if(packet.size()>48*1024||packet.find_first_of("\r\n")!=std::string::npos)return {};
+        return largeRequest("system.files",packet,10000,bufferFd);
+    }
     std::string personal(const std::string& packet){
         return largeRequest("system.objects",packet);
     }
 private:
-    std::string largeRequest(const std::string& name,const std::string& packet){
+    std::string largeRequest(const std::string& name,const std::string& packet,int timeoutMs=1200,int bufferFd=-1){
         std::string wire(64*1024,'\0');
-        auto result=request("1 "+name+" "+packet+"\n",1200,&wire);
+        auto result=request("1 "+name+" "+packet+"\n",timeoutMs,&wire,bufferFd);
         if(result.substr(0,5)!="OK 1 ")return {};
         return std::string(result.substr(5));
     }
@@ -165,7 +170,7 @@ private:
     }
 
     // One request per connection. Only retry before sending any bytes.
-    std::string_view request(std::string_view line, int timeoutMs = 2000, std::string* wire = nullptr) {
+    std::string_view request(std::string_view line, int timeoutMs = 2000, std::string* wire = nullptr,int bufferFd=-1) {
         if (geteuid() != 1000) return {};
         sockaddr_un address{};
         address.sun_family = AF_UNIX;
@@ -190,7 +195,7 @@ private:
                 }
 #endif
                 auto reply = exchange(fd, line, deadline, wire ? wire->data() : buffer_,
-                                      wire ? wire->size() : sizeof(buffer_));
+                                      wire ? wire->size() : sizeof(buffer_),bufferFd);
                 close(fd);
                 return reply;
             }
@@ -204,7 +209,7 @@ private:
         return {};
     }
 
-    std::string_view exchange(int fd, std::string_view line, int64_t deadline, char* buffer, size_t capacity) {
+    std::string_view exchange(int fd, std::string_view line, int64_t deadline, char* buffer, size_t capacity,int bufferFd) {
         size_t used = 0;
         while (used < capacity) {
             auto remaining = deadline - nowMs();
@@ -214,8 +219,15 @@ private:
             int ready = poll(&p, 1, int(remaining));
             if (ready < 0 && errno == EINTR) continue;
             if (ready <= 0 || !(p.revents & interest)) break;
-            ssize_t n = line.empty() ? recv(fd, buffer + used, capacity - used, 0)
-                                     : send(fd, line.data(), line.size(), MSG_NOSIGNAL);
+            ssize_t n;
+            if(line.empty())n=recv(fd,buffer+used,capacity-used,0);
+            else if(bufferFd<0)n=send(fd,line.data(),line.size(),MSG_NOSIGNAL);
+            else{
+                iovec part{const_cast<char*>(line.data()),line.size()};
+                msghdr message{};message.msg_iov=&part;message.msg_iovlen=1;
+                n=aios::files::send_with_buffer(fd,message,bufferFd,MSG_NOSIGNAL);
+                if(n>0)bufferFd=-1;
+            }
             if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
             if (n <= 0) break;
             if (!line.empty()) {

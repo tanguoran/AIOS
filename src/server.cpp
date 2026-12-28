@@ -1,9 +1,11 @@
 #include "server.hpp"
 #include "core.hpp"
 #include "text.hpp"
+#include "file_channel.hpp"
 
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -12,6 +14,10 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #include <unistd.h>
 
 namespace aios {
@@ -136,9 +142,14 @@ struct Client {
     bool invalid = false;
     std::string output;
     PowerAction pending = PowerAction::none;
+    uint64_t file_ticket = 0;
+    std::string file_id;
+    int buffer = -1;
+    void release_buffer(){if(buffer>=0){close(buffer);buffer=-1;}}
 
     void disconnect() {
         if (fd != -1) {
+            release_buffer();
             close(fd);
             *this = Client{};
         }
@@ -154,6 +165,123 @@ struct Client {
 };
 
 using Clients = std::array<Client, max_clients>;
+
+// Do not wait for file writes, SQLite or a full disk in the Core event loop.
+// Only this private channel connects the file worker to the authenticated IPC.
+class FileWorker {
+    using Clock = std::chrono::steady_clock;
+    int fd_ = -1;
+    pid_t child_ = -1;
+    uint64_t ticket_ = 0;
+    std::string offline_ = "no_volume";
+    bool restartable_ = false;
+    Clock::time_point retry_{};
+
+    static void finish(Client& client, const std::string& payload) {
+        auto reply = "OK " + client.file_id + " " + payload + "\n";
+        client.file_ticket = 0;
+        client.file_id.clear();
+        client.enqueue(reply);
+    }
+    void start() {
+#ifdef __linux__
+        retry_ = Clock::now()+std::chrono::seconds(1);
+        int marker = open(files::stamp_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (marker < 0) return;
+        char buf[64]{};
+        auto count = read(marker, buf, sizeof(buf));
+        close(marker);
+        offline_ = "worker_unavailable";
+        if (count != 36) {
+            if (count > 0 && count < 32 && std::string_view(buf,count).find_first_not_of(
+                    "abcdefghijklmnopqrstuvwxyz_") == std::string_view::npos)
+                offline_.assign(buf,count);
+            return;
+        }
+        restartable_ = true;
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return;
+        if (nonblocking(pair[0])) child_ = fork();
+        if (!child_) {
+            close(pair[0]);
+            if (dup2(pair[1], files::worker_fd) < 0 || fcntl(files::worker_fd, F_SETFD, 0)) _exit(1);
+            int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+            if (null_fd < 0) _exit(1);
+            for (int stream=0; stream<3; ++stream) if (dup2(null_fd, stream) < 0) _exit(1);
+            // In particular, do not inherit the Core listener or object DB.
+#ifdef SYS_close_range
+            if (syscall(SYS_close_range, 4u, ~0u, 0u) < 0)
+#endif
+            {
+                const auto limit = sysconf(_SC_OPEN_MAX);
+                if (limit < 0) _exit(1);
+                for (int n = 4; n < limit; ++n) close(n);
+            }
+            execl("/usr/bin/aios-files", "aios-files", "--serve", static_cast<char*>(nullptr));
+            _exit(1);
+        }
+        close(pair[1]);
+        if (child_ > 0) fd_ = pair[0];
+        else close(pair[0]);
+#endif
+    }
+public:
+    explicit FileWorker(bool guest) { if (guest) start(); }
+    ~FileWorker() { stop(); }
+    int fd() const { return fd_; }
+    void stop(bool shutdown_requested = true) {
+        if (shutdown_requested) restartable_=false;
+        if (fd_ >= 0) shutdown(fd_, SHUT_WR);
+        if (child_ <= 0) return;
+        for (unsigned i = 0; i < 250; ++i) {
+            // Drain replies while closing so accepted commits can finish.
+            // After power loss the durable receipt remains authoritative.
+            uint64_t ignored=0;
+            std::string data;
+            while (fd_>=0 && files::receive_packet(fd_,ignored,data)) {}
+            auto waited = waitpid(child_, nullptr, WNOHANG);
+            if (waited == child_ || (waited < 0 && errno == ECHILD)) {
+                child_ = -1;
+                break;
+            }
+            usleep(20000);
+        }
+        if (fd_ >= 0) { close(fd_); fd_=-1; }
+        if (child_>0) {
+            kill(child_, SIGKILL);
+            while (waitpid(child_, nullptr, 0) < 0 && errno == EINTR) {}
+            child_ = -1;
+        }
+    }
+    void submit(Client& client, const Response& result) {
+        client.file_id = result.file_call;
+        // Accept a fresh request after a worker failure. Never re-send the
+        // previous call or recover its transient plan/stream credentials.
+        if (fd_<0 && restartable_ && Clock::now()>=retry_) start();
+        if (fd_ < 0) {
+            finish(client, "{\"status\":\"offline\",\"error\":\"" + offline_ + "\"}");
+        } else if (files::send_packet(fd_, ++ticket_, result.reply,client.buffer)) {
+            client.file_ticket = ticket_;
+        } else {
+            finish(client, R"({"status":"rejected","error":"busy"})");
+        }
+    }
+    void receive(Clients& clients) {
+        uint64_t ticket = 0;
+        std::string data;
+        if (!files::receive_packet(fd_,ticket,data) || !valid_text(data)) {
+            stop(false);
+            for (auto& client : clients) if (client.file_ticket)
+                finish(client, R"({"status":"unknown","error":"worker_unavailable"})");
+            return;
+        }
+        for (auto& client : clients) if (client.file_ticket == ticket) {
+            finish(client, data);
+            return;
+        }
+        // Caller disconnected. Never deliver a late reply to a reused fd.
+    }
+};
 
 void accept_one(int listener, Clients& clients, bool guest) {
     const int fd = accept(listener, nullptr, nullptr);
@@ -173,7 +301,7 @@ void accept_one(int listener, Clients& clients, bool guest) {
     close(fd);
 }
 
-void dispatch(Core& core, Clients& clients, Client& requester) {
+void dispatch(Core& core, Clients& clients, Client& requester, FileWorker& files) {
     if (requester.invalid || !valid_text(requester.line)) {
         requester.enqueue("ERR 0 invalid\n");
         return;
@@ -186,6 +314,10 @@ void dispatch(Core& core, Clients& clients, Client& requester) {
         }
     }
     auto result = core.dispatch(requester.peer, requester.line, subscribers);
+    if (!result.file_call.empty()) {
+        files.submit(requester, result);
+        return;
+    }
     if (!result.event.empty()) {
         for (auto& client : clients) {
             if (client.peer.subscribed && client.peer.uid == uid) {
@@ -202,10 +334,15 @@ void dispatch(Core& core, Clients& clients, Client& requester) {
     }
 }
 
-void receive(Core& core, Clients& clients, Client& client) {
+void receive(Core& core, Clients& clients, Client& client, FileWorker& files) {
     // One chunk per poll round limits work done on behalf of a single sender.
-    char chunk[128];
-    const ssize_t size = recv(client.fd, chunk, sizeof(chunk), 0);
+    char chunk[4096];
+    iovec part{chunk,client.peer.protocol_runtime ? sizeof chunk : size_t(128)};
+    msghdr msg{};msg.msg_iov=&part;msg.msg_iovlen=1;
+    int passed=-1;
+    const ssize_t size = files::receive_with_buffer(client.fd,msg,
+        client.peer.protocol_runtime && client.buffer<0 && client.line.empty() ? &passed : nullptr);
+    if(passed>=0)client.buffer=passed;
     if (size < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
         return;
     }
@@ -216,10 +353,11 @@ void receive(Core& core, Clients& clients, Client& client) {
     for (ssize_t i = 0; i < size; ++i) {
         const auto byte = static_cast<unsigned char>(chunk[i]);
         if (byte == '\n') {
-            dispatch(core, clients, client);
+            dispatch(core, clients, client, files);
+            client.release_buffer();
             client.line.clear();
             client.invalid = false;
-            if (client.fd < 0 || client.pending != PowerAction::none) {
+            if (client.fd < 0 || client.pending != PowerAction::none || client.file_ticket) {
                 return;
             }
         } else if (client.line.size() >= (client.peer.protocol_runtime ? runtime_line : max_line)) {
@@ -230,7 +368,7 @@ void receive(Core& core, Clients& clients, Client& client) {
     }
 }
 
-void flush(Core& core, Client& client) {
+void flush(Core& core, Client& client, FileWorker& files) {
     const ssize_t size = send(client.fd, client.output.data(), client.output.size(), 0);
     if (size < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
         return;
@@ -242,6 +380,7 @@ void flush(Core& core, Client& client) {
     client.output.erase(0, static_cast<std::size_t>(size));
     if (client.output.empty() && client.pending != PowerAction::none) {
         // Queue the complete reply in the kernel before asking PID 1 to shut down.
+        files.stop();
         if (!core.signal_init(client.pending)) {
             std::fputs("Could not signal init.\n", stderr);
         }
@@ -250,13 +389,15 @@ void flush(Core& core, Client& client) {
 }
 
 bool run(Core& core, int listener, Clients& clients) {
-    std::array<pollfd, max_clients + 1> fds{};
+    FileWorker files(core.guest());
+    std::array<pollfd, max_clients + 2> fds{};
     while (!stopping) {
         core.tick();
         fds.back() = {listener, POLLIN, 0};
+        fds[max_clients] = {files.fd(), POLLIN, 0};
         for (std::size_t i = 0; i < clients.size(); ++i) {
             const Client& client = clients[i];
-            const short interest = client.output.empty() ? POLLIN : POLLOUT;
+            const short interest = client.file_ticket ? 0 : client.output.empty() ? POLLIN : POLLOUT;
             fds[i] = {client.fd, interest, 0};
         }
         if (poll(fds.data(), fds.size(), 500) < 0) {
@@ -265,6 +406,7 @@ bool run(Core& core, int listener, Clients& clients) {
             }
             return false;
         }
+        if (fds[max_clients].revents) files.receive(clients);
         for (std::size_t i = 0; i < clients.size(); ++i) {
             auto& client = clients[i];
             const short events = fds[i].revents;
@@ -274,9 +416,9 @@ bool run(Core& core, int listener, Clients& clients) {
             if (events & (POLLERR | POLLNVAL)) {
                 client.disconnect();
             } else if (events & POLLIN) {
-                receive(core, clients, client);
+                receive(core, clients, client, files);
             } else if (events & POLLOUT) {
-                flush(core, client);
+                flush(core, client, files);
             } else if (events & POLLHUP) {
                 client.disconnect();
             }

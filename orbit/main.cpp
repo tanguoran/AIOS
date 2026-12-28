@@ -10,6 +10,7 @@ int main(){
     using namespace orbit;
     if(getuid()!=1001)return 1;
     Client app;
+    canvas::input::clipboard().forward=[&](int id,const std::string& text){app.selection(id,text);};
     Session tab;
     std::string error;
     const char* mode=std::getenv("AIOS_ORBIT_MODE");

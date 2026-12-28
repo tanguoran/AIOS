@@ -55,6 +55,8 @@ _CASES = {
     "src/test_scenes": _PROTOCOL,
     "tools/test-mcp": (),
     "tools/test-context": (),
+    "tools/test-input": ("src/native_input",),
+    "tools/test-native-binding": ("src/native_binding", "src/native_input", "src/native_paint", "src/raster"),
     "tools/test-planning": (),
     "tools/test-agent": (),
     "tools/test-inference": (),
@@ -98,7 +100,8 @@ def shared(arch):
             programs.append(binary)
         files = {path: Path(path).read_text(encoding="utf-8")
                  for path in ("tools/analog.json", "docs/canvas-0.2-runtime.md")}
-        files["build/native-assets/type.bin"] = Path("build/native-assets/type.bin").read_bytes()
+        files["build/native-assets/type.bin"] = (BUILD / "type.bin").read_bytes()
+        files["ime.bin"] = (BUILD / "ime.bin").read_bytes()
         files["out/host/dial.json"] = subprocess.check_output(
             [sys.executable, "-B", "-X", "utf8", "tools/compose-dial.py"])
         log = run(arch, tmp, "shared", programs, files, memory=1536, timeout=300)

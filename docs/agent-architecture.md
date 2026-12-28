@@ -23,6 +23,14 @@ flowchart TB
             Registry <--> Runtime["system.runtime · 时间、状态、检索"]
             Registry <--> UI["system.canvas · 发现、试排、事务、窗口操作、应用布局"]
             Registry <--> App["app.orbit · 控件目录、状态、导航申请"]
+            Registry <--> Launcher["system.launcher · 程序坞卡片与原生应用开关"]
+            Registry <--> Terminal["app.terminal · 外观参数"]
+            Registry <--> Settings["system.settings · 系统设置"]
+            Launcher <-->|"dock_card"| Canvas
+            Launcher <-->|"linux_app"| Host["LinuxHost · 应用目录、窗口与代次"]
+            Terminal <-->|"terminal_style"| Host
+            Host <-->|"窗口缓冲与输入区域"| Canvas
+            Settings <--> Canvas
             Registry <--> Personal["system.personal · 查询、创建、追加、修改、打开与申请删除"]
             Registry <--> Local["system.local · 时区、日程、换算、资源采样"]
             Local <--> Client
@@ -101,6 +109,11 @@ flowchart TD
     Repair -->|"新观测与收窄的工具"| D
     Guard -->|"过期、撤销或越权"| Reject
     Guard -->|"合法"| Write["Canvas 卡片事务、应用窗口操作或控件布局"]
+    Guard -->|"linux_app"| Launch["核对可用应用、窗口与对话框。启动、激活或请求正常关闭"]
+    Launch -->|"核对聚焦、显示或原窗口撤下"| Verify
+    Guard -->|"dock_card"| Dock["校验目录绑定、卡片位置、页签与槽位"]
+    Dock -->|"检查已写帧和本页点击区域"| Verify
+    Dock -->|"布局未提交"| Repair
     Guard -->|"system_object_apply"| Object["Core 验证字段与修订 · 提交后不重放"]
     Object -->|"仅新建且原来允许绑定"| Attach["可选 · 唯一新对象的只读绑定与单视图创建"]
     Attach -->|"需要视图"| Trial
@@ -117,7 +130,7 @@ flowchart TD
     Reject --> Display
 ```
 
-普通问题首轮即可使用[当前能力目录](learning/37-mcp.md)。同一题可以先查 Orbit 再试排、更新白板。`canvas_apply` 在检查画布后才出现，`canvas_dismiss` 枚举可关闭的卡片和应用。`canvas_window` 描述应用外框及小地址框当前可以做的操作。每轮确认凭据目的地、快照与工具消息的顺序。已提交操作不能通过收尾续问再次执行。网页导航保留独立的 JSON 计划及授权流程。`aios.canvas_policy=staged` 仅供旧分类决策流程回归。
+普通问题首轮即可使用[当前能力目录](learning/37-mcp.md)。同一题可以先查 Orbit 再试排、更新白板。`canvas_apply` 在检查画布后才出现，`canvas_dismiss` 枚举可关闭的卡片和应用。`canvas_window` 描述 Orbit 外框及小地址框当前可以做的操作。[程序坞卡片与原生窗口](learning/56-launcher.md)用独立的 `dock_card` 和 `linux_app` 工具。只有本轮白板完整、权限有效、安装目录和窗口引用仍匹配才会执行。`terminal_style` 只改变外观。每轮确认凭据目的地、快照与工具消息的顺序。已提交操作不能通过收尾续问再次执行。网页导航保留独立的 JSON 计划及授权流程。`aios.canvas_policy=staged` 仅供旧分类决策流程回归。
 
 ### 谁决定什么
 

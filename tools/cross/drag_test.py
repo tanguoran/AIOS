@@ -4,7 +4,7 @@ import re
 import tempfile
 import time
 
-from dock_test import Lab, key, until
+from dock_test import Lab, key, region, tab_x, until
 from cloud_fixture import require
 from context_test import install_windows
 import legacy_objects_test as legacy
@@ -65,6 +65,20 @@ def exercise(arch, boot, disk, accelerated, online=False):
             desk = Lab(m, serial)
             run = legacy.console(serial)
             time.sleep(1)
+            # The launcher card uses the same captured tablet stream as
+            # other windows. Track the folder tile and the moved close button.
+            def folder(x, y):
+                u = desk.u
+                rgb = region(frame(m), m.width, round((x-4)*u), round((y-4)*u), round(8*u), round(8*u))
+                return rgb.count(bytes.fromhex("268bef")) > 10*u*u
+            desk.grid()
+            until(lambda: folder(desk.x-30, 67), "Missing launcher tile at full resolution")
+            sweep(desk, desk.x, 38, -24, -15)
+            until(lambda: folder(desk.x-54, 52), "Launcher lost its pointer capture")
+            desk.click(desk.x+14, 23.5)
+            until(lambda: not desk.dock_visible() and not folder(desk.x-54, 52),
+                  "Moved launcher did not withdraw after closing")
+            print("PASS fast drag Dock, relocated hit and dismissal", flush=True)
             # The compact Orbit launcher has a fixed-pixel grip on the left.
             initial = run("ai orbit status", "window=collapsed bounds=0,6,")
             size = re.search(rb"bounds=0,6,(\d+,\d+)", initial)[1].decode()
@@ -74,7 +88,7 @@ def exercise(arch, boot, disk, accelerated, online=False):
             # One real Wayland client remains running throughout the other gestures.
             view, (x, y, w, h) = desk.wechat()
             start = serial.offset()
-            sweep(desk, x+5, y+2.5, 122-x, 36-y)
+            sweep(desk, tab_x(x, w, "drag", fixed=True), y+1.5, 122-x, 36-y)
             serial.wait(f"LINUX geometry app=wechat view={view} box=122,36,{w},{h}", start, timeout=12)
             print("PASS fast drag WeChat", flush=True)
             key(m, "f1")

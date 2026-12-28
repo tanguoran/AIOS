@@ -16,6 +16,7 @@ STANDALONE = (HERE / "arch.txt").is_file()
 PROJECT = HERE if STANDALONE else HERE.parents[1]
 ARCHES = ("x86_64", "aarch64")
 ORBIT_MODES = ("C", "A", "B", "W", "WA", "WB")
+GTK_KEYBOARD = "aios-gtk-keyboard.dll"
 BASE_RESOURCES = (2, 1024)
 ORBIT_RESOURCES = (2, 3072)
 DEFAULT_RESOLUTION = (1280, 800)
@@ -181,9 +182,34 @@ def verify(arch, orbit=False):
     return root
 
 
+def guest_environment(args):
+    """Limit host IME isolation to the GTK process for this verified generation."""
+    if (os.name != "nt" or "-display" not in args or "-kernel" not in args or
+            args[args.index("-display")+1].split(",")[0] != "gtk"):
+        return None
+    root = Path(args[args.index("-kernel")+1]).parent.resolve()
+    module = root / GTK_KEYBOARD
+    manifest = root / "SHA256SUMS"
+    records = manifest.read_text().splitlines() if manifest.is_file() else ()
+    if not module.exists():
+        if any(line.endswith("  " + GTK_KEYBOARD) for line in records):
+            raise ValueError(f"Missing AIOS GTK keyboard module: {module}")
+        return None  # Older releases do not include this host adapter.
+    # GTK parses a semicolon-separated module list on Windows. Never let
+    # a directory name introduce an additional module or a search path.
+    if ";" in str(module) or module.is_symlink() or not module.is_file():
+        raise ValueError("Invalid AIOS GTK module path")
+    digest = hashlib.sha256(module.read_bytes()).hexdigest()
+    if f"{digest}  {GTK_KEYBOARD}" not in records:
+        raise ValueError("Invalid AIOS GTK keyboard module")
+    return dict(os.environ, GTK3_MODULES=str(module))
+
+
 def provision(arch, disk, orbit=False, *, root=None):
     disk.parent.mkdir(parents=True, exist_ok=True)
     if not os.path.lexists(disk):
+        if os.path.lexists(disk.with_suffix(".files")):
+            raise ValueError(f"Paired object disk {disk} missing. Restore it before starting this profile.")
         root = root if root is not None else folder(arch, orbit)
         data = gzip.decompress((root / "data-empty.img.gz").read_bytes())
         if len(data) != 32*1024*1024 or data[1080:1082] != b"\x53\xef":
@@ -382,10 +408,17 @@ def run(argv=None):
                      guest_cursor=args.guest_cursor, deepseek=args.deepseek,
                      orbit=orbit, scene=args.scene, root=root, cpus=cpus, memory_mib=memory_mib,
                      accelerate=not args.tcg)
-    if args.deepseek:
-        import deepseek
-        return deepseek.start(PROJECT, launch)
-    return subprocess.call(launch)
+    import file_disk
+    profile = (orbit or "base") + ("-scene" if args.scene else "")
+    if profile == "WA" and not STANDALONE:
+        import linux_guest
+        if linux_guest.reuse(arch, root, launch):
+            print("Linux | Ctrl+Alt+T 终端，F7 全部应用。可从我的文件打开 .deb 软件包。", flush=True)
+    with file_disk.attached(launch, disk, arch, profile):
+        if args.deepseek:
+            import deepseek
+            return deepseek.start(PROJECT, launch)
+        return subprocess.call(launch, env=guest_environment(launch))
 
 
 if __name__ == "__main__":

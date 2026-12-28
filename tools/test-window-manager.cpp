@@ -111,6 +111,70 @@ void catalog(){
     dock.list(wm,{w});
     assert(dock.page==0&&dock.selected==0);
 }
+void launcher(){
+    LauncherLayout layout;
+    assert(layout.append({"terminal",{0,0,12,13},false,"mint"}));
+    assert(!layout.append({"terminal",{12,0,12,13},false,{}}));
+    assert(!layout.append({"app0",{11,12,19,7},true,{}}));
+    assert(!layout.append({"app0",{69,0,12,13},false,{}}));
+    assert(!layout.append({"app0",{12,0,12,13},false,"unknown"}));
+    assert(!layout.append({"app0",{12,0,18,7},true,{}}));
+    assert(!layout.append({"app0",{12,0,19,6},true,{}}));
+    assert(!layout.append({"app0",{12,0,11,13},false,{}}));
+    assert(layout.append({"preferences",{12,0,19,7},true,"rose"}));
+    for(bool compact:{true,false}){
+        LauncherLayout grid;
+        for(int i=0;i<LauncherLayout::perPage;++i){
+            auto slot=LauncherLayout::preset(i,compact);
+            slot.key=std::to_string(i);
+            assert(grid.append(slot));
+        }
+    }
+    Windows wm;
+    for(auto a:apps)wm.status[unsigned(a)]=Status::Idle;
+    Dock d;
+    d.enabled=true;
+    d.design=layout;
+    d.show(Dock::Menu::Apps);
+    auto k=d.key();
+    const cp::Box area{0,0,160,100};
+    d.place(area);
+    assert(d.box.x==37&&d.box.y==34&&d.box.w==86&&d.box.h==53);
+    d.moveTo(area,25,13);
+    assert(d.box.x==26&&d.box.y==12);
+    d.moveTo(area,-7,94);
+    assert(d.box.x==0&&d.box.y==37);
+    d.list(wm,{win(k)});
+    assert(d.pages()==3&&d.visible()==2&&d.entries()==14);
+    assert(d.rows[0].app==App::Terminal&&d.rows[1].id=="preferences");
+    d.selected=2;d.follow();assert(d.page==1&&d.first()==2&&d.visible()==8);
+    d.selected=13;d.follow();assert(d.page==2&&d.first()==10&&d.visible()==4);
+    d.show(Dock::Menu::Windows);
+    d.list(wm,{win(note),win(k)});
+    assert(d.entries()==1&&d.foreground==note&&d.rows.front().target==note&&d.key()==k);
+    d.fold();
+    d.show(Dock::Menu::Apps);
+    d.place(area);
+    assert(!(d.key()==k)&&d.box.x==0&&d.box.y==37);
+    wm.status[unsigned(App::Terminal)]=Status::Absent;
+    d.list(wm,{});
+    assert(d.design.slots.empty()&&!d.lookup("app/terminal")&&d.page==0);
+}
+void exitStates(){
+    assert(withoutWindows(true,0,true)==Status::Background);
+    assert(withoutWindows(false,0,false)==Status::Idle);
+    assert(withoutWindows(false,1,false)==Status::Failed);
+    assert(withoutWindows(false,139,true)==Status::Failed);
+    assert(withoutWindows(false,28,true)==Status::Exited);
+    assert(inactive(Status::Exited)&&!inactive(Status::Background));
+    Windows wm;
+    wm.status[unsigned(App::User0)]=Status::Exited;
+    Dock d;
+    d.show(Dock::Menu::Apps);
+    d.list(wm,{});
+    assert(d.lookup("app/app0"));
+    assert(std::none_of(d.rail.begin(),d.rail.end(),[](auto& b){return b.app==App::User0;}));
+}
 void controls(){
     using namespace canvas::workspace;
     assert(underControls({53,87,23,11},160,100));
@@ -135,6 +199,6 @@ void preferences(){
 }
 }
 int main(){
-    stacking();hierarchy();catalog();controls();preferences();
+    stacking();hierarchy();catalog();launcher();exitStates();controls();preferences();
     std::puts("PASS stacking, presentation, generations, popup and modal ownership, dock, preferences");
 }

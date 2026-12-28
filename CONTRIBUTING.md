@@ -85,6 +85,7 @@ Windows 初始化后可用 `.\AIOS.cmd test-capabilities` 完成这两步。On W
 
 | 范围 · Scope | 先构建 · Build first | 验证 · Check |
 | --- | --- | --- |
+| 便携发行盘和本机密钥 · UEFI image and guest credentials | `.\AIOS.cmd portable-build all` | `.\AIOS.cmd portable-test all` |
 | 基础系统与重启 · Base system and reboot | `.\AIOS.cmd build x86_64` | `.\AIOS.cmd test x86_64` |
 | 十卡隔离 · Ten-card isolation | `.\AIOS.cmd orbit-build x86_64` | `.\AIOS.cmd test-cards x86_64` |
 | 本地服务与设置 · Local services and settings | 上述两种构建 · Both builds | `.\AIOS.cmd test-services x86_64 --mode WA` |

@@ -212,10 +212,7 @@ native::Flags Browser::flags()const{
 }
 void Browser::restoreAddress(){
     auto& e=editor();
-    e.draft=state_.url.size()<=addressLimit&&visibleAddress(state_.url)?state_.url:std::string{};
-    e.caret=e.anchor=e.draft.size();
-    e.overflow=e.edited=false;
-    e.stops.clear();
+    e.reset(state_.url.size()<=addressLimit&&visibleAddress(state_.url)?state_.url:std::string{});
     editError_.clear();
     if(publicWeb_)e.submitted=e.revision;
 }
@@ -334,12 +331,9 @@ bool Browser::input(const Input& event){
 }
 void Browser::replaceDraft(const std::string& value){
     auto& e=editor();
-    e.draft=value;
-    e.caret=e.anchor=e.draft.size();
+    e.reset(value);
     ++e.revision;
     e.edited=true;
-    e.overflow=false;
-    e.stops.clear();
     editError_.clear();
 }
 void Browser::submit(const std::string& url){

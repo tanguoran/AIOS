@@ -2,6 +2,7 @@
 
 #include "viewport_scene.hpp"
 #include "native_event.hpp"
+#include "input_text.hpp"
 #include <array>
 #include <functional>
 #include <map>
@@ -29,14 +30,7 @@ struct Item {
     bool subtle=false;
     double scale=1.;
 };
-struct Editor {
-    std::string draft;
-    size_t caret=0, anchor=0;
-    std::vector<int> stops;
-    uint64_t revision=1, submitted=0;
-    bool edited=false, overflow=false;
-    size_t limit=2048;
-};
+using Editor = canvas::input::Editor;
 struct Surface {
     const uint32_t* pixels=nullptr;
     int width=0, height=0;

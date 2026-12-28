@@ -9,6 +9,7 @@
 #include <glib-unix.h>
 #include <wpe/headless/wpe-headless.h>
 #include <wpe/webkit.h>
+#include "wpe-input.hpp"
 #include <array>
 #include <cstdio>
 #include <memory>
@@ -25,6 +26,7 @@ struct Document {
     WebKitWebView* web = nullptr;
     WPEView* view = nullptr; // Borrowed until web is released.
     orbit::SurfacePixels pixels;
+    orbit::WebInput editor;
     uint64_t configuration = 0, firstFrame = 0;
     int width = 0, height = 0;
     bool pending = false, ready = false, failed = false;
@@ -34,22 +36,43 @@ struct Document {
     uint32_t stamp = 0;
     bool loaded = false;
     std::string incoming;
-    // WebKit has separate mouse and keyboard queues. A key sent immediately
-    // after a click can otherwise go to the previously focused DOM node.
+    // WebKit serializes physical keys, but editing commands use a separate
+    // channel. Keep raw keys pipelined. Only cross from one queue to another
+    // after the DOM has seen the previous pointer release or keydown.
     std::deque<Input> deferred;
-    long long clickFence = 0;
-    void releaseClick(){
-        if(!clickFence)return;
-        clickFence=0;
+    static constexpr long long inputStallMs = 2000;
+    unsigned pendingKeys = 0;
+    long long inputDeadline = 0;
+    bool waitingForClick = false;
+    bool blocked(const Input& e) const {
+        return waitingForClick || (pendingKeys && e.transfer());
+    }
+    void drain(){
         if(!client.visible()||configuration!=client.configuration()||!focused){
             deferred.clear();
+            inputDeadline=0;
             return;
         }
-        while(!clickFence&&!deferred.empty()){
-            const auto next=deferred.front();
+        while(!deferred.empty()&&!blocked(deferred.front())){
+            auto next=std::move(deferred.front());
             deferred.pop_front();
-            input(next);
+            dispatch(next);
         }
+        // Time out an unresponsive renderer, never the total duration of
+        // a burst that continues to make progress across multiple barriers.
+        inputDeadline=waitingForClick||!deferred.empty()?nowMs()+inputStallMs:0;
+    }
+    void releaseClick(){
+        if(!waitingForClick)return;
+        waitingForClick=false;
+        drain();
+    }
+    void releaseKey(){
+        if(!pendingKeys)return;
+        --pendingKeys;
+        if(waitingForClick||deferred.empty())return;
+        if(!pendingKeys)drain();
+        else inputDeadline=nowMs()+inputStallMs;
     }
 #endif
     bool inside = false, pressed = false, focused = false;
@@ -67,12 +90,25 @@ struct Document {
         std::fprintf(stderr, "CARDS_RELEASED %d\n", index);
     }
 
-    bool start(WPEDisplay* display) {
+    bool start() {
+        // WPE's internal selection lives on WPEDisplay. Give each card a
+        // private headless display so even an in-flight copy cannot observe
+        // a different card's selection while the user is switching windows.
+        auto* display = wpe_display_headless_new();
+        if (!display) return false;
+        if (!wpe_display_connect(display, nullptr)) {
+            g_object_unref(display);
+            return false;
+        }
         auto* session = webkit_network_session_new_ephemeral();
-        if (!session) return false;
+        if (!session) {
+            g_object_unref(display);
+            return false;
+        }
         web = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
             "display", display, "network-session", session, nullptr));
         g_object_unref(session);
+        g_object_unref(display);
         if (!web) return false;
         view = webkit_web_view_get_wpe_view(web);
         if (!view || !wpe_view_get_toplevel(view)) return false;
@@ -139,6 +175,7 @@ struct Document {
             const std::string data=line?line:"";
             g_free(line);
             if(data=="pointer-ready")return self->releaseClick();
+            if(data=="key-ready")return self->releaseKey();
             if(data.empty()||data.size()>48*1024)self->failed=true;
             constexpr size_t width=orbit::surfaceMaxMessage-1;
             for(size_t n=0;!self->failed&&n<data.size();n+=width){
@@ -190,6 +227,7 @@ struct Document {
 #endif
     void configure() {
         if (configuration == client.configuration()) return;
+        editor.cancel();
         cancel();
         configuration = client.configuration();
         firstFrame = 0;
@@ -263,10 +301,15 @@ struct Document {
         wpe_view_event(view, event);
         wpe_event_unref(event);
     }
+    // Losing focus stops pointer and key delivery. A copy already sent to
+    // WebKit can still complete for this document, bounded by its ticket.
     void cancel() {
 #ifndef AIOS_CARDS
-        clickFence=0;
+        waitingForClick=false;
+        inputDeadline=0;
         deferred.clear();
+        // The same WebView can regain focus. Already dispatched keys still
+        // produce acknowledgements, which must not unblock a later key.
 #endif
         const auto now = static_cast<guint32>(nowMs());
         if (inside) send(wpe_event_pointer_move_new(WPE_EVENT_POINTER_LEAVE, view,
@@ -286,7 +329,8 @@ struct Document {
         if (in.type == Input::Focus) return focus(in.value != 0);
         if (!firstFrame || client.presented() < firstFrame) return;
 #ifndef AIOS_CARDS
-        if(clickFence){
+        if(!deferred.empty()||blocked(in)){
+            if(!inputDeadline)inputDeadline=nowMs()+inputStallMs;
             if(in.type==Input::Move&&!deferred.empty()&&deferred.back().type==Input::Move)
                 deferred.back()=in;
             else if(deferred.size()<128)deferred.push_back(in);
@@ -294,21 +338,34 @@ struct Document {
             return;
         }
 #endif
+        dispatch(in);
+    }
+    void dispatch(const Input& in) {
         const auto now = static_cast<guint32>(nowMs());
-        unsigned flags = 0;
-        if (in.mods & 1) flags |= WPE_MODIFIER_KEYBOARD_SHIFT;
-        if (in.mods & 2) flags |= WPE_MODIFIER_KEYBOARD_CONTROL;
-        if (in.mods & 4) flags |= WPE_MODIFIER_KEYBOARD_ALT;
-        auto mods = [&] { return WPEModifiers(flags | (pressed ? WPE_MODIFIER_POINTER_BUTTON1 : 0)); };
+        if(in.transfer()){
+            if(!focused)return;
+            editor.event(web,view,in);
+#ifndef AIOS_CARDS
+            // The same WebKit connection serializes the edit and this
+            // acknowledgement after any Core field write, even on a no-op.
+            if(in.type!=Input::Copy)
+                webkit_web_view_call_async_javascript_function(web,"WidgetSDK.edited()",-1,
+                    nullptr,nullptr,nullptr,nullptr,nullptr,nullptr);
+#endif
+            return;
+        }
+        auto mods = [&] { return orbit::webModifiers(in.mods,pressed); };
         if (in.type == Input::KeyUp || in.type == Input::KeyDown) {
             if (!focused || in.value < 1 || in.value > 767) return;
-            auto* map = wpe_display_get_keymap(wpe_view_get_display(view));
             const guint code = in.value + 8;
             guint symbol = 0;
-            if (map && wpe_keymap_translate_keyboard_state(map, code, mods(), 0,
-                                                           &symbol, nullptr, nullptr, nullptr))
+            if (orbit::webSymbol(view,in,mods(),symbol)) {
+#ifndef AIOS_CARDS
+                if(in.type==Input::KeyDown)++pendingKeys;
+#endif
                 send(wpe_event_keyboard_new(in.type == Input::KeyUp ? WPE_EVENT_KEYBOARD_KEY_UP :
                     WPE_EVENT_KEYBOARD_KEY_DOWN, view, WPE_INPUT_SOURCE_KEYBOARD, now, mods(), code, symbol));
+            }
             return;
         }
         if (in.x < 0 || in.y < 0 || in.x >= width || in.y >= height) return cancel();
@@ -325,7 +382,10 @@ struct Document {
             pressed = in.type == Input::Down;
             if (pressed) focus(true);
 #ifndef AIOS_CARDS
-            else clickFence=nowMs()+2000;
+            else {
+                waitingForClick=true;
+                inputDeadline=nowMs()+inputStallMs;
+            }
 #endif
             const auto count = pressed ? wpe_view_compute_press_count(view, x, y, WPE_BUTTON_PRIMARY, now) : 0;
             send(wpe_event_pointer_button_new(pressed ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP,
@@ -364,7 +424,6 @@ struct Document {
 
 struct Slot {
     int index = 0;
-    WPEDisplay* display = nullptr;
     orbit::Client client;
     std::unique_ptr<Document> document;
     guint source = 0;
@@ -379,16 +438,20 @@ struct Slot {
         if (!client.configuration()) return true;
         if (!document) {
             document = std::make_unique<Document>(index, client);
-            if (!document->start(display)) return false;
+            if (!document->start()) return false;
         }
         return document->tick();
     }
     void check() {
+        if(document)document->editor.poll(document->view,[&](int ticket,const std::string& text){
+            client.selection(ticket,text);
+        });
 #ifndef AIOS_CARDS
-        if(document&&document->clickFence&&nowMs()>=document->clickFence){
+        if(document&&document->inputDeadline&&nowMs()>=document->inputDeadline){
             // Never replay queued edits into an unknown focus after a stall.
             if(!document->deferred.empty())document->failed=true;
-            document->clickFence=0;
+            document->inputDeadline=0;
+            document->waitingForClick=false;
         }
 #endif
         if (document && document->failed) {
@@ -421,13 +484,8 @@ int main() {
     g_setenv("LIBGL_ALWAYS_SOFTWARE", "1", TRUE);
     g_setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", TRUE);
     g_setenv("EGL_PLATFORM", "surfaceless", TRUE);
-    auto* display = wpe_display_headless_new();
-    if (!display || !wpe_display_connect(display, nullptr)) return 2;
     Slots slots;
-    for (size_t i=0; i<slots.size(); ++i) {
-        slots[i].index = int(i);
-        slots[i].display = display;
-    }
+    for (size_t i=0; i<slots.size(); ++i) slots[i].index = int(i);
     // A closed card has no listener. A new session starts only when the
     // compositor creates a fresh endpoint and sends a new Configure.
     g_timeout_add(120, +[](gpointer data) -> gboolean {

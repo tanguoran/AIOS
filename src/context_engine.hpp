@@ -529,7 +529,8 @@ public:
                     reply["tool_call_id"]!=id) return false;
                 const auto& name=call["function"]["name"].get_ref<const Text&>();
                 if (restricted() && (name.rfind("canvas_",0)==0 || name=="system_objects_list" ||
-                                     name=="system_object_apply" || name.rfind("system_settings_",0)==0)) return false;
+                                     name=="system_object_apply" || name=="terminal_style" || name=="linux_app" || name=="dock_card" ||
+                                     name.rfind("system_settings_",0)==0)) return false;
             }
         }
         firstSend=false;

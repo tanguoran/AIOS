@@ -1,12 +1,32 @@
 #!/bin/sh
-# Only the dedicated unpartitioned virtual disk is eligible. Never format here.
+# The signed-off build profile selects the disk layout. Never probe or format
+# other attached storage when an expected partition is missing.
+objects=/dev/vda
+if [ -f /etc/aios-portable ]; then
+    objects=/dev/vda2
+fi
 case "$1" in
     start)
         mkdir -p /data || exit 1
         for attempt in 1 2 3; do
-            if [ -b /dev/vda ]; then
-                if mount -t ext4 -o nodev,nosuid,noexec /dev/vda /data; then
+            if [ -b "$objects" ]; then
+                if [ -f /etc/aios-portable ]; then
+                    /usr/bin/aios-files --check-boot-disk || exit 1
+                fi
+                # A missing object drive must never promote a file volume to
+                # /data, even with a hand-edited QEMU device list.
+                if [ -r /sys/block/vda/serial ]; then
+                    IFS= read -r volume_serial </sys/block/vda/serial || :
+                    case "$volume_serial" in
+                        AIOSF*)
+                            echo "AIOS: refusing file volume as object disk" >&2
+                            exit 1
+                            ;;
+                    esac
+                fi
+                if mount -t ext4 -o nodev,nosuid,noexec "$objects" /data; then
                     : >/run/aios-mounted
+                    /usr/bin/aios-files --mount || echo "AIOS: file volume unavailable" >&2
                     exit 0
                 fi
                 break
@@ -17,9 +37,15 @@ case "$1" in
         exit 1
         ;;
     stop)
+        # The Core writer is stopped, but an Orbit response may still have
+        # the spool open for writing. Drain it before the read-only remount.
+        if [ -x /usr/bin/orbit-launch ] && [ -d /run/orbit-pids ]; then
+            /usr/bin/orbit-launch --drain || echo "AIOS: download shutdown incomplete" >&2
+        fi
+        /usr/bin/aios-files --stop || echo "AIOS: could not remount file volume" >&2
         if [ -f /run/aios-mounted ]; then
             sync
-            mount -t ext4 -o remount,ro,nodev,nosuid,noexec /dev/vda /data || exit 1
+            mount -t ext4 -o remount,ro,nodev,nosuid,noexec "$objects" /data || exit 1
             echo "AIOS: object volume read-only"
         fi
         ;;

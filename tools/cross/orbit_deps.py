@@ -51,9 +51,19 @@ def fetch(dest, sha, url):
         return
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         part = Path(tmp) / "download.part"
-        subprocess.run(["curl.exe", "-4", "--proto", "=https", "-fsSL", "--retry", "2",
-                        "--connect-timeout", "12", "--max-time", "160", "-o", str(part), url],
-                       check=True)
+        # Debian sid rotates older packages out of the live mirror. Retry
+        # the same locked package in the snapshot used to generate the index.
+        urls = [url]
+        if url.startswith(DEBIAN + "pool/main/"):
+            urls.append("https://snapshot.debian.org/archive/debian/20261221T113000Z/" +
+                        url.removeprefix(DEBIAN))
+        for i, source in enumerate(urls):
+            cmd = ["curl.exe", "-4", "--proto", "=https", "--proto-redir", "=https",
+                   "-fsSL", "--retry", "2", "--connect-timeout", "12",
+                   "--max-time", "240", "-o", str(part), source]
+            if not subprocess.run(cmd, check=i+1 == len(urls),
+                                  stderr=subprocess.PIPE if i+1 < len(urls) else None).returncode:
+                break
         if digest(part) != sha:
             raise ValueError(f"Unexpected SHA-256 for {url}")
         part.replace(dest)

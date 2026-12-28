@@ -1,6 +1,8 @@
-# Linux 原生软件兼容设计 · 微信 Linux 版
+# Linux 原生软件兼容设计 · 微信、终端和已安装应用
 
-**2026-12-27 · 独立联网版与离线版。** [程序坞](dock.md)和统一窗口管理已进入开发镜像。Windows 原生 QEMU 的 x86-64 与 ARM64 实验机都已用标准 Wayland 运行官方微信 4.1.13.29。键鼠实测、复现命令及截图见[学习记录 50](learning/50-linux-apps.md)。微信当前可进入未登录界面、打开网络代理设置、移动、最小化、还原、正常关闭和重开。[联网版](learning/51-linux-online.md)增加了专用网卡和独立微信资料盘。已验证登录图案、并行浏览和关机再开机，真实登录、聊天、中文输入法、托盘和通知尚未验收。
+**2026-12-28**　[打开文件、安装和运行应用](learning/55-open-apps-terminal.md)说明开发版的 `.deb` 子集、Wayland 图形入口与 VTE 终端。已构建对应运行环境时，常规 WA 复用终端和已安装应用，Linux 联网版还包含微信。
+
+**2026-12-27 · 独立联网版与离线版。** [程序坞](dock.md)和统一窗口管理已进入开发镜像。Windows 原生 QEMU 的 x86-64 与 ARM64 实验机都已用标准 Wayland 运行官方微信 4.1.13.29。键鼠实测、复现命令及截图见[学习记录 50](learning/50-linux-apps.md)。微信当前可进入未登录界面、打开网络代理设置、移动、最小化、还原、正常关闭和重开。[联网版](learning/51-linux-online.md)增加了专用网卡和独立微信资料盘。已验证登录图案、并行浏览和关机再开机，[系统输入](learning/52-input.md)已在两种架构的微信未登录设置框验证中英日混输和双向复制粘贴。真实账户、聊天框、托盘和通知尚未验收。
 
 **兼容工作由 AIOS 完成。** 用户安装对应架构的原版 Linux 软件。应用继续使用 Linux 进程、自己的工具包、窗口和私有目录，不需要改源码、链接 AIOS SDK、写 MCP 描述、转换为 WebView，或为 AIOS 提供小组件。关掉模型、移除推理密钥，应用的启动、输入、切换与退出仍可工作。
 
@@ -42,7 +44,7 @@ flowchart TB
     manager --> output["同一张白板及对应的命中图"]
 ```
 
-启动由程序坞核对本地目录和当前实例，再交给对应的兼容进程。L6 与兼容进程之间有 AIOS 专用消息，Linux 应用只说标准协议。当前模型没有 Linux 应用启动工具，没有微信的内部读写能力。Core 存储系统偏好，应用拥有业务状态。桌面服务代理、动态安装和可选的 AI 窗口授权属于后续工作。
+启动由程序坞核对本地目录和当前实例，再交给对应的兼容进程。L6 与兼容进程之间有 AIOS 专用消息，Linux 应用只说标准协议。本机点击和[模型请求](learning/56-launcher.md)共用受信应用目录、当前窗口身份及正常关闭通道。模型可用 `linux_app` 打开、恢复或请求关闭原生窗口，用 `dock_card` 排列程序坞。应用继续独占内部业务和数据。Core 存储偏好。[安装](learning/55-open-apps-terminal.md)由用户本机确认。
 
 ### 应用目录与能力目录分别维护
 
@@ -75,13 +77,13 @@ flowchart TB
 | x86-64 | [WeChatLinux_x86_64.deb](https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb) | `wechat` · `amd64` · `4.1.13.29` | 771611 KiB，约 754 MiB |
 | ARM64 | [WeChatLinux_arm64.deb](https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_arm64.deb) | `wechat` · `arm64` · `4.1.13.29` | 734894 KiB，约 718 MiB |
 
-两包均声明了中文字体依赖。[Debian 对安装体积的定义](https://www.debian.org/doc/debian-policy/ch-controlfields.html#installed-size)用于估算文件空间。这些数字不能推断运行内存、缓存增长或动态依赖是否齐全。[构建器](../tools/cross/linux_disk.py)记录完整包摘要，并按架构锁定用户态依赖。输入法插件和真实会话仍待核查。
+两包均声明了中文字体依赖。[Debian 对安装体积的定义](https://www.debian.org/doc/debian-policy/ch-controlfields.html#installed-size)用于估算文件空间。这些数字不能推断运行内存、缓存增长或动态依赖是否齐全。[构建器](../tools/cross/linux_disk.py)记录完整包摘要，并按架构锁定用户态依赖。输入法由 AIOS 系统提供，真实会话需单独核查。
 
 [Flathub 的社区打包清单](https://github.com/flathub/com.tencent.WeChat/blob/master/com.tencent.WeChat.yaml)列出了 Wayland、备用 X11、音频、通知和托盘等连接需求，可作为探测线索。该清单无法证明官方 DEB 在 AIOS 中会选择哪种显示协议，不能直接照搬其设备和文件访问权限。以本机观察到的连接、窗口和输入为准。
 
 ### 镜像和数据怎么放
 
-现有 [Windows 镜像构建](../tools/cross/image.py)为对象盘准备的模板只有 32 MiB，基础系统走精简 initramfs。[Orbit 启动器](../orbit/launch.cpp)为浏览与卡片服务准备专用隔离环境。Linux 实验机使用独立 initramfs 和只读 Linux 卷。两种架构和联网、离线模式各用独立 AIOS 对象盘。共用只读程序卷，按应用隔离写入目录。联网版另有一块按架构独立的 64 GiB qcow2 微信盘，程序升级不会清空用户主目录。通用安装与升级仍是目标方案。
+现有 [Windows 镜像构建](../tools/cross/image.py)为对象盘准备的模板只有 32 MiB，基础系统走精简 initramfs。[Orbit 启动器](../orbit/launch.cpp)为浏览与卡片服务准备专用隔离环境。Linux 实验机使用独立 initramfs 和只读 Linux 卷。两种架构和联网、离线模式各用独立 AIOS 对象盘。共用只读程序卷，按应用隔离写入目录。联网版另有一块按架构独立的 64 GiB qcow2 微信盘，程序升级不会清空用户主目录。首版支持有可用依赖的 Linux 图形软件包。系统级依赖安装、升级与卸载仍待实现。
 
 | 区域 | 建议内容 | 维护方式 |
 | --- | --- | --- |
@@ -133,7 +135,7 @@ flowchart TB
 | --- | --- | --- |
 | 层次与焦点 | [会话](../src/protocol_main.cpp) → [窗口管理](../src/window_manager.hpp) → [UI 合成](../src/protocol_ui.cpp)。按已写屏顺序命中，顶层和卡片可以交错 | 目录由镜像静态配置。窗口身份来自通道和映射序号。会话、系统浮层和应用私有状态分开 |
 | 图像 | [兼容进程](../linuxgui/bridge.c)合成子表面，[LinuxHost](../src/linux_host.cpp)只读映射封印后的缓冲区，与 Orbit、WebView 的现有生产者共用最终合成 | Linux 窗口使用 [gui_packet](../src/linux_wire.h) 传递 ARGB。WebView 保留当前共享内存双缓冲。没有启用 GPU 直通 |
-| 输入 | 真实 evdev 输入按当前窗口逆变换，再交给 Wayland seat 和 xkbcommon。弹出层随父窗口。系统保留 F7 等入口 | 已测 GTK 键盘、弹出菜单、微信鼠标。中文输入法和多点触摸待接入 |
+| 输入 | 真实 evdev 输入按当前窗口逆变换，再交给 Wayland seat 和 xkbcommon。弹出层随父窗口。系统保留 F7 等入口 | 已测 GTK 键盘、弹出菜单、微信鼠标、两种程序的三语输入和来宾内纯文本剪贴板。多点触摸待接入 |
 | 装饰 | 复用 [FramePainter](../src/native_frame.hpp)，窗口标题来自受信目录。按客户区最小和最大尺寸相等识别定尺寸窗口 | 微信登录页保留应用自绘按钮和外侧系统按钮。装饰协商与去重仍待处理 |
 | 模型 | 使用原有[能力目录](capabilities.md)。本机启动、操作和关窗无需调用模型 | 没有新增微信业务工具、截图或模拟操作能力 |
 | 保存 | [桌面恢复](learning/49-desktop-restore.md)保留原有内容卡片，单独保存固定顺序与自动收起 | 不保存微信窗口、启动动作、账号或客户区。应用 HOME 只在这次开机内有效 |
@@ -171,6 +173,6 @@ flowchart TB
 | 3 · 微信离线启动 | 两份官方 DEB，Wayland，首帧、鼠标、移动、最小化、恢复、正常退出和重开 | Windows QEMU 两架构通过。Mac UTM 尚未运行 |
 | 3a · 联网与资料盘 | 微信登录图案与 Orbit 公网文档同屏运行。独立 HOME、机器标识与合成数据跨关机。DeepSeek 使用合成凭据握手并清除 | [Windows QEMU 两架构通过](learning/51-linux-online.md) |
 | 4 · 微信真实会话 | 用户在专用测试资料区手动登录。检查中文输入、主窗与图片窗口分别和卡片交叠、后台唤回、通知、正常退出、重开及私有数据。单列原生 Wayland 和 Xwayland 结果 | 待实测 |
-| 5 · 扩展与回归 | 逐项验证剪贴板、文件、外链和可选通话。记录进程树 PSS、CPU、首帧和点击到呈现延迟、异常恢复及退出回收。复跑无微信基础版和 Orbit 回归 | 待实测 |
+| 5 · 扩展与回归 | 继续验证富文本、文件、外链和可选通话。记录进程树 PSS、CPU、首帧和点击到呈现延迟、异常恢复及退出回收。复跑无微信基础版和 Orbit 回归 | 待实测 |
 
 分别在 Windows QEMU x86-64、Windows QEMU ARM64 和 Mac UTM ARM64 记录结果。用同一分辨率、资源配置和相同测试步骤比较。只记录窗口数量、临时代次、授权结果、耗时和错误类别。使用专门的合成画面测像素，不保留真实登录码、聊天、输入、联系人和个人文件。

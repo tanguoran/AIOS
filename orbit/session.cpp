@@ -41,7 +41,8 @@ void Session::command(const std::string& op,const std::string& url){
     const auto serial=++attempt;
     if(authorize&&!authorize(unsigned(serial),op))return fail("denied");
     const auto next=action+1;
-    if(!web.send(Json{{"id",next},{"op",op},{"url",url}}.dump()))return fail("process");
+    if(!web.send(Json{{"id",next},{"op",op},{"url",url},
+                      {"manual",op=="navigate"&&!opening}}.dump()))return fail("process");
     action=next;
     std::fprintf(stderr,"Orbit submit id=%llu op=%s\n",(unsigned long long)next,op.c_str());
 }

@@ -9,8 +9,9 @@ from pathlib import Path
 import sys
 
 if __package__:
-    from . import win_key
+    from . import vm, win_key
 else:
+    import vm
     import win_key
 
 
@@ -125,7 +126,7 @@ async def activate(reader, writer, path):
 async def launch(path, args):
     guest = await asyncio.create_subprocess_exec(
         *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL, limit=256)
+        stderr=asyncio.subprocess.DEVNULL, limit=256, env=vm.guest_environment(args))
     failed = False
     try:
         await activate(guest.stdout, guest.stdin, path)

@@ -1,15 +1,15 @@
 OUT ?= .
 CXXFLAGS ?= -Os
 flags := -std=c++17 -Wall -Wextra -Wpedantic
-headers := $(wildcard *.hpp)
+headers := $(wildcard *.hpp *.h)
 
 .PHONY: all test
 all: $(OUT)/aios-core $(OUT)/aios-shell
 
 .PHONY: guest
-guest: all $(OUT)/aios-canvas $(OUT)/aios-protocol
+guest: all $(OUT)/aios-canvas $(OUT)/aios-protocol $(OUT)/aios-files
 
-$(OUT)/aios-protocol: protocol_main.cpp inference.cpp ai_tools.cpp conversation.cpp conversation_context.cpp conversation_mcp.cpp protocol.cpp protocol_scenes.cpp protocol_ui.cpp personal_client.cpp raster.cpp display.cpp $(headers) Makefile
+$(OUT)/aios-protocol: protocol_main.cpp local_key.cpp inference.cpp ai_tools.cpp conversation.cpp conversation_context.cpp conversation_mcp.cpp protocol.cpp protocol_scenes.cpp protocol_ui.cpp folder_cards.cpp folder_jobs.cpp file_open.cpp personal_client.cpp raster.cpp display.cpp $(headers) Makefile
 	mkdir -p "$(@D)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(flags) -O3 $(filter %.cpp,$^) $(LDFLAGS) $(LDLIBS) -lcurl -lssl -lcrypto -lz -pthread -o "$@"
 
@@ -35,6 +35,10 @@ else
 sqlite_flags := -I../.cache/json/include
 sqlite_libs := -lsqlite3
 endif
+
+$(OUT)/aios-files: file_volume.cpp home_agent.cpp file_home.cpp file_store.cpp file_bytes.cpp file_queries.cpp file_operations.cpp file_mutations.cpp file_transfer.cpp $(headers) Makefile $(sqlite_deps)
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(flags) $(sqlite_flags) $(filter %.cpp %.o,$^) $(LDFLAGS) $(LDLIBS) $(sqlite_libs) -o "$@"
 
 $(OUT)/aios-core: main.cpp core.cpp server.cpp store.cpp personal_store.cpp $(headers) Makefile $(sqlite_deps)
 	mkdir -p "$(@D)"

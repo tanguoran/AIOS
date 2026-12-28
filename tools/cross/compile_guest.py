@@ -15,10 +15,11 @@ ZIG = CACHE / "ziglang/zig.exe"
 MACHINES = {"x86_64": 62, "aarch64": 183}
 PROGRAMS = {
     "aios-core": "main core server store personal_store",
+    "aios-files": "file_volume home_agent file_home file_store file_bytes file_queries file_operations file_mutations file_transfer",
     "aios-shell": "shell",
     "aios-canvas": "canvas raster media display",
-    "aios-protocol": ("protocol_main inference ai_tools conversation conversation_context conversation_mcp "
-                      "protocol protocol_scenes protocol_ui personal_client raster display"),
+    "aios-protocol": ("protocol_main local_key inference ai_tools conversation conversation_context conversation_mcp "
+                      "protocol protocol_scenes protocol_ui folder_cards folder_jobs file_open personal_client raster display"),
 }
 LIBS = ("ssl", "crypto", "z")
 
@@ -95,6 +96,16 @@ def verify_elf(arch, data):
         raise ValueError("Expected statically linked program")
 
 
+def compile_windows_keyboard():
+    # Both Linux targets use the same x64 Windows QEMU distribution.
+    import vm
+    env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str((CACHE / "zig-cache").resolve()))
+    subprocess.run([ZIG, "cc", "-target", "x86_64-windows-gnu", "-std=c11", "-Os", "-s",
+                    "-Wall", "-Wextra", "-Werror", "-shared",
+                    Path(__file__).with_name("gtk_guest_keyboard.c"), "-limm32", "-luser32",
+                    "-o", BUILD / vm.GTK_KEYBOARD], check=True, env=env)
+
+
 def compile_guest(arch):
     from sqlite_guest import compile_sqlite
     root = BUILD / arch
@@ -106,9 +117,11 @@ def compile_guest(arch):
     base = [ZIG, "c++", "-target", f"{arch}-linux-musl", "-static", "-O2", "-g",
             "-std=c++17", "-fno-exceptions", "-fno-rtti", "-DNDEBUG", "-Isrc",
             "-I.cache/win/json-3.12.0/include", "-I.cache/win/curl-8.23.0/include", "-I.cache/sqlite"]
-    inputs = sorted(Path("src").glob("*.hpp")) + [Path("src/stb_image.h"), Path("src/linux_catalog.h"), Path(__file__),
-                                                 Path("tools/cross/packages.json"), Path("tools/cross/setup.py"),
-                                                 Path("tools/sqlite_source.py")]
+    # Include the C wire headers shared with the Wayland compositor. A new
+    # packet must not be paired with a cached Canvas built for the old wire.
+    inputs = sorted(Path("src").glob("*.hpp")) + sorted(Path("src").glob("*.h"))
+    inputs.extend([Path(__file__), Path("tools/cross/packages.json"), Path("tools/cross/setup.py"),
+                   Path("tools/sqlite_source.py")])
     common = hashlib.sha256(str(base).encode())
     for path in inputs:
         common.update(path.read_bytes())
@@ -121,7 +134,8 @@ def compile_guest(arch):
         stamp = obj.with_suffix(".hash")
         if not (obj.exists() and stamp.exists() and stamp.read_text() == key.hexdigest()):
             print(f"CXX {arch} {src}", flush=True)
-            subprocess.run([*base, "-c", src, "-o", obj], check=True)
+            includes = ["-idirafter", root/"usr/include"] if unit == "local_key" else []
+            subprocess.run([*base, *includes, "-c", src, "-o", obj], check=True)
             stamp.write_text(key.hexdigest())
 
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
@@ -129,7 +143,7 @@ def compile_guest(arch):
     for name, sources in PROGRAMS.items():
         objs = [root / f"{unit}.o" for unit in sources.split()]
         libs = [curl, *(root / "usr/lib" / f"lib{lib}.a" for lib in LIBS)] if name == "aios-protocol" else []
-        if name == "aios-core":
+        if name in ("aios-core", "aios-files"):
             libs.append(sqlite)
         binary = root / name
         print("LINK", arch, name, flush=True)

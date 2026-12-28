@@ -260,9 +260,7 @@ void Display::State::process(Device& d, const input_event& raw) {
         }
         d.dropped = true;
         d.dx = d.dy = d.wheel = 0;
-#ifdef AIOS_ORBIT
         emit(Input::Cancel);
-#endif
         return;
     }
     const bool report = raw.type == EV_SYN && raw.code == SYN_REPORT;
@@ -275,10 +273,8 @@ void Display::State::process(Device& d, const input_event& raw) {
         d.secondaryDown = d.secondary = (keys[BTN_RIGHT / 8] & (1u << (BTN_RIGHT % 8))) != 0;
         d.pressed = (keys[BTN_LEFT / 8] & (1u << (BTN_LEFT % 8))) ||
                     (keys[BTN_TOUCH / 8] & (1u << (BTN_TOUCH % 8)));
-#ifdef AIOS_ORBIT
         // Do not turn the resynchronized button state into a fresh click.
         d.down = d.pressed;
-#endif
         d.dropped = false;
     }
 
@@ -297,14 +293,8 @@ void Display::State::process(Device& d, const input_event& raw) {
             d.pressed = raw.value != 0;
         } else if (raw.code == BTN_RIGHT) {
             d.secondary = raw.value != 0;
-#ifdef AIOS_ORBIT
         } else if (raw.code < BTN_MISC && raw.value >= 0 && raw.value <= 2) {
             emit(raw.value == 0 ? Input::KeyUp : raw.value == 2 ? Input::KeyRepeat : Input::Key, raw.code);
-#else
-        } else if (raw.code < BTN_MISC && (raw.value == 1 ||
-                   (raw.value == 2 && (raw.code == KEY_LEFT || raw.code == KEY_RIGHT)))) {
-            emit(Input::Key, raw.code);
-#endif
         }
     } else if (report) {
         // Some tablets send BTN_LEFT before their coordinates in one packet.
@@ -341,11 +331,7 @@ void Display::State::readDevice(Device& d, short events) {
             return;
         }
     }
-#ifdef AIOS_ORBIT
     emit(Input::Cancel);
-#else
-    if (d.down) emit(Input::Up);
-#endif
     std::fprintf(stderr, "canvas: event%u disconnected\n", d.number);
     close(d.fd);
     d = Device{};
@@ -364,19 +350,31 @@ bool Display::open() {
     // UTM enumerates the tablet and mouse before the keyboard. Device
     // numbers are not stable. Open the actual input capabilities as root
     // before the caller permanently drops privileges.
+    // A Q35 firmware boot can expose a legacy i8042 keyboard and a USB
+    // tablet first. The actual USB keyboard follows on a later event node.
+    // After dropping privileges, even a rescan cannot open that root device.
+    const bool portable=access("/etc/aios-portable",F_OK)==0;
     const auto deadline=nowMs()+4000;
     for(;;){
         s->scan();
-        bool pointer=false,keyboard=false;
+        bool pointer=false,keyboard=false,absolute=false,modernKeyboard=false;
         for(const auto& d:s->devices){
             if(d.fd<0)continue;
             unsigned char keys[(KEY_CNT+7)/8]{};
             if(ioctl(d.fd,static_cast<int>(EVIOCGBIT(EV_KEY,sizeof(keys))),keys)<0)continue;
             auto has=[&](unsigned code){return (keys[code/8]&(1u<<(code%8)))!=0;};
-            pointer|=has(BTN_LEFT)||has(BTN_TOUCH);
-            keyboard|=has(KEY_A)&&has(KEY_ENTER);
+            if(has(BTN_LEFT)||has(BTN_TOUCH)){
+                pointer=true;
+                absolute|=d.absolute;
+            }
+            if(has(KEY_A)&&has(KEY_ENTER)){
+                keyboard=true;
+                input_id id{};
+                if(ioctl(d.fd,static_cast<int>(EVIOCGID),&id)>=0&&id.bustype!=BUS_I8042)
+                    modernKeyboard=true;
+            }
         }
-        if(pointer&&keyboard)break;
+        if(pointer&&keyboard&&(!portable||(absolute&&modernKeyboard)))break;
         if(nowMs()>=deadline){
             std::fprintf(stderr,"canvas: input timeout pointer=%d keyboard=%d\n",pointer,keyboard);
             break;

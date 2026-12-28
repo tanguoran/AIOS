@@ -41,11 +41,15 @@ public:
         ui.text(shortcut,end,cy,u(1.55),dim,2);
     }
 
+    void framePanel(Rect w, bool focused, int outer, int inner) const {
+        ui.box(w,dark?(focused?0x6184bb:0x445775):focused?0x9dbaf9:0xb4c6dc,outer);
+        ui.box({w.x+1,w.y+1,w.w-2,w.h-2},paper,inner);
+    }
+
     template<class Draw>
     void window(Rect w, Rect content, bool focused, Draw drawContent, bool opaqueSlot=true) const {
         ui.shade({w.x,w.y+u(1),w.w,w.h},u(3),34);
-        ui.box(w,dark?(focused?0x6184bb:0x445775):focused?0x9dbaf9:0xb4c6dc,u(2));
-        ui.box({w.x+1,w.y+1,w.w-2,w.h-2},paper,u(1.9));
+        framePanel(w,focused,u(2),u(1.9));
         const auto previous = ui.clip;
         ui.clip = clipped(content);
         if(opaqueSlot)ui.box(content,dark?0x192639:0xf1f5fc);
@@ -92,6 +96,16 @@ public:
         ui.clip = clipped({left,w.y,space,content.y-w.y});
         ui.text(status(space/u(1.9)),left,cy,u(1.78),dim);
         ui.clip = previous;
+    }
+
+    void downloads(Rect r,bool active,bool attention) const {
+        const auto color=active||hover(r)?blue:dim;
+        if(hover(r)||active)ui.box({r.x+u(.5),r.y+u(.5),r.w-u(1),r.h-u(1)},dark?0x304566:0xe9f0fd,u(1.2));
+        const int x=r.cx(),y=r.cy(),d=u(.75);
+        ui.line(x,y-u(1.05),x,y+u(.35),color,1.8);
+        for(int sign:{-1,1})ui.line(x,y+u(.35),x+d*sign,y-u(.35),color,1.8);
+        ui.line(x-u(.95),y+u(.98),x+u(.95),y+u(.98),color,1.8);
+        if(attention||active)ui.box({x+u(1),y-u(1.65),u(.86),u(.86)},active?blue:green,u(.43));
     }
 
     void controls(Rect w, Rect fit, Rect hide, Rect close, Rect grip, bool maximized=false) const {

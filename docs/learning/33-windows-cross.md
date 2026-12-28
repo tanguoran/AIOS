@@ -1,6 +1,14 @@
 # 33 · 在 Windows 上交叉编译和调试两套 AIOS 虚拟机
 
+> 只想体验桌面？请使用[便携 UEFI 预览版](58-uefi.md)与虚拟机内的密钥设置。本文的 `release` 和 `orbit-release` 生成开发自测包，使用宿主直启内核、独立数据盘和可选的宿主密钥通道。
+
 ## 打开虚拟机
+
+**独立文件卷**　[初始化、调用链和故障验证](../file-service.md)说明每个架构和配置如何配对。`.\AIOS.cmd test-files all` 只用断网临时机。启动器不会自动改变已有对象盘。F5 → [我的文件](53-folder-cards.md) 打开用户根。`.\AIOS.cmd test-folders all` 核对导航、多卡筛选与重启。模型文件工具尚未开放。
+
+**键盘与输入法**　开机为英文。顶栏 EN 或 Ctrl+Space 轮换中文全拼、日语罗马字和英文。Ctrl+C、Ctrl+X、Ctrl+V 在来宾内跨应用共享纯文本，宿主剪贴板独立。首次构建会缓存按[清单](../../tools/ime-data.lock)锁定的词典数据。离线输入、切换窗口、快捷键与回归命令见[学习记录 52](52-input.md)。
+
+**实体键盘**　AIOS 目前采用美式主键区布局。点入 Memo，顶栏显示 EN 时，按住左 Shift 依次按 1、2、3，松开再按 2，预期是 `!@#2`。Windows 版启动器只在 QEMU 图形窗口隔离宿主输入法，不修改 Windows 默认输入法。请使用原来的启动脚本，保留镜像旁的 `aios-gtk-keyboard.dll`。升级后要先让旧 QEMU 进程退出，来宾内重启不会重新加载 Windows 模块。详见[检查 Shift](52-input.md#在-windows-检查-shift)。
 
 **Linux 原生应用实验**　用 `.\AIOS.cmd linux-build all` 构建。双击 [x86-64 联网版](../../AIOS-Linux-Online.cmd)或 [ARM64 联网版](../../AIOS-Linux-Online-ARM64.cmd)，按 F7 展开程序坞。微信数据盘、Orbit WA、DeepSeek、硬件加速和拖动回归见[学习记录 51](51-linux-online.md)。原 [x86-64 离线版](../../AIOS-Linux.cmd)和 [ARM64 离线版](../../AIOS-Linux-ARM64.cmd)保留，离线窗口管理实测见[学习记录 50](50-linux-apps.md)。
 
@@ -24,8 +32,15 @@
 | 临时盘双架构回归 | `.\AIOS.cmd test all` |
 | 在 Core 的 main 处停下 | `.\AIOS.cmd debug x86_64` |
 | 在 ARM64 画布进程 main 处停下 | `.\AIOS.cmd debug aarch64 aios-protocol` |
+| 在独立文件服务打开临时目录库前停下 | `.\AIOS.cmd debug x86_64 aios-files` |
+| 在临时卷试用两张同步的文件夹卡片，退出丢弃改动 | `.\AIOS.cmd run-folders` 或 `.\AIOS.cmd run-folders aarch64` |
+| 验证两个架构的文件服务断点和调用栈 | `.\AIOS.cmd check-debug all aios-files` |
 | 自动核验两个架构的调试器 | `.\AIOS.cmd check-debug all` |
 | 依次构建、测试、打包 | `.\AIOS.cmd release all` |
+
+### 在 Windows 安装应用和打开终端
+
+[来宾实测与限制](55-open-apps-terminal.md)适用于常规 WA 和 Linux 联网版。两者复用 `.\AIOS.cmd linux-build all` 生成的只读环境，安装的软件及其用户目录随各入口的[配对文件卷](../file-service.md#在开发机上启用)保存。按 **F5 → 我的文件 → 下载** 打开安装包，按 **F7** 管理应用。按 **Ctrl+Alt+T** 打开可联网的 Bash。已开启的虚拟机需正常关机后重新启动才能切换镜像。
 
 ### 在 Windows 使用 Orbit
 
@@ -66,6 +81,8 @@
 | 本地受控网页，带调试串口 | `.\AIOS.cmd run aarch64 --orbit C --terminal` |
 | 离线交互、沙箱、进程回收 | `.\AIOS.cmd orbit-test all` |
 | 临时测试站、视频、虚拟音轨 | `.\AIOS.cmd orbit-test-media all` |
+| [Orbit 下载](54-orbit-downloads.md)、另存为、重名、取消和关机读回 | `.\AIOS.cmd test-downloads all`，加 `--linux` 复验 Linux 兼容镜像 |
+| 单独联网下载项目固定版 SQLite 源码包，离线逐字节比对 | `.\AIOS.cmd test-downloads all --web`，Linux 联网版另加 `--linux` |
 | 额外检查 WebM 的 VP9 和 Opus | `.\.cache\win\python\python.exe -B -X utf8 tools/cross/orbit_media_test.py all --webm --audio` |
 | 主动联网，测试真实 HTTPS 和 WA/WB 启动边界 | `.\AIOS.cmd orbit-test-web all` |
 | 构建、离线交互、媒体验收和生成两个 Orbit ZIP | `.\AIOS.cmd orbit-release all` |
@@ -244,7 +261,7 @@ Windows 解压包使用 `py vm.py --deepseek` 启动并沿用这个目录的配�
 - 源码以 Git 为准。先在开发分支上通过测试，提交并推到私有仓库。另一端先 fetch，再检出该分支或快进到已评审的提交。只切换干净工作区，不复制 .git、.cache、out、build、.utm、objects.img 或凭据。Windows 检出采用 LF，保留 Mac 端脚本的可执行标记。新增脚本在 Windows 上提交时需检查 Git 索引中的执行位。
 - x86_64 和 aarch64 的持久盘分别放在 `out/cross/state/<架构>/objects.img`。构建时将完整镜像按摘要放入 `out/cross/images/<架构>/`，再更新 current.txt。旧窗口仍使用启动时的镜像，正常关机后重新打开即可切换。磁盘格式变化时先做离线备份。测试和 GDB 一律只用临时盘。
 - Windows 适合定位 C++、IPC、权限、持久化、布局和模拟设备行为。Mac 继续用原来的 ./ai.command 验证日常 UTM、Orbit 外置控件、WPE、音视频和经授权的真实推理。日常机正常关机之后才可按原项目约定运行 make utm。不要把交叉编译包覆盖进现有 UTM。
-- 回归记录写明 Git 版本、CPU 架构、内核、运行方式、是否联网和实测范围。切换架构后无需改源文件。开发包位于 out/releases，单个包可与同名 .sha256 核对。对外分发前还需整理内核、BusyBox 及依赖对应源码和许可材料，项目未执行公开发布。
+- 回归记录写明 Git 版本、CPU 架构、内核、运行方式、是否联网和实测范围。切换架构后无需改源文件。开发包位于 out/releases，单个包可与同名 .sha256 核对。这些开发包只供内部测试。对外分发的 UEFI 版用独立的[发布流程及对应源码](58-uefi.md)。
 
 ## 调试与验收
 

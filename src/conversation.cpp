@@ -14,11 +14,13 @@
 #ifdef AIOS_ORBIT
 #include "bridge.hpp"
 #include "host.hpp"
+#include "linux_host.hpp"
 #endif
 
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <unistd.h>
 #include <string_view>
 #include <utility>
 
@@ -73,7 +75,8 @@ void Boot::load(){
     hostCursor=args.find(" aios.host_cursor=1 ")!=string::npos;
     staged=args.find(" aios.canvas_policy=staged ")!=string::npos;
     compat=args.find(" aios.canvas_policy=compat ")!=string::npos;
-    if(!network||deepseek)return;
+    portable=access("/etc/aios-portable",F_OK)==0;
+    if(portable||!network||deepseek)return;
     // Optional, root-only QEMU fw_cfg. Neither argv nor the rootfs contains a key.
     key=firstLine("/sys/firmware/qemu_fw_cfg/by_name/opt/aios/key/raw");
     if(!key.empty()&&key.back()=='\r')key.pop_back();
@@ -100,10 +103,12 @@ bool Conversation::readyForDeepSeek() const {
         cfg.endpoint=="https://api.deepseek.com"&&cfg.model=="deepseek-flash"&&
         firstLine("/run/aios-net")=="ready";
 }
-bool Conversation::loadDefaultKey(string& key){
+bool Conversation::acceptsLocalKey()const{
     const Config defaults;
-    if(!networkEnabled||ui.working||!cfg.key.empty()||cfg.endpoint!=defaults.endpoint||
-       cfg.model!=defaults.model||!validSecret(key))return false;
+    return networkEnabled&&!ui.working&&cfg.key.empty()&&cfg.endpoint==defaults.endpoint&&cfg.model==defaults.model;
+}
+bool Conversation::loadDefaultKey(std::string_view key){
+    if(!acceptsLocalKey()||!validSecret(key))return false;
     cfg.key=key;
     forget();
     ui.enabled=true;
@@ -878,6 +883,11 @@ void Conversation::finish(const string& message){
     if(toolOp.receipt.is_object()){
         if(toolOp.tool=="system_settings_show")
             lastDiagnostic+=toolOp.receipt.value("verified",false)?" settings_display=verified":" settings_display=unverified";
+        else if(toolOp.tool=="dock_card"||toolOp.tool=="linux_app")
+            lastDiagnostic+=" desktop_result="+toolOp.receipt.value("status",string("unconfirmed"))+
+                " desktop_verified="+(toolOp.receipt.value("verified",false)?"1":"0");
+        else if(toolOp.tool=="terminal_style")
+            lastDiagnostic+=" terminal_style="+toolOp.receipt.value("status",string("unconfirmed"));
         else if(toolOp.tool=="system_object_apply")
             lastDiagnostic+=" object_result="+toolOp.receipt.value("status",string("unconfirmed"));
         else{
@@ -885,7 +895,8 @@ void Conversation::finish(const string& message){
             lastDiagnostic+=toolOp.receipt.value("verified",false)?" web_display=verified":" web_display=unverified";
         }
     }
-    if(!toolOp.issues.empty())lastDiagnostic+=(toolOp.tool=="system_settings_show"?" settings_issues=":" web_issues=")+toolOp.issues;
+    if(!toolOp.issues.empty())lastDiagnostic+=(toolOp.tool=="system_settings_show"?" settings_issues=":toolOp.tool=="terminal_style"?" style_issues=":
+            toolOp.tool=="linux_app"||toolOp.tool=="dock_card"?" desktop_issues=":" web_issues=")+toolOp.issues;
     if(!probing)retireContext(ms());
     toolOp={};settingsOp={};
     registry={};latestProjection={};frameOffer=nullptr;
@@ -911,6 +922,10 @@ bool Conversation::localReceipt(const string& issue){
         ui.page=0;
         if(toolOp.tool=="system_settings_show")
             publish(recovery.commits?"设置卡片已更新，云端回复未完成。":"设置卡片未核实。");
+        else if(toolOp.tool=="dock_card"||toolOp.tool=="linux_app")
+            publish(recovery.commits?"窗口操作已核实，云端回复未完成。":"窗口操作未核实，未自动重试。");
+        else if(toolOp.tool=="terminal_style")
+            publish(recovery.commits?"已更新本次开机的终端外观，云端回复未完成。":"终端外观未核实。");
         else if(toolOp.tool=="system_object_apply")
             publish(recovery.lastApply=="awaiting_confirmation"?"等待本机确认，尚未删除数据。":
                 recovery.commits?"系统操作已提交，云端回复未完成。":"系统操作未核实，未自动重试。");
@@ -993,7 +1008,7 @@ bool Conversation::canRevise(){
     const bool viewOnly=toolOp.attaching()&&toolOp.tool=="canvas_web_apply"&&
                         recovery.commits==1&&recovery.lastApply=="rejected";
     return !compat&&(agent.action=="canvas"||agent.action=="web_card"||agent.action=="system_object"||
-        agent.action=="settings"||canvasLayout())&&!recovery.resumed&&(!recovery.commits||viewOnly)&&
+        agent.action=="settings"||agent.action=="dock_card"||agent.action=="terminal_style"||canvasLayout())&&!recovery.resumed&&(!recovery.commits||viewOnly)&&
         !recovery.textRecovery&&!request.tools.empty()&&!layouts.preview&&ms()+1000<deadline&&
         assistance.active()&&ui.model.view.revision==startRevision&&boardReady()&&
         ui.model.interactionSerial==assistance.inputEpoch&&
@@ -1207,10 +1222,11 @@ const char* Conversation::dispatchCalls(){
             }
         }
     }
-    if(direct&&count("system_settings_show")){
+    if(direct&&(count("system_settings_show")||count("terminal_style")||count("linux_app")||count("dock_card"))){
         if(!active())return interrupted();
-        toolOp.tool="system_settings_show";
-        agent.action="settings";
+        toolOp.tool=count("linux_app")?"linux_app":count("dock_card")?"dock_card":
+            count("terminal_style")?"terminal_style":"system_settings_show";
+        agent.action=toolOp.tool=="system_settings_show"?"settings":toolOp.tool;
         plannedWrite=reviewPending=false;
         request.messages.push_back(result.message);
         calls+=operations.size();
@@ -1218,9 +1234,15 @@ const char* Conversation::dispatchCalls(){
         const auto& fn=operations.front().at("function");
         const auto args=parseArguments(fn.at("arguments").get_ref<const string&>());
         if(!args.is_object())return toolReceipt({{"status","rejected"},{"error","invalid_arguments"}});
+        if(toolOp.tool=="dock_card"){
+            if(!toolOp.scope.is_null()&&toolOp.scope!=desktop::field(args,"action"))
+                return toolReceipt({{"status","rejected"},{"error","scope_changed"}});
+            toolOp.scope=desktop::field(args,"action");
+        }
         ++mcpCalls;
         auto reply=registry.invoke(toolOp.tool,args);
         if(reply.value("status","")!="pending")return toolReceipt(std::move(reply));
+        if(toolOp.tool=="terminal_style")toolOp.styleUntil=ms()+4000;
         toolOp.waiting=true;
         return nullptr;
     }
@@ -1555,8 +1577,10 @@ const char* Conversation::toolReceipt(Json reply){
     const bool uiRepair=toolOp.tool=="canvas_web_apply"&&toolOp.scope.is_array()&&repair;
     const bool settingsRepair=toolOp.tool=="system_settings_show"&&
         (issue=="invalid_arguments"||issue=="invalid_items"||issue=="invalid_action"||issue=="invalid_move");
+    const bool styleRepair=toolOp.tool=="terminal_style"&&issue=="invalid_arguments";
+    const bool dockRepair=toolOp.tool=="dock_card"&&toolOp.scope=="show"&&repair&&issue!="invalid_batch";
     const bool isolate=issue=="mixed_read_write"&&toolOp.isolatedWrite.is_object();
-    recovery.revisionPending=(isolate||fieldRepair||uiRepair||settingsRepair)&&status=="rejected"&&
+    recovery.revisionPending=(isolate||fieldRepair||uiRepair||settingsRepair||styleRepair||dockRepair)&&status=="rejected"&&
         recovery.applies<maxCanvasAttempts&&canRevise();
     // Recording a result advances the task revision. Check authority against
     // the just-consumed snapshot first, then project the receipt for retry.
@@ -1573,6 +1597,12 @@ const char* Conversation::toolReceipt(Json reply){
             reply["next"]="The whole batch was rejected. No read or write ran. If the original write stands "
                 "alone without the missing lookup, submit ONLY "+toolOp.tool+" with identical arguments "
                 "(including HTML and data). Otherwise ask the user. Never combine reads and writes.";
+        }else if(dockRepair){
+            reply["next"]="Repair only this Dock design. Use action=show and unique board.dock.keys. "
+                "Fit non-overlapping slots within 80x36. Tile min 12x13, row min 19x7. A grid or compact "
+                "preset can omit slots. No other actions.";
+        }else if(styleRepair){
+            reply["next"]="Correct only the requested Terminal style. Use theme, cursor or integer font_size 10..28.";
         }else if(settingsRepair){
             reply["next"]="Correct the arguments for the same requested settings card only. Never pass "
                 "switch values. Use an items array of exact setting names, or omit it for the full panel.";
@@ -1709,6 +1739,27 @@ bool Conversation::tick(){
     }
     if(!ui.working)return (approvedRoot&&settleApproval(ms()))||change;
     if(toolOp.waiting&&toolOp.tool=="system_settings_show")return settleSettings()||change;
+    if(toolOp.waiting&&(toolOp.tool=="linux_app"||toolOp.tool=="dock_card")){
+        if(!active()||!ui.enabled||!context.covered()){finish(interrupted());return true;}
+        auto reply=toolOp.desktop.observe(ui,boardReady(),ms());
+        if(reply.is_null())return change;
+        if(auto error=toolReceipt(std::move(reply)))finish(error);
+        else if(!launch())finish(cancel?interrupted():"AI error: worker");
+        return true;
+    }
+#ifdef AIOS_ORBIT
+    if(toolOp.waiting&&toolOp.tool=="terminal_style"){
+        if(!active()||!ui.enabled||!context.covered()){finish(interrupted());return true;}
+        int state=ui.linuxHost?ui.linuxHost->styleReceipt(toolOp.styleSerial):-1;
+        if(!state&&ms()<toolOp.styleUntil)return change;
+        Json reply={{"status",state>0?"committed":"unconfirmed"},{"verified",state>0},
+                    {"scope","terminal_style_this_boot"},{"executed_command",false}};
+        if(state<=0)reply["error"]="no_ack";
+        if(auto issue=toolReceipt(std::move(reply)))finish(issue);
+        else if(!launch())finish(cancel?interrupted():"AI error: worker");
+        return true;
+    }
+#endif
 #ifdef AIOS_WEB_CARDS
     if(toolOp.waiting)return settleWeb()||change;
 #endif

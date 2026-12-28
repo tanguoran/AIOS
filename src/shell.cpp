@@ -20,6 +20,9 @@ namespace aios {
 namespace {
 
 constexpr char version[] = "AIOS v0.0.6";
+const char* runningVersion(){
+    return access("/etc/aios-portable",F_OK)==0?"AIOS v0.0.7-preview.1":version;
+}
 constexpr char prompt[] = "AIOS > ";
 constexpr std::size_t max_line = 4 + 32 + 1 + 256; // put KEY VALUE
 constexpr int timeout_ms = 2000;
@@ -304,9 +307,11 @@ void Shell::dispatch(std::string_view line) {
     if (line == "help") {
         std::puts("Commands: help version status uptime clear reboot poweroff\n"
                   "          caps | put KEY VALUE | get KEY | list | watch | unwatch | admin");
-        if (guest_questions) std::puts("          ask TEXT | ai help\n"
+        if (guest_questions) std::puts("          ask TEXT | ai help | files status\n"
             "          objects list | create timer SECONDS | create memo/check/counter\n"
             "          objects info/open/delete KEY | timer.pause/timer.start/timer.reset KEY [FIELD]");
+    } else if(guest_questions&&line=="files status") {
+        if(!ask_canvas("@files status"))std::puts("File service unavailable.");
     } else if(guest_questions&&line.substr(0,8)=="objects ") {
         if(!demo::Questions::valid(line,demo::Questions::maxQuestion))std::puts("Invalid object command.");
         else if(!ask_canvas("@"+std::string(line)))std::puts("System service unavailable.");
@@ -335,7 +340,7 @@ void Shell::dispatch(std::string_view line) {
         else if (question.size() > demo::Questions::maxQuestion) std::puts("Question too long.");
         else if (!ask_canvas("?"+std::string(question))) std::puts("Canvas questions unavailable.");
     } else if (line == "version") {
-        std::puts(version);
+        std::puts(runningVersion());
     } else if (line == "uptime") {
         uptime();
     } else if (line == "clear") {
@@ -392,7 +397,7 @@ void Shell::dispatch(std::string_view line) {
 }
 
 int Shell::run() {
-    std::printf("Welcome to %s\n%s", version, prompt);
+    std::printf("Welcome to %s\n%s", runningVersion(), prompt);
     char line[max_line];
     std::size_t length = 0;
     bool overflow = false;

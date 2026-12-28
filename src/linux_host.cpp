@@ -23,10 +23,10 @@ using demo::UI;
 namespace {
 using Clock=std::chrono::steady_clock;
 using Pixels=std::shared_ptr<const RGB>;
-constexpr App catalog[]={App::WeChat,App::Example};
-static_assert(std::size(catalog)==GUI_COUNT);
+constexpr auto catalog=apps+1;
 constexpr uint32_t flagMask=GUI_X11|GUI_POPUP|GUI_FIXED|GUI_MAXIMIZED|GUI_HAS_PARENT|GUI_MODAL;
-constexpr int header=5;
+// Reserve just the height of the movable tab above the client.
+constexpr int header=3,buttonWidth=5;
 int px(const UI& ui,double vu){return int(std::lround(vu*ui.unit));}
 int snap(int value,int phase,int low,int high){
     if(value<=low)return low;
@@ -57,6 +57,7 @@ struct Managed {
     cp::Box normal{};
     uint32_t flags=0;
     bool pending=false,positioned=false,resized=false,announced=false,painted=false;
+    bool closeRequested=false;
     Frame frame,shown;
     int offsetX=0,offsetY=0,density=1;
     uint32_t id()const{return uint32_t(window.key.id);}
@@ -64,7 +65,8 @@ struct Managed {
 struct Endpoint {
     int fd=-1;
     Status status=Status::Absent;
-    bool broken=false,running=false,failed=false;
+    bool broken=false,running=false,closedLast=false;
+    int exitCode=0;
     // Map order is monotonic. First buffers can arrive in a different order.
     uint32_t newest=0;
     std::set<uint32_t> mapped;
@@ -113,7 +115,7 @@ void blit(UI& ui,const Frame& f,Rect clip,int radius){
     for(int y=a.y;y<a.y+a.h;++y){
         auto row=f.data.get()+size_t((y-r.y)*f.height/r.h)*f.width;
         auto dest=ui.pixels.data()+size_t(y)*ui.W;
-        const int d=std::max(0,y-(clip.y+clip.h-rr-1));
+        const int d=std::max({0,y-(clip.y+clip.h-rr-1),clip.y+rr-y});
         int margin=d?rr-int(std::sqrt(rr*rr-d*d)):0;
         for(int x=std::max(a.x,clip.x+margin);x<std::min(a.x+a.w,clip.x+clip.w-margin);++x){
             auto rgb=row[columns.empty()?x-r.x:columns[x-a.x]];
@@ -134,9 +136,13 @@ void blit(UI& ui,const Frame& f,Rect clip,int radius){
 struct LinuxHost::Impl {
     std::array<Endpoint,GUI_COUNT> peers{};
     vector<Managed> items;
-    Key focused{},over{},suspended{};
+    Key focused{},over{},suspended{},copyOwner{};
+    int pendingCopy=0;
     int width=0,height=0,scale=100;
     bool placement=false;
+    Appearance applied,requested;
+    unsigned styleRequest=0,styleResponse=0;
+    bool styleSaved=false;
     Gesture held{};
     ~Impl(){for(auto& peer:peers)if(peer.fd>=0)close(peer.fd);}
     Managed* find(Key key){
@@ -159,17 +165,26 @@ struct LinuxHost::Impl {
         for(auto& m:items)if(m.slot==slot&&!m.window.popup)return true;
         return false;
     }
-    bool send(int slot,const gui_packet& p){
+    bool send(int slot,const gui_packet& p,const std::string& text={}){
         auto& peer=peers[slot];
         if(peer.fd<0||peer.broken)return false;
         ssize_t n;
-        do { n=::send(peer.fd,&p,sizeof p,MSG_NOSIGNAL|MSG_DONTWAIT); }while(n<0&&errno==EINTR);
-        if(n==sizeof p)return true;
+        iovec buffers[]={{const_cast<gui_packet*>(&p),sizeof p},
+                         {const_cast<char*>(text.data()),text.size()}};
+        msghdr msg{};
+        msg.msg_iov=buffers;msg.msg_iovlen=text.empty()?1:2;
+        do { n=::sendmsg(peer.fd,&msg,MSG_NOSIGNAL|MSG_DONTWAIT); }while(n<0&&errno==EINTR);
+        if(n==ssize_t(sizeof p+text.size()))return true;
         if(p.type!=GUI_MOTION||errno!=EAGAIN)peer.broken=true;
         return false;
     }
     void drop(Key k){
         placement=true;
+        if(copyOwner==k){
+            if(pendingCopy)canvas::input::clipboard().decline(pendingCopy);
+            pendingCopy=0;
+            copyOwner={};
+        }
         if(focused==k)focused={};
         if(suspended==k)suspended={};
         if(over==k)over={};
@@ -260,6 +275,7 @@ struct LinuxHost::Impl {
         placement|=w.minimized||action==Action::Minimize||action==Action::Maximize||action==Action::Restore;
         if(action==Action::Close){
             bool ok=send(m.slot,packet(GUI_CLOSE,m.id()));
+            if(ok)m.closeRequested=true;
             std::fprintf(stderr,"LINUX close app=%s view=%u requested=%d\n",code(w.app),m.id(),ok);
             return ok;
         }
@@ -299,14 +315,21 @@ struct LinuxHost::Impl {
         auto m=find(k);
         if(p.magic!=GUI_MAGIC||((fd>=0)!=(p.type==GUI_FRAME)))return false;
         switch(p.type){
+        case GUI_STYLE_SAVED:
+            if(slot!=GUI_TERMINAL||!p.id||(p.code!=0&&p.code!=1))return false;
+            if(p.id==styleRequest){
+                styleResponse=p.id;styleSaved=p.code==1;
+                if(styleSaved)applied=requested;
+            }
+            return true;
         case GUI_READY:
             if(p.code!=slot)return false;
             std::fprintf(stderr,"LINUX ready app=%s compositor=wlroots\n",code(app));
-            peer.status=Status::Idle;
+            if(peer.status!=Status::Starting)peer.status=Status::Idle;
             return true;
         case GUI_RUNNING:
             peer.status=Status::Starting;
-            peer.running=true;peer.failed=false;
+            peer.running=true;peer.closedLast=false;peer.exitCode=0;
             peer.deadline=Clock::now()+std::chrono::seconds(90);
             std::fprintf(stderr,"LINUX process app=%s backend=%s\n",code(app),p.code?"xwayland":"wayland");
             return true;
@@ -315,8 +338,8 @@ struct LinuxHost::Impl {
             return false;
         case GUI_EXIT:
             std::fprintf(stderr,"LINUX exit app=%s code=%d\n",code(app),p.code);
-            peer.running=false;peer.failed=p.code!=0;
-            peer.status=has(slot)?Status::Running:p.code?Status::Failed:Status::Idle;
+            peer.running=false;peer.exitCode=p.code;
+            peer.status=has(slot)?Status::Running:withoutWindows(false,p.code,peer.closedLast);
             peer.deadline={};
             return true;
         case GUI_MAP:
@@ -328,10 +351,17 @@ struct LinuxHost::Impl {
             if(!peer.mapped.erase(p.id))return false;
             if(m){
                 std::fprintf(stderr,"LINUX unmapped app=%s view=%u popup=%d\n",code(app),p.id,m->window.popup);
+                // GUI_EXIT may arrive before or after the last GUI_GONE.
+                if(!m->window.popup)peer.closedLast=m->closeRequested;
                 drop(k);
             }
             if(!has(slot)&&peer.status==Status::Running)
-                peer.status=peer.running?Status::Background:peer.failed?Status::Failed:Status::Idle;
+                peer.status=withoutWindows(peer.running,peer.exitCode,peer.closedLast);
+            return true;
+        case GUI_COPY_WAIT:
+            if(p.code<=0||p.code>GUI_EDIT_WAIT_MS||p.value<=0)return false;
+            if(m&&k==copyOwner&&p.value==pendingCopy)
+                canvas::input::clipboard().queued(p.value,std::chrono::milliseconds(p.code));
             return true;
         case GUI_MOVE:
         case GUI_RESIZE:
@@ -391,15 +421,20 @@ struct LinuxHost::Impl {
         bool changed=false;
         for(int i=0;i<32&&!peer.broken;++i){
             gui_packet p{};
-            iovec io{&p,sizeof p};
+            char text[GUI_TEXT_LIMIT];
+            iovec io[]={{&p,sizeof p},{text,sizeof text}};
             union {cmsghdr align;char bytes[CMSG_SPACE(sizeof(int)*2)];} control{};
             msghdr msg{};
-            msg.msg_iov=&io;msg.msg_iovlen=1;
+            msg.msg_iov=io;msg.msg_iovlen=2;
             msg.msg_control=control.bytes;msg.msg_controllen=sizeof control;
             auto n=recvmsg(peer.fd,&msg,MSG_CMSG_CLOEXEC|MSG_DONTWAIT);
             if(n<0&&(errno==EAGAIN||errno==EINTR))break;
             int fd=-1;
-            bool valid=n==sizeof p&&!(msg.msg_flags&(MSG_CTRUNC|MSG_TRUNC));
+            bool copy=p.type==GUI_SELECTION;
+            bool valid=n>=ssize_t(sizeof p)&&!(msg.msg_flags&(MSG_CTRUNC|MSG_TRUNC));
+            if(copy)valid=valid&&p.magic==GUI_MAGIC&&p.value>0&&p.code>0&&
+                p.code<=GUI_TEXT_LIMIT&&n==ssize_t(sizeof p)+p.code;
+            else valid=valid&&n==sizeof p;
             if(n>0)for(auto c=CMSG_FIRSTHDR(&msg);c;c=CMSG_NXTHDR(&msg,c)){
                 if(c->cmsg_type!=SCM_RIGHTS||c->cmsg_level!=SOL_SOCKET||c->cmsg_len<CMSG_LEN(sizeof(int))){
                     valid=false;continue;
@@ -412,7 +447,12 @@ struct LinuxHost::Impl {
                     else{close(handle);valid=false;}
                 }
             }
-            if(!valid||!receive(ui,slot,p,fd))peer.broken=true;
+            if(copy&&valid&&fd<0){
+                if(p.value==pendingCopy&&identity(slot,p.id)==copyOwner&&find(copyOwner)){
+                    pendingCopy=0;
+                    canvas::input::clipboard().deliver(p.value,std::string(text,p.code));
+                }
+            }else if(copy||!valid||!receive(ui,slot,p,fd))peer.broken=true;
             if(fd>=0)close(fd);
             changed=true;
         }
@@ -481,10 +521,13 @@ void LinuxHost::start(UI& ui){
     unsetenv("AIOS_LINUX");
     state=std::make_unique<Impl>();
     ui.windows.external=this;
+    ui.linuxHost=this;
     state->width=ui.W;
     state->height=ui.H-px(ui,workspace::top);
     state->scale=std::clamp(int(std::lround(100.*ui.unit/8)),100,300);
-    for(int i=0;i<GUI_COUNT;++i){
+    const bool desktop=getenv("AIOS_APP_DESKTOP")!=nullptr;
+    const int limit=getenv("AIOS_APP_LIBRARY")?GUI_COUNT:GUI_USER;
+    for(int i=desktop?GUI_TERMINAL:0;i<limit;++i){
         int fd=GUI_FIRST+i,type=0;
         socklen_t size=sizeof type;
         if(!getsockopt(fd,SOL_SOCKET,SO_TYPE,&type,&size)&&type==SOCK_SEQPACKET){
@@ -533,6 +576,7 @@ void LinuxHost::collect(vector<Window>& stack,std::array<Status,unsigned(App::Co
     for(auto& m:state->items)stack.push_back(m.window);
 }
 bool LinuxHost::launch(App app){
+    if(!state)return false;
     for(int i=0;i<GUI_COUNT;++i)if(catalog[i]==app){
         auto& peer=state->peers[i];
         auto p=packet(GUI_LAUNCH);
@@ -544,6 +588,15 @@ bool LinuxHost::launch(App app){
         return true;
     }
     return false;
+}
+bool LinuxHost::withdrawn(Key key)const{
+    // The target was a presented window at submission. Only GUI_GONE erases
+    // its mapping. A transport failure also drops pixels but cannot confirm.
+    const auto slot=key.id>>32;
+    const auto id=uint32_t(key.id);
+    if(!state||slot>=GUI_COUNT||!id||identity(int(slot),id)!=key)return false;
+    const auto& peer=state->peers[slot];
+    return peer.fd>=0&&!peer.broken&&id<=peer.newest&&!peer.mapped.count(id);
 }
 bool LinuxHost::manage(UI& ui,Key key,Action action){
     if(auto m=state->find(key))return state->action(ui,*m,action);
@@ -576,27 +629,51 @@ void LinuxHost::paint(UI& ui,Key key){
         return;
     }
     const int radius=px(ui,2),size=px(ui,header);
-    Rect close{r.x+r.w-size-1,r.y+1,size-1,size-2};
-    Rect hide{close.x-size,r.y+1,size-1,size-2};
+    // Keep all client pixels and coordinates intact. On a floating window
+    // the host controls live on a short tab, not another title bar.
+    const int width=w.maximized?r.w:std::min(r.w,px(ui,12+(w.fixedSize?2:3)*buttonWidth));
+    const Rect bar{r.x+(r.w-width)/2,r.y,width,size};
+    const int rise=w.maximized?0:size-1;
+    const Rect frame{r.x,r.y+rise,r.w,r.h-rise};
+    const int target=px(ui,buttonWidth);
+    Rect close{bar.x+bar.w-target-1,bar.y+1,target-1,size-2};
+    Rect hide{close.x-target,bar.y+1,target-1,size-2};
     Rect fit{},grip{};
     if(!w.fixedSize){
-        fit={hide.x-size,r.y+1,size-1,size-2};
+        fit={hide.x-target,bar.y+1,target-1,size-2};
         if(!w.maximized)grip={r.x+r.w-px(ui,3),r.y+r.h-px(ui,3),px(ui,3),px(ui,3)};
     }
     native::FramePainter<UI> painter(ui);
-    painter.window(r,f.body,ui.windows.pendingFocus()==key,[&]{blit(ui,f,r,radius);},false);
-    painter.caption(r,f.body,fit.w?fit:hide,w.title,"",false,[&](int){
-        return m->flags&GUI_X11?"Xwayland":"Wayland";
-    },false);
-    const int side=px(ui,3);
-    drawAppIcon(ui,w.app,{r.x+px(ui,3)-side/2,r.y+size/2-side/2,side,side});
-    painter.controls(r,fit,hide,close,grip,w.maximized);
+    const bool active=ui.windows.pendingFocus()==key;
+    const int corner=px(ui,1.45);
+    const Rect cap{bar.x,bar.y,bar.w,bar.h+corner};
+    if(!w.maximized)painter.framePanel(cap,active,corner,corner-1);
+    painter.window(frame,f.body,active,[&]{blit(ui,f,frame,radius);},false);
+    const int side=px(ui,2.1);
+    drawAppIcon(ui,w.app,{bar.x+px(ui,1.15),bar.y+(size-side)/2,side,side});
+    const int end=(fit.w?fit:hide).x;
+    const int x=w.maximized?r.cx():(bar.x+px(ui,3.7)+end)/2;
+    const int h=std::max(2,px(ui,.4)),half=px(ui,w.maximized?3.6:2.6);
+    ui.box({x-half,bar.y+(size-h)/2,2*half,h},ui.darkChrome?0x6982a1:0xb5c4da,h/2);
+    // On entry reveal the familiar symbols without moving the buttons.
+    if(w.maximized||bar.contains(ui.mx,ui.my))painter.controls(r,fit,hide,close,grip,w.maximized);
+    else{
+        auto dot=[&](Rect button,RGB tint){
+            if(!button.w)return;
+            const int d=px(ui,1.47);
+            ui.box({button.cx()-d/2,button.cy()-d/2,d,d},tint,d/2);
+        };
+        dot(fit,0x35b586);
+        dot(hide,0xe7ab38);
+        dot(close,0xf16c68);
+        painter.controls(r,{},{},{},grip);
+    }
     auto hit=[&](Rect area,const char* name){
-        if(area.w)ui.hits.push_back({area,name,0,0,0,0,r,radius});
+        if(area.w)ui.hits.push_back({area,name,0,0,0,0,w.maximized?r:cap,w.maximized?radius:corner});
     };
-    hit({r.x,r.y,r.w,size},"linux/drag");
-    hit(f.body,"linux/content");
-    hit(grip,"linux/resize");
+    hit(bar,"linux/drag");
+    ui.hits.push_back({f.body,"linux/content",0,0,0,0,frame,radius});
+    if(grip.w)ui.hits.push_back({grip,"linux/resize",0,0,0,0,frame,radius});
     hit(fit,"linux/maximize");
     hit(hide,"linux/hide");
     hit(close,"linux/close");
@@ -622,6 +699,72 @@ void LinuxHost::presented(bool ok){
     }
 }
 
+std::string LinuxHost::inputFocus() const {
+    if(!state||!state->focused)return {};
+    auto m=state->find(state->focused);
+    return m&&m->shown.data?state->focused.token():std::string{};
+}
+
+bool LinuxHost::terminalFocused()const{
+    if(!state)return false;
+    auto m=state->find(state->focused);
+    return m&&m->shown.data&&m->slot==GUI_TERMINAL;
+}
+bool LinuxHost::terminalReady()const{
+    return state&&fd(GUI_TERMINAL)>=0&&!state->peers[GUI_TERMINAL].broken&&
+        state->peers[GUI_TERMINAL].status!=Status::Absent;
+}
+LinuxHost::Appearance LinuxHost::terminalStyle()const{
+    return state?state->applied:Appearance{};
+}
+unsigned LinuxHost::appearance(Appearance style){
+    if(!terminalReady()||style.theme<0||style.theme>3||style.points<10||style.points>28||
+       style.cursor<0||style.cursor>2)return 0;
+    auto p=packet(GUI_TERMINAL_STYLE);
+    p.code=style.theme;p.value=style.points;p.x=style.cursor;
+    if(!++state->styleRequest)++state->styleRequest;
+    state->requested=style;p.serial=state->styleRequest;
+    return state->send(GUI_TERMINAL,p)?p.serial:0;
+}
+int LinuxHost::styleReceipt(unsigned id)const{
+    if(!id||!terminalReady()||id!=state->styleRequest)return -1;
+    if(state->styleResponse!=id)return 0;
+    return state->styleSaved?1:-1;
+}
+bool LinuxHost::installed(unsigned slot,const std::string& label){
+    if(!state||slot>=installedLabels.size()||label.empty()||label.size()>64)return false;
+    auto& peer=state->peers[GUI_USER+slot];
+    if(peer.fd<0||peer.broken||peer.status!=Status::Absent)return false;
+    installedLabels[slot]=label;
+    peer.status=Status::Idle;
+    return true;
+}
+bool LinuxHost::transfer(const canvas::native::Input& e){
+    using Event=canvas::native::Input;
+    if(!state||!e.transfer())return false;
+    auto& s=*state;
+    auto m=s.find(s.focused);
+    if(!m||!m->shown.data||m->window.minimized)return false;
+    auto p=packet(e.type==Event::Text?GUI_TEXT:e.type==Event::Paste?GUI_PASTE:
+                  e.type==Event::Copy?GUI_COPY:GUI_CUT,m->id());
+    if(e.selection()){
+        if(e.value<=0)return false;
+        p.value=e.value;
+    }else{
+        if(!canvas::input::cleanText(e.text)||e.text.size()>GUI_TEXT_LIMIT)return false;
+        p.code=int(e.text.size());
+    }
+    if(!s.send(m->slot,p,e.text)){
+        if(e.selection())canvas::input::clipboard().decline(e.value);
+        return false;
+    }
+    if(e.selection()){
+        s.pendingCopy=e.value;
+        s.copyOwner=s.focused;
+    }
+    return true;
+}
+
 bool LinuxHost::input(UI& ui,const Input& e,bool& redraw){
     if(!state||ui.panel!=demo::Panel::None||ui.typing||ui.reading)return false;
     auto& s=*state;
@@ -635,6 +778,8 @@ bool LinuxHost::input(UI& ui,const Input& e,bool& redraw){
         if(e.type!=Input::KeyRepeat){
             auto p=packet(GUI_KEY,m->id());
             p.code=e.value;p.value=e.type==Input::Key;
+            if(e.mods&canvas::input::capsMask)p.flags|=GUI_CAPS;
+            if(e.mods&canvas::input::numMask)p.flags|=GUI_NUM;
             s.send(m->slot,p);
         }
         redraw=false;
@@ -684,6 +829,7 @@ bool LinuxHost::input(UI& ui,const Input& e,bool& redraw){
         if(down){ui.windows.raise(child->window.key);s.focus(child->window.key);}
         return true;
     }
+    const bool entered=s.over!=hit.window;
     if(hit.action=="linux/content")s.over=hit.window;
     if(down||e.type==Input::Wheel){
         Key root=m->window.key;
@@ -702,7 +848,9 @@ bool LinuxHost::input(UI& ui,const Input& e,bool& redraw){
     }else if(hit.action=="linux/content"){
         if(move){
             s.pointer(*m,GUI_MOTION,e.x,e.y);
-            if(ui.hostCursor)redraw=false;
+            // Clear the hover symbols once when leaving the grab tab. Moves
+            // within the application continue to avoid a full redraw.
+            if(ui.hostCursor&&!entered)redraw=false;
         }else if(e.type==Input::Wheel)s.pointer(*m,GUI_SCROLL,e.x,e.y,0,e.value);
     }
     return true;

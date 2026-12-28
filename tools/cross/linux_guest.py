@@ -18,12 +18,12 @@ def directory(arch):
     return BUILD / arch / "linux"
 
 
-def bridge_args(arch):
+def bridge_args(arch, *, portable=False):
     usr = linux_disk.sysroot(arch) / "usr"
     target = f"{arch}-linux-gnu"
     inc = usr / "include"
     lib = usr / "lib" / target
-    out = directory(arch)
+    out = BUILD / arch / "portable" if portable else directory(arch)
     args = [ZIG, "cc", "-target", target + ".2.39", "-std=gnu11", "-O2", "-s", "-fPIE", "-pie",
             "-Wall", "-Wextra", "-Werror=implicit-function-declaration", "-DWLR_USE_UNSTABLE",
             "-D_GNU_SOURCE", "-Isrc", "-I", out, "-isystem", inc / "wlroots-0.20",
@@ -34,27 +34,53 @@ def bridge_args(arch):
     return args
 
 
-def compile_linux(arch):
+def client_args(arch, name):
+    usr = linux_disk.sysroot(arch) / "usr"
+    target = f"{arch}-linux-gnu"
+    inc = usr / "include"
+    lib = usr / "lib" / target
+    link = ["-Wl,--allow-shlib-undefined", "-L", lib]
+    common = ["-target", target + ".2.39", "-O2", "-s", "-fPIE", "-pie",
+              "-Wall", "-Wextra", "-D_GNU_SOURCE", "-Isrc", "-idirafter", inc, "-idirafter", inc / target]
+    if name == "aios-apps":
+        return [ZIG, "c++", *common, "-std=c++17", "-fno-rtti", "-fno-exceptions",
+                "linuxgui/installer.cpp", *link, lib / "libarchive.so.13"]
+    headers = ("gtk-3.0", "glib-2.0", "atk-1.0", "pango-1.0", "cairo", "gdk-pixbuf-2.0",
+               "harfbuzz", "vte-2.91", "freetype2")
+    libs = ("libvte-2.91.so.0", "libgtk-3.so.0", "libgdk-3.so.0", "libgio-2.0.so.0",
+            "libgobject-2.0.so.0", "libglib-2.0.so.0", "libpango-1.0.so.0")
+    return [ZIG, "cc", *common, "-std=gnu11", "-Werror=implicit-function-declaration",
+            *[v for h in headers for v in ("-isystem", inc / h)],
+            "-isystem", lib / "glib-2.0/include", "linuxgui/terminal.c", *link,
+            *(lib / so for so in libs)]
+
+
+def compile_linux(arch, *, portable=False):
     env, cxx, _ = toolchain(arch)
-    out = directory(arch)
-    args = bridge_args(arch)
+    out = BUILD / arch / "portable" if portable else directory(arch)
+    args = bridge_args(arch, portable=portable)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         for name, command in (("linux-launch", [*cxx, "-s", "-Wall", "-Wextra", "linuxgui/launch.cpp"]),
-                              ("aios-wayland", args)):
+                              ("aios-wayland", args), ("aios-terminal", client_args(arch, "aios-terminal")),
+                              ("aios-apps", client_args(arch, "aios-apps"))):
             staged = Path(tmp) / name
             subprocess.run([*command, "-o", staged], env=env, check=True)
             if name == "linux-launch":
                 verify_elf(arch, staged.read_bytes())
             else:
-                needed = verify_dynamic(arch, staged.read_bytes(), "libwlroots-0.20.so")
-                print("WAYLAND", arch, *needed, flush=True)
+                require = {"aios-wayland": "libwlroots-0.20.so", "aios-terminal": "libvte-2.91.so",
+                           "aios-apps": "libarchive.so"}[name]
+                needed = verify_dynamic(arch, staged.read_bytes(), require)
+                print(name, arch, *needed, flush=True)
             staged.replace(out / name)
 
 
-def overlay(arch, root):
-    folder = directory(arch)
+def overlay(arch, root, *, volume_id=None):
+    folder = BUILD / arch / "portable" if volume_id else directory(arch)
     extra = image.Archive()
-    for name in ("linux-launch", "aios-wayland"):
+    if volume_id:
+        extra.add("etc/aios-portable", volume_id + "\n", 0o100400)
+    for name in ("linux-launch", "aios-wayland", "aios-terminal", "aios-apps"):
         extra.add("usr/bin/" + name, (folder / name).read_bytes(), 0o100755)
     init = Path("board/virt/overlay/etc/inittab").read_text(encoding="utf-8")
     stop = "::shutdown:/bin/sh /etc/aios-data stop"
@@ -78,11 +104,11 @@ def overlay(arch, root):
 def artifacts(arch):
     root = vm.verify(arch, orbit=True)
     folder = directory(arch)
-    initrd, volume = folder / "initrd.gz", folder / "linux.img"
-    if not all(entry.is_file() for entry in (initrd, volume, folder / "initrd.sha256", folder / "linux.sha256")):
+    initrd, volume = folder / "initrd.gz", folder / linux_disk.VOLUME
+    if not all(entry.is_file() for entry in (initrd, volume, folder / "initrd.sha256", folder / linux_disk.STAMP)):
         raise RuntimeError(f"Run AIOS.cmd linux-build {arch} first")
     if ((folder / "initrd.sha256").read_text().split() != [root.name, linux_disk.digest(initrd)]
-            or (folder / "linux.sha256").read_text().split()[1:2] != [linux_disk.digest(volume)]):
+            or (folder / linux_disk.STAMP).read_text().split()[1:2] != [linux_disk.digest(volume)]):
         raise RuntimeError(f"Stale Linux guest. Run AIOS.cmd linux-build {arch}")
     return root, initrd, volume
 
@@ -126,6 +152,44 @@ def attach_online(args, volume, profile):
     args[name] = args[name].replace("Orbit WA", "Linux apps (online)")
 
 
+def attach_apps(args, desktop=None):
+    """One private NIC per active namespace. No sharing with Orbit or WeChat."""
+    flags = args[-1].split() if len(args) >= 2 and args[-2] == "-append" else []
+    netdevs = [v for k, v in zip(args, args[1:]) if k == "-netdev"]
+    expected = ["user,id=nat,ipv6=off"]
+    if desktop is None:
+        expected += ["user,id=wxnet,ipv6=off,net=10.73.0.0/24,host=10.73.0.2,dns=10.73.0.3"]
+    if (netdevs != expected or any(opt in args for opt in ("-nic", "-net"))
+            or [f for f in flags if f.startswith("aios.orbit=")] != ["aios.orbit=WA"]
+            or [f for f in flags if f.startswith("aios.wechat=")] != ([] if desktop else ["aios.wechat=online"])
+            or [f for f in flags if f.startswith("aios.net=")] != ["aios.net=1"]
+            or any(f.startswith(("aios.apps=", "aios.files=")) for f in flags)):
+        raise ValueError("Application networking requires an unmodified WA or Linux online profile")
+    if desktop is not None:
+        volume = str(desktop.resolve()).replace(",", ",,")
+        args[-2:-2] = ["-drive", "if=none,id=linux,format=raw,readonly=on,file=" + volume,
+                       "-device", "virtio-blk-pci,drive=linux"]
+    for slot in range(2, 9):
+        args[-2:-2] = ["-netdev", f"user,id=client{slot},ipv6=off,net=10.73.0.0/24,host=10.73.0.2,dns=10.73.0.3",
+                       "-device", f"virtio-net-pci,netdev=client{slot},mac=52:54:00:77:58:{slot:02x},romfile="]
+    args[-1] += " aios.apps=" + ("desktop" if desktop else "online")
+
+
+def reuse(arch, root, args):
+    if not (directory(arch) / linux_disk.STAMP).is_file():
+        return False
+    try:
+        expected, initrd, volume = artifacts(arch)
+        if expected != root:
+            raise RuntimeError("Orbit revision changed during startup")
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"Linux runtime unavailable ({exc}). Run AIOS.cmd linux-build {arch} to refresh.")
+        return False
+    attach_apps(args, volume)
+    args[args.index("-initrd") + 1] = initrd
+    return True
+
+
 def add_options(parser):
     parser.add_argument("--online", action="store_true",
                         help="Use a separate WA desktop, WeChat network and persistent WeChat home")
@@ -152,16 +216,20 @@ def run(arch, size, *, online=False, no_deepseek=False, tcg=False):
     args[args.index("-initrd") + 1] = initrd
     if online:
         attach_online(args, volume, profile)
-        print(f"Online Orbit and WeChat. WeChat home: {profile} ({wechat_profile.GIB} GiB sparse).")
+        attach_apps(args)
+        print(f"Online Orbit, WeChat, Terminal and installed apps. WeChat home: {profile} ({wechat_profile.GIB} GiB sparse).")
         print("DeepSeek: " + ("configured" if enabled else "off for this boot"))
     else:
         attach(args, volume)
-        print("Offline AIOS Linux lab. Application homes are temporary.")
+        print("Offline Linux. WeChat uses a temporary home. Terminal persists with a paired writable Files volume.")
     machine = args[args.index("-machine")+1]
-    print(f"F7 opens the Dock. {cpus} vCPU, {memory} MiB, {vm.size_text(size)}, {machine}", flush=True)
-    if enabled:
-        return deepseek.start(vm.PROJECT, args)
-    return subprocess.run(args).returncode
+    print(f"F7 opens the Dock. Ctrl+Alt+T opens Terminal. {cpus} vCPU, {memory} MiB, {vm.size_text(size)}, {machine}", flush=True)
+    import file_disk
+    # Attach last. The web, Linux app and WeChat volumes keep their device order.
+    with file_disk.attached(args, disk, arch, prefix):
+        if enabled:
+            return deepseek.start(vm.PROJECT, args)
+        return subprocess.run(args, env=vm.guest_environment(args)).returncode
 
 
 def build(arch):

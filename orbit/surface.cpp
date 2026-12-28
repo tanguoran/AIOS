@@ -1,6 +1,7 @@
 // Local App Surface transport. Only the two trusted UI processes receive frame
 // descriptors. The WebKit content process has no access to this protocol.
 #include "surface.hpp"
+#include "input_text.hpp"
 #include "site.hpp"
 #include <algorithm>
 #include <array>
@@ -25,13 +26,13 @@ using Clock = std::chrono::steady_clock;
 // The sealed memfd extent is virtual. ftruncate and mmap leave unwritten
 // pages sparse, so each slot consumes RAM only for the submitted rectangle.
 constexpr size_t slotSize = size_t(surfaceMaxWidth) * surfaceMaxHeight * sizeof(uint32_t);
-constexpr uint32_t protocol = 0x53460001;
+constexpr uint32_t protocol = 0x53460002;
 constexpr uint32_t xrgb = 0x34325258; // DRM_FORMAT_XRGB8888, native little-endian.
 constexpr unsigned maxPending = 64;
 constexpr unsigned maxBatch = 24;
 enum Kind : uint32_t {
     Hello = 1, Configure, Ready, Frame, Release, Presented, Event, Visibility,
-    CloseRequest, Data
+    CloseRequest, Data, Selection
 };
 
 // Both ends are native processes from the same image. No pointer-bearing fields.
@@ -206,7 +207,7 @@ struct Transport {
         if (n < 0) return (errno == EWOULDBLOCK || errno == EAGAIN) ? 0 : -1;
         if (!rights.extract(msg) || n < ssize_t(prefix) || p.version != protocol ||
             p.size > surfaceMaxMessage || size_t(n) != prefix + p.size ||
-            (p.kind != Data && p.size && (p.kind != Frame || p.size > 253)) ||
+            (p.kind != Data && p.kind != Event && p.kind != Selection && p.size && (p.kind != Frame || p.size > 253)) ||
             !p.epoch || p.format != xrgb ||
             (epoch && epoch != p.epoch) || p.sequence != rx + 1 || p.reserved) return -1;
         ++rx;
@@ -234,6 +235,10 @@ struct Transport {
 };
 } // namespace
 
+// The download lane uses the same root-owned pid records and live peer
+// verification as the frame transport, including in standalone C/W mode.
+bool runtimePeer(int fd,int uid){return authenticate(fd,uid);}
+
 struct Server::State {
     Transport link;
     int listener = -1, peerUid = -1;
@@ -241,6 +246,7 @@ struct Server::State {
     std::string path;
     struct stat bound{};
     int w = 0, h = 0, shotW = 0, shotH = 0;
+    int pendingCopy = 0;
     uint64_t config = 0, ready = 0, shot = 0, lastFrame = 0, shown = 0, firstFrame = 0;
     uint64_t tickets[2] = {};
     SurfacePixels snapshot;
@@ -256,6 +262,7 @@ struct Server::State {
 
     bool offer() {
         if (!link.epoch || !w || !h) return true;
+        pendingCopy = 0;
         Packet p(Configure);
         p.config = ++config;
         firstFrame = 0;
@@ -280,6 +287,15 @@ struct Server::State {
         }
         if (p.kind == Data) return link.data(p);
         if (p.config > config || !p.config) return false;
+        if (p.kind == Selection) {
+            if (!p.size || p.value <= 0) return false;
+            // Late replies are harmless, even if a client was reconfigured.
+            if (p.value == pendingCopy && p.config == config) {
+                pendingCopy = 0;
+                canvas::input::clipboard().deliver(p.value,std::string(p.bytes,p.size));
+            }
+            return true;
+        }
         if (p.kind == Ready) {
             if (p.config <= ready || !validSurfaceSize(p.w, p.h)) return false;
             if (p.config == config && (p.w != w || p.h != h)) return false;
@@ -364,6 +380,7 @@ canvas::SurfaceFrame Server::snapshot() const {
 void Server::disconnect() {
     auto& s = *state;
     s.link.reset();
+    s.pendingCopy = 0;
     s.config = s.ready = s.shot = s.lastFrame = s.shown = s.firstFrame = 0;
     s.shotW = s.shotH = 0;
     s.opened = false;
@@ -424,6 +441,15 @@ bool Server::input(const Input& in) {
     p.y = in.y;
     p.value = in.value;
     p.mods = in.mods;
+    if (in.carriesText()) {
+        if (!canvas::input::cleanText(in.text) || in.text.size()>sizeof(p.bytes)) return false;
+        p.size=uint32_t(in.text.size());
+        std::memcpy(p.bytes,in.text.data(),p.size);
+    }
+    if (in.selection()) {
+        if (in.value<=0) return false;
+        s.pendingCopy=in.value;
+    }
     if (s.link.write(p)) return true;
     if (in.type != Input::Move || (errno != EAGAIN && errno != EWOULDBLOCK)) disconnect();
     return false;
@@ -536,9 +562,14 @@ struct Client::State {
             closing = true;
             return true;
         case Event: {
-            if (p.type < Input::Move || p.type > Input::Cancel || p.config != config ||
-                p.frame != shown || (p.mods & ~15)) return false;
+            if (p.type < Input::Move || p.type > Input::Cut || p.config != config ||
+                p.frame != shown || (p.mods & ~63)) return false;
             Input event{Input::Type(p.type), p.x, p.y, p.value, p.mods};
+            if (event.carriesText() != (p.size>0) || (event.selection()&&p.value<=0)) return false;
+            if (p.size) {
+                event.text.assign(p.bytes,p.size);
+                if (!canvas::input::cleanText(event.text)) return false;
+            }
             if (!events.empty() && event.type == Input::Move && events.back().type == Input::Move) {
                 events.back() = event;
                 return true;
@@ -597,6 +628,14 @@ bool Client::input(Input& ev) {
     ev = state->events.front();
     state->events.pop_front();
     return true;
+}
+bool Client::selection(int request,const std::string& text) {
+    if (!connected()||!state->config||request<=0||!canvas::input::cleanText(text))return false;
+    Packet p(Selection);
+    p.config=state->config;p.value=request;
+    p.size=uint32_t(text.size());
+    std::memcpy(p.bytes,text.data(),p.size);
+    return state->link.write(p);
 }
 bool Client::send(const std::string& text) { return state->link.sendData(text); }
 bool Client::receive(std::string& text) { return state->link.pop(text); }

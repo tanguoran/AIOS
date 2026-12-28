@@ -14,6 +14,7 @@ struct Session {
     bool dirty=true,documentReady=false;
     std::function<bool(unsigned,const std::string&)> authorize;
     bool online=false;
+    bool opening=false; // true only during an agent-authorized navigation
     bool start(bool publicWeb=false);
     void clear();
     // The first state notification follows WebKit initialization. There

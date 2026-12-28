@@ -102,6 +102,7 @@ public:
     bool visible() const;
     bool closing() const;
     bool input(Input&);
+    bool selection(int request,const std::string& text);
     // Submit packed XRGB8888. Keep the newest revision pending if both slots
     // are in use. Try again after processing Release via poll().
     bool submit(const uint32_t* pixels, int width, int height, const std::string& label={});

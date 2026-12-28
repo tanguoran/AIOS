@@ -4,14 +4,20 @@
 #include "board_motion.hpp"
 #include "canvas_core.hpp"
 #include "desktop_canvas.hpp"
+#include "folder_cards.hpp"
+#include "file_open.hpp"
 #include "dock_input.hpp"
 #include "personal_client.hpp"
 #include "canvas_questions.hpp"
 #include "display.hpp"
+#include "native_event.hpp"
 #include "conversation.hpp"
 #include "key_port.hpp"
+#include "local_key.hpp"
+#include <sys/resource.h>
 #ifdef AIOS_ORBIT
 #include "host.hpp"
+#include "downloads.hpp"
 #include "linux_host.hpp"
 #endif
 #ifdef AIOS_WEB_CARDS
@@ -39,14 +45,40 @@ class Session {
     Workbench& s;
     canvas::CoreClient core;
     canvas::desktop::Native desktop;
+    folder::Controller folders{ui};
+    opening::Manager file{ui};
+#ifdef AIOS_ORBIT
+    downloads::Manager downloads{ui,folders};
+#endif
     canvas::wm::DockInput shelf;
-    void dockAction(const string&);
+    void dockAction(const string&,canvas::wm::App app=canvas::wm::App::None);
     bool systemInput(const Input&,bool&);
+    using TextEvent=canvas::native::Input;
+    canvas::input::Dictionary dictionary;
+    canvas::input::Keyboard keys;
+    string composing,press,selecting,repeatOwner;
+    int repeatKey=-1;
+    std::vector<canvas::wm::Key> switchOrder;
+    size_t switchIndex=0;
+    bool hasCapture()const;
+    string inputFocus()const;
+    canvas::input::Editor* localEditor();
+    void edited();
+    void transfer(const TextEvent&);
+    bool textInput(Input&,bool&);
+    void cycleWindow(bool backwards);
     aios::PersonalClient personal;
     ai::Conversation& chat;
+    ai::LocalKey& localKey;
+    string keyPress;
+    bool keyDiscarded=false;
+    void openKey();
+    void endKey(const char* notice);
+    bool keyTick();
+    void keyInput(const Input&);
     Hit held{};
     using Clock=std::chrono::steady_clock;
-    Clock::time_point retryAt{},refreshPreferences{};
+    Clock::time_point retryAt{},refreshPreferences{},keyDeadline{};
     uint64_t heldPreferences=0;
     int64_t heldPrefsRev=0;
     std::vector<Hit> spareHits;
@@ -65,14 +97,26 @@ class Session {
     void cancelGesture();
     void paint(canvas::Display&);
 public:
-    Session(UI& u,ai::Conversation& chat):ui(u),s(ui.model),chat(chat){}
+    Session(UI& u,ai::Conversation& chat,ai::LocalKey& key):ui(u),s(ui.model),chat(chat),localKey(key){}
     void run(canvas::Display&,Questions&,ai::KeyPort&);
 };
-void Session::dockAction(const string& id){
+void Session::dockAction(const string& id,canvas::wm::App selected){
     using namespace canvas::wm;
     Dock::Button b;
     Action operation=Action::Activate;
-    if(!shelf.resolve(ui,id,b,operation))return;
+    if(selected!=App::None){
+        // A keyboard shortcut and an installer button both activate the top
+        // window if one exists. Never launch a duplicate background process.
+        b.app=selected;
+        for(auto& w:ui.windows.written)if(w.app==b.app&&!w.popup)b.target=w.key;
+        ui.dock.fold();
+    }else if(id=="keyboard/switch"){
+        if(switchIndex>=switchOrder.size())return;
+        b.target=switchOrder[switchIndex];
+        auto w=ui.windows.get(b.target);
+        if(!w)return;
+        b.app=w->app;
+    }else if(!shelf.resolve(ui,id,b,operation))return;
     const auto k=b.target;
     auto* win=ui.windows.get(k);
     auto* external=ui.windows.external;
@@ -84,7 +128,8 @@ void Session::dockAction(const string& id){
 #ifdef AIOS_WEB_CARDS
     if(k.kind!=Kind::Web)cards.cancel();
 #endif
-    if(b.id=="library"||b.id=="inbox"||b.id=="preferences"){
+    folders.blur();
+    if(b.id=="library"||b.id=="inbox"||b.id=="preferences"||b.id=="folders"){
         dispatch(b.id);
         return;
     }
@@ -96,7 +141,7 @@ void Session::dockAction(const string& id){
         if(k.kind==Kind::Orbit){
             const string action=operation==Action::Close?"close":operation==Action::Minimize?"minimize":
                 operation==Action::Maximize?"maximize":"restore";
-            if(operation==Action::Activate&&!win->minimized&&!win->compact){
+            if(operation==Action::Activate&&!win->minimized&&(!win->compact||id=="keyboard/switch")){
                 app.activate();
                 accepted=true;
             }else accepted=app.manageWindow(ui,action)=="committed";
@@ -109,6 +154,8 @@ void Session::dockAction(const string& id){
             auto n=s.view.get(k.id);
             if(n&&n->generation==k.generation&&n->visible){chat.point(k.id);accepted=true;}
         }
+        if(k.kind==Kind::Folder)accepted=folders.activate(k);
+        if(k.kind==Kind::Launcher)accepted=ui.dock.showing();
         if(k.kind==Kind::Settings)accepted=ui.prefs.visible()&&k.generation==ui.prefs.generation;
         if(accepted&&operation!=Action::Minimize&&operation!=Action::Close&&k.kind!=Kind::Linux)ui.windows.raise(k);
     }
@@ -120,6 +167,14 @@ void Session::dockAction(const string& id){
 bool Session::systemInput(const Input& e,bool& redraw){
     using namespace canvas::wm;
     (void)redraw;
+    if(file.input(e,redraw)){
+        const auto slot=file.takeLaunch();
+        if(slot < ::apps::capacity){
+            dockAction("installer/open",canvas::wm::apps[GUI_USER+1+slot]);
+            if(!s.notice.empty())noticeUntil=std::time(nullptr)+3;
+        }
+        return true;
+    }
     bool heldElsewhere=!held.action.empty();
 #ifdef AIOS_ORBIT
     if(e.type==Input::Cancel){shelf.cancel();ui.dock.fold();linuxApps.blur();return false;}
@@ -128,15 +183,48 @@ bool Session::systemInput(const Input& e,bool& redraw){
 #ifdef AIOS_WEB_CARDS
     heldElsewhere|=cards.captured();
 #endif
+#ifdef AIOS_ORBIT
+    const bool inDownloads=ui.panel==Panel::Downloads;
+    if(!heldElsewhere&&!shelf.captured()&&!folders.captured()&&!linuxApps.captured()&&downloads.input(e)){
+        if(!inDownloads&&ui.panel==Panel::Downloads){
+            app.cancel();linuxApps.blur();folders.blur();
+#ifdef AIOS_WEB_CARDS
+            cards.cancel();
+#endif
+        }
+        return true;
+    }
+#endif
     string command;
-    if(!heldElsewhere&&
+    if(!heldElsewhere&&!folders.captured()&&
 #ifdef AIOS_ORBIT
        !linuxApps.captured()&&
 #endif
        shelf.input(ui,e,command)){
+        if(e.type==Input::Down||e.type==Input::RightDown||(e.type==Input::Key&&e.value==KEY_F7))folders.blur();
         if(!command.empty())dockAction(command);
         if(!s.notice.empty())noticeUntil=std::time(nullptr)+3;
         return true;
+    }
+    if(!heldElsewhere&&ui.cloud
+#ifdef AIOS_ORBIT
+       &&!linuxApps.captured()
+#endif
+       ){
+        if(folders.pointer(e,redraw)){
+            if(e.type==Input::Down||e.type==Input::RightDown){
+                if(ui.windows.external)ui.windows.external->blur();
+#ifdef AIOS_ORBIT
+                app.cancel();
+#endif
+#ifdef AIOS_WEB_CARDS
+                cards.cancel();
+#endif
+                chat.point(0);
+            }
+            return true;
+        }
+        if(folders.key(e,redraw))return true;
     }
 #ifdef AIOS_ORBIT
     // The same reserved keys have the same owner over every client.
@@ -208,11 +296,11 @@ void Session::confirm() {
 void Session::submit(const string& text) {
     if(!ui.enabled){
         chat.discardPermission();
-        s.notice="模型未连接，请先连接模型";
+        s.notice=ui.credential.available?"请到设置 F6 解锁 DeepSeek API Key":"模型未连接，请先连接模型";
         return;
     }
     ui.typing=false;
-    ui.draft.clear();
+    ui.prompt.reset();
     auto reply=chat.command("?"+text);
     if(!reply.empty()){
         ui.answer=reply;ui.page=0;ui.localReceipt=true;
@@ -222,6 +310,20 @@ void Session::submit(const string& text) {
 void Session::dispatch(const string& a) {
     if(a.empty())return;
     ui.focus.clear();
+    if(a=="folders"&&ui.cloud&&(ui.panel==Panel::Library||ui.panel==Panel::None)){
+        if(ui.panel==Panel::Library)personal.library(ui,"library");
+        ui.reading=false;ui.typing=false;
+        if(ui.windows.external)ui.windows.external->blur();
+#ifdef AIOS_ORBIT
+        app.cancel();
+#endif
+#ifdef AIOS_WEB_CARDS
+        cards.cancel();
+#endif
+        chat.point(0);
+        folders.blur();folders.root();
+        return;
+    }
     if(ui.panel!=Panel::None){
         if(ui.panel==Panel::Inbox){personal.inbox(ui,a);return;}
         if(ui.panel==Panel::Library){personal.library(ui,a);return;}
@@ -252,6 +354,7 @@ void Session::dispatch(const string& a) {
         return;
     }
     s.notice.clear();
+    if(a=="connect-key"&&ui.credential.available){openKey();return;}
     if(ui.cloud&&a=="preferences"&&!ui.working&&!ui.typing){
         ui.reading=false;
 #ifdef AIOS_ORBIT
@@ -273,6 +376,8 @@ void Session::dispatch(const string& a) {
         if(a=="prefs-close"){
             ui.closePreferences();
             chat.surfaceChanged();
+        }else if(a=="prefs-key"&&ui.prefs.full){
+            openKey();
         }else if(a.rfind("prefs-set-",0)==0){
             if(!personal.changePreference(ui,a.substr(10)))s.notice="设置未确认，请核对当前状态";
             ui.focus=a;
@@ -295,7 +400,7 @@ void Session::dispatch(const string& a) {
         return;
     }
     if(a=="stop"){chat.stop();return;}
-    if(a=="close-chat"){ui.typing=ui.reading=false;ui.draft.clear();return;}
+    if(a=="close-chat"){ui.typing=ui.reading=false;ui.prompt.reset();return;}
     if(a=="read"){
         // An answer sheet changes the hit map and covers the very targets
         // the agent is inspecting. Queue it until the turn has settled.
@@ -312,7 +417,14 @@ void Session::dispatch(const string& a) {
         s.runtime.suppress(false);
         return;
     }
-    if(a=="send"&&ui.typing&&!ui.draft.empty()){auto text=ui.draft;submit(text);return;}
+    if(a=="send"&&ui.typing&&(!ui.prompt.draft.empty()||ui.ime.active())){
+        if(ui.ime.active()){
+            auto value=ui.ime.commit(dictionary);
+            if(!value.empty())transfer({TextEvent::Text,0,0,0,0,value});
+            return;
+        }
+        submit(canvas::input::normalize(ui.prompt.draft,false));return;
+    }
     if(a=="clear"||a=="quiet")chat.stop();
     if(a=="power")ui.panel=Panel::Power;
     if(a=="help")ui.panel=Panel::Help;
@@ -346,27 +458,8 @@ void Session::dispatch(const string& a) {
     for(int i=0;i<3;i++)if(a=="stage"+std::to_string(i))s.select(i);
     if(a=="resetWait")s.setWait(6);
 }
-static char draftCharacter(int key) {
-    if(key>=KEY_Q&&key<=KEY_P)return "qwertyuiop"[key-KEY_Q];
-    if(key>=KEY_A&&key<=KEY_L)return "asdfghjkl"[key-KEY_A];
-    if(key>=KEY_Z&&key<=KEY_M)return "zxcvbnm"[key-KEY_Z];
-    if(key>=KEY_1&&key<=KEY_0)return "1234567890"[key-KEY_1];
-    if(key==KEY_SPACE)return ' ';
-    if(key==KEY_COMMA)return ',';
-    if(key==KEY_DOT)return '.';
-    if(key==KEY_MINUS)return '-';
-    if(key==KEY_SLASH)return '/';
-    return 0;
-}
-
-static bool draftEdit(const Input& e) {
-    if(e.type!=Input::Key
-#ifdef AIOS_ORBIT
-       &&e.type!=Input::KeyUp
-#endif
-       )return false;
-    return e.value==KEY_BACKSPACE||draftCharacter(e.value);
-}
+#include "protocol_input.hpp"
+#include "key_dialog.hpp"
 
 void Session::keyboard(int key) {
     if(key==KEY_ESC&&held.action=="prefs-move"){cancelGesture();return;}
@@ -398,31 +491,16 @@ void Session::keyboard(int key) {
         }
     }
     if(ui.panel==Panel::Library){
-        if(key==KEY_LEFT||key==KEY_PAGEDOWN||key==KEY_RIGHT||key==KEY_PAGEUP){
-            dispatch(key==KEY_LEFT||key==KEY_PAGEUP?"lib-prev":"lib-next");
-            return;
-        }
-        if(!ui.library.details()){
-            auto& q=ui.library.query;
-            if(key==KEY_BACKSPACE){
-                if(!q.empty()){q.pop_back();dispatch("lib-search");}
-                return;
-            }
-            if(auto c=draftCharacter(key);c&&(key!=KEY_SPACE||ui.focus.empty())){
-                if(q.size()<96){q+=c;dispatch("lib-search");}
-                return;
-            }
+        if(key==KEY_PAGEDOWN||key==KEY_PAGEUP||((key==KEY_LEFT||key==KEY_RIGHT)&&
+           (ui.library.details()||ui.library.query.empty()||!ui.focus.empty()))){
+            dispatch(key==KEY_LEFT||key==KEY_PAGEUP?"lib-prev":"lib-next");return;
         }
     }
     if(ui.cloud&&ui.panel==Panel::None){
         if(key==KEY_ESC&&ui.working){chat.stop();return;}
         if(ui.typing){
             if(key==KEY_ESC)dispatch("close-chat");
-            else if(key==KEY_ENTER)dispatch("send");
-            else if(key==KEY_BACKSPACE){if(!ui.draft.empty())ui.draft.pop_back();}
-            else if(ui.draft.size()<Questions::maxQuestion){
-                if(char c=draftCharacter(key))ui.draft+=c;
-            }
+            else if(key==KEY_ENTER||key==KEY_KPENTER)dispatch("send");
             return;
         }
         if(key==KEY_ESC&&!ui.reading&&ui.prefs.visible()){dispatch("prefs-close");return;}
@@ -439,7 +517,7 @@ void Session::keyboard(int key) {
     if(key==KEY_TAB){
         ui.slider={};
         std::vector<string> choices;
-        for(auto& h:ui.hits)if(!h.action.empty()&&h.action.rfind("dock/",0)!=0&&h.action.rfind("linux/",0)!=0&&h.action!="drag"&&h.action!="prefs-move"&&!BoardControls::owns(h)&&
+        for(auto& h:ui.hits)if(!h.action.empty()&&h.action.rfind("ime/",0)!=0&&h.action!="lib-edit"&&h.action.rfind("dock/",0)!=0&&h.action.rfind("linux/",0)!=0&&h.action!="drag"&&h.action!="prefs-move"&&!BoardControls::owns(h)&&
 #ifdef AIOS_ORBIT
                 h.action!="surface"&&
 #endif
@@ -448,7 +526,10 @@ void Session::keyboard(int key) {
 #endif
                 std::find(choices.begin(),choices.end(),h.action)==choices.end())choices.push_back(h.action);
         auto i=std::find(choices.begin(),choices.end(),ui.focus);
-        if(!choices.empty())ui.focus=i==choices.end()||++i==choices.end()?choices.front():*i;
+        if(!choices.empty()){
+            if(keys.mods()&1)ui.focus=i==choices.end()||i==choices.begin()?choices.back():*--i;
+            else ui.focus=i==choices.end()||++i==choices.end()?choices.front():*i;
+        }
         return;
     }
     if(ui.panel==Panel::None&&ui.focus.rfind("local/",0)==0){
@@ -548,12 +629,16 @@ void Session::release() {
     held={};ui.drag={};ui.slider={};
 }
 void Session::cancelGesture() {
+    ui.ime.reset();keys.reset();press.clear();selecting.clear();switchOrder.clear();
+    repeatKey=-1;repeatOwner.clear();
+    canvas::input::clipboard().cancelPaste();
     if(ui.prefs.dragging){
         ui.prefs.box=ui.prefs.origin;
         ui.prefs.dragging=false;
     }
-    shelf.cancel();
+    shelf.cancel();ui.dock.dragging=false;folders.cancel();
 #ifdef AIOS_ORBIT
+    downloads.cancelPress();
     linuxApps.blur();
 #endif
     s.runtime.busy(0);
@@ -574,9 +659,9 @@ void Session::paint(canvas::Display& display) {
     // During a captured move/resize the frame and its hit map are live,
     // but no exit animation can start from an intermediate placement.
     // Refresh the motion cache on release, just as for native card drags.
-    bool placing=false;
+    bool placing=ui.folders.dragging||ui.dock.dragging;
 #ifdef AIOS_ORBIT
-    placing=app.placing()||linuxApps.placing();
+    placing|=app.placing()||linuxApps.placing();
 #ifdef AIOS_WEB_CARDS
     placing|=cards.placing();
 #endif
@@ -623,6 +708,7 @@ void Session::paint(canvas::Display& display) {
     }
 #endif
     desktop.presented(s);
+    folders.presented();
 #ifdef AIOS_ORBIT
     app.presented(true);
 #endif
@@ -642,15 +728,21 @@ void Session::paint(canvas::Display& display) {
 void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& port) {
     if(ui.cloud&&!display.bufferInput())
         std::fputs("canvas: buffered input unavailable, using synchronous input\n",stderr);
+    ui.prompt.limit=Questions::maxQuestion;
+    ui.searchBox.limit=96;
+    if(ui.cloud&&!dictionary.load())std::fputs("INPUT dictionary unavailable\n",stderr);
     ui.personal=&personal;
     if(ui.cloud)personal.readPreferences(ui);
+    const bool unlockAtBoot=ui.credential.available&&!ui.enabled&&localKey.state()==ai::LocalKey::State::Saved;
     shelf.start(ui);
 #ifndef AIOS_CARDS
-    if(ui.cloud)desktop.open(s);
+    if(ui.cloud){desktop.open(s);folders.start();}
 #endif
 #ifdef AIOS_ORBIT
+    downloads.start();
     app.start(ui);
     linuxApps.start(ui);
+    file.start(linuxApps);
 #endif
 #ifdef AIOS_WEB_CARDS
     ui.cardsHost=&cards;
@@ -662,18 +754,27 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
     std::fprintf(stderr,"CP discover version=%s types=%zu ops=%zu\n",ui.cloud?"0.2":cat.version.c_str(),cat.types.size(),cat.ops.size());
     if(!ui.cloud&&(!s.showClock()||!s.compare(false))){std::fputs("Protocol init failed\n",stderr);return;}
     chat.tick();
+    if(unlockAtBoot)openKey();
     paint(display);
     bool positioned=false;
     for(;;){
         Input e;
-        const int wait=motion.wait(Clock::now());
+        int wait=folders.timeout(motion.wait(Clock::now()));
+        if(file.reading()||ui.credential.busy)wait=std::min(wait,40);
+#ifdef AIOS_ORBIT
+        if(downloads.busy())wait=std::min(wait,40);
+#endif
 #ifdef AIOS_WEB_CARDS
-        int wake[1+orbit::CardsHost::capacity()+GUI_COUNT]={app.fd()};
+        int wake[3+orbit::CardsHost::capacity()+GUI_COUNT]={app.fd()};
+        wake[std::size(wake)-2]=file.fd();
+        wake[std::size(wake)-1]=downloads.fd();
         for(int i=0;i<GUI_COUNT;++i)wake[1+cards.capacity()+i]=linuxApps.fd(i);
         for(int i=0;i<cards.capacity();++i)wake[1+i]=cards.fd(i);
         bool input=display.next(e,wait,wake,int(std::size(wake)));
 #elif defined(AIOS_ORBIT)
-        int wake[1+GUI_COUNT]={app.fd()};
+        int wake[3+GUI_COUNT]={app.fd()};
+        wake[std::size(wake)-2]=file.fd();
+        wake[std::size(wake)-1]=downloads.fd();
         for(int i=0;i<GUI_COUNT;++i)wake[1+i]=linuxApps.fd(i);
         bool input=display.next(e,wait,wake,int(std::size(wake)));
 #else
@@ -684,7 +785,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         // Leave captured content gestures (e.g. drawing) to the application.
         if(input&&e.type==Input::Move&&
            (held.action!="drag"||ui.drag.owner)&&
-           (held.action!="prefs-move"||ui.prefs.dragging)
+           (held.action!="prefs-move"||ui.prefs.dragging)&&(!folders.captured()||ui.folders.dragging)
 #ifdef AIOS_ORBIT
            &&(!app.captured()||app.placing())&&(!linuxApps.captured()||linuxApps.placing())
 #ifdef AIOS_WEB_CARDS
@@ -721,12 +822,23 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
             bool privacy=question=="@off"||question=="@forget"||question=="@share off"||question=="@cancel"||
                          question=="@context revoke"||question=="@context share off"||
                          question=="@context pause"||question=="@context cancel";
+            if(ui.panel==Panel::Credential&&question=="@off")keyDiscarded=true;
             if(privacy&&(ui.panel==Panel::Context||ui.panel==Panel::Layout))ui.panel=Panel::None;
-            if(!privacy&&(ui.panel!=Panel::None||ui.typing||!held.action.empty())){
+            if(!privacy&&(ui.panel!=Panel::None||ui.typing||!held.action.empty()||folders.captured()||folders.editor())){
                 if(chat.isQuestion(question))chat.discardPermission();
                 return "Busy. Finish the current interaction first.";
             }
             if(question.rfind("@objects ",0)==0)return "Objects "+personal.control(ui,question.substr(9));
+            if(question=="@files status"){
+                auto volume=nlohmann::json::parse(core.files(R"({"op":"volume.status"})"),nullptr,false);
+                if(!volume.is_object())return "Files unavailable";
+                // A serial health check cannot query names, paths, IDs or content.
+                if(volume.value("status","")=="ok")
+                    return "Files state="+volume.value("state","unknown")+" schema="+
+                        std::to_string(volume.value("schema",0))+" free_bytes="+
+                        std::to_string(volume.value("free_bytes",int64_t(-1)));
+                return "Files state=offline reason="+volume.value("error","unavailable");
+            }
             auto answer=chat.command(question,&questions);
             if(ui.cloud&&ui.enabled&&!answer.empty()&&question[0]=='?'&&!ui.working){
                 ui.answer=answer;ui.page=0;ui.localReceipt=true;
@@ -747,6 +859,22 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
             cards.cancel();
 #endif
             if(e.type==Input::Key&&e.value==KEY_ESC)chat.stop();
+        }else if(input&&ui.panel==Panel::Credential){
+            keyInput(e);
+        }else if(input&&textInput(e,redraw)){
+            // Coalesce only adjacent prompt edits. Never cross an edge
+            // which can change the owner, confirm an action or submit text.
+            Input next;
+            for(int i=0;i<64&&ui.typing&&ui.panel==Panel::None&&
+                (e.type==Input::Key||e.type==Input::KeyUp||e.type==Input::KeyRepeat)&&
+                display.peek(next)&&(next.type==Input::Key||next.type==Input::KeyUp)&&
+                (next.value==KEY_BACKSPACE||canvas::input::printable(next.value,false));++i){
+                bool paint=true;
+                display.next(next,0);
+                textInput(next,paint);
+                redraw|=paint;
+            }
+            if(!s.notice.empty())noticeUntil=std::time(nullptr)+3;
         }else if(input&&systemInput(e,redraw)){
             // The whole gesture belongs to the shell, including its release.
 #ifdef AIOS_ORBIT
@@ -790,22 +918,16 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                 if(ui.cloud)chat.point(0);
             }
 #endif
+#endif
         }else if(input&&(e.type==Input::KeyUp||e.type==Input::KeyRepeat)){
             redraw=e.type==Input::KeyRepeat&&(e.value==KEY_LEFT||e.value==KEY_RIGHT);
             if(redraw)keyboard(e.value);
-#endif
         }else if(input){
             if(e.type==Input::Key){
-                const bool editing=ui.cloud&&ui.typing&&ui.panel==Panel::None&&
-                                   held.action.empty()&&draftEdit(e);
-                keyboard(e.value);
-                // Apply adjacent draft edits in order, then paint once. Stop
-                // before submission, focus changes, modifiers or pointer input.
-                Input next;
-                while(editing&&display.peek(next)&&draftEdit(next)){
-                    display.next(next,0);
-                    if(next.type==Input::Key)keyboard(next.value);
-                }
+                if(!(keys.mods()&6))keyboard(e.value);
+            }else if(e.type==Input::Cancel){
+                cancelGesture();
+                positioned=false;
             }else{
                 // The native pointer already moved. Repaint on hover changes,
                 // including clipped, overlapping and rounded hit regions.
@@ -827,9 +949,6 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                     // Do not drag a window from the synthetic initial centre.
                     if(!positioned&&(held.action=="drag"||BoardControls::owns(held)))held={};
                     if(ui.panel==Panel::None){
-                        if(ui.typing&&held.action!="send"&&held.action!="edit"&&held.action!="close-chat"){
-                            ui.typing=false;ui.draft.clear();
-                        }
                         if(ui.reading&&held.action!="sheet"&&held.action!="prev-page"&&
                             held.action!="next-page"&&held.action!="close-chat"&&
                             held.action!="prompt"&&held.action!="stop")ui.reading=false;
@@ -862,7 +981,22 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
             if(!s.notice.empty())noticeUntil=std::time(nullptr)+3;
         }
         bool changed=shelf.tick(ui);
+        changed|=file.tick(folders.takeOpen());
+        changed|=folders.tick();
+        if(folders.takePlacement()){chat.surfaceChanged();changed=true;}
 #ifdef AIOS_ORBIT
+        const auto priorNotice=s.notice;
+        const auto priorPanel=ui.panel;
+        changed|=downloads.tick((ui.panel==Panel::Downloads||ui.windows.focused().kind==canvas::wm::Kind::Orbit)&&
+                                !hasCapture()&&!ui.typing&&!ui.reading&&!ui.working&&
+                                !folders.editor()&&!ui.ime.active()&&!ui.dock.showing()&&!ui.dock.keys);
+        if(s.notice!=priorNotice)noticeUntil=std::time(nullptr)+4;
+        if(priorPanel!=ui.panel&&ui.panel==Panel::Downloads){
+            linuxApps.blur();app.cancel();folders.blur();
+#ifdef AIOS_WEB_CARDS
+            cards.cancel();
+#endif
+        }
         changed|=app.tick(ui);
         changed|=linuxApps.tick(ui);
         if(linuxApps.takePlacementChange())chat.surfaceChanged();
@@ -889,11 +1023,21 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         }
         changed|=personal.tick(ui);
         changed|=personal.pollInbox(ui,std::time(nullptr));
-        if(port.tick(chat)){
+        changed|=keyTick();
+        if(ui.panel!=Panel::Credential&&port.tick(chat)){
             changed=true;
-            ui.draft.clear();ui.typing=false;
+            ui.prompt.reset();ui.typing=false;
             s.notice="云端已开启   ·   DeepSeek";
             noticeUntil=std::time(nullptr)+3;
+        }
+        auto& board=canvas::input::clipboard();
+        if(!board.deferred.empty()&&board.resumePaste(!s.frameReady||hasCapture()?string{}:inputFocus())){
+            transfer({TextEvent::Paste,0,0,0,0,board.text});
+            changed=true;
+        }
+        if(ui.ime.active()&&composing!=inputFocus()){
+            ui.ime.reset();
+            changed=true;
         }
         const bool tick=ui.liveSeconds&&second!=ui.secondsOfDay;
         if(!s.frameReady){
@@ -909,16 +1053,21 @@ int main(){
     ai::Boot boot;
     boot.load();
     ai::KeyPort port;
-    if(boot.network)port.open(boot.deepseek);
+    if(boot.network&&!boot.portable)port.open(boot.deepseek);
+    ai::LocalKey key;
+    rlimit coreLimit{};
+    if(setrlimit(RLIMIT_CORE,&coreLimit))return 1;
+    if(boot.network)key.openVolume();
     canvas::Display display;
     demo::Questions questions;
     if(!questions.open())std::fputs("Questions unavailable\n",stderr);
     if(!display.open()||setgroups(0,nullptr)||setgid(1000)||setuid(1000))return 1;
     demo::UI ui(display.width(),display.height());
     ui.hostCursor=boot.hostCursor;
+    ui.credential.available=boot.network;
     if(!ui.openType("/usr/share/aios/type.bin"))return 1;
     ai::CloudAPIBackend api;
     ai::Conversation chat(ui,boot,api);
-    demo::Session(ui,chat).run(display,questions,port);
+    demo::Session(ui,chat,key).run(display,questions,port);
     return 1;
 }

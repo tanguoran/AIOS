@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file: data: blob:; base-uri 'none'; form-action 'none'">
+<title>AIOS · Living Canvas</title>
+<style>
+:root{--ink:#122138;--mute:#596a81;--line:#dce3ed;--blue:#2554ea;--font:"Segoe UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",system-ui,sans-serif}
+*{box-sizing:border-box}
+body,h1,h2,h3,p{margin:0}
+body{color:var(--ink);background:#f7f9fd;font:15px/1.5 var(--font);-webkit-font-smoothing:antialiased}
+a,button{-webkit-tap-highlight-color:transparent;text-decoration:none;color:inherit;cursor:pointer}
+button{border:0;background:none;font:inherit;padding:0}
+a,button,.art{touch-action:manipulation}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #537cfc;outline-offset:2px}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.icons{position:absolute;width:0;height:0}
+.frame{width:min(1390px,94%);margin:0 auto}
+.top{border-bottom:1px solid var(--line);background:white}
+.top .frame,.brand,.nav,.langs,.top a,.stageTitle,.titleSet,.tagbar,.head,.controls,.group,.pill,.quiet,.download,.labelLine,.options,.run,.numline,footer .frame{display:flex;align-items:center}
+.top .frame,.head,.controls,.labelLine,.stageTitle,footer .frame{justify-content:space-between}
+.top .frame{height:74px}
+.brand{font:700 25px/1 Arial,sans-serif;letter-spacing:-.9px;gap:10px}
+.brand svg{height:31px;width:31px;color:#2f5bff;stroke-width:4.5}
+.brand em{font:500 17px/24px var(--font);color:var(--mute);letter-spacing:-.35px;padding-left:18px;border-left:1px solid #d5dce9;margin-left:8px}
+.nav{gap:25px}
+.langs{border-radius:11px;padding:3px;background:#edf1f9;font-weight:600;gap:1px}
+.langs button{border-radius:8px;padding:6px 16px;font-size:14px;color:#51647d;line-height:19px}
+.langs button[aria-pressed=true]{color:var(--blue);background:white;box-shadow:0 1px 6px #1d33671a}
+.top a{gap:5px;font-size:15px;font-weight:600}
+main.frame{display:grid;grid-template-columns:minmax(0,1fr) minmax(313px,26%);gap:24px 34px;padding:28px 0 32px;grid-template-rows:max-content auto}
+#stage{min-width:0}
+.stageTitle,.head{height:44px;margin-bottom:18px}
+.titleSet{column-gap:13px;min-width:0;overflow-wrap:anywhere}
+h1{font-size:clamp(24px,2.25vw,32px);letter-spacing:-.045em;line-height:1.24;font-weight:700;text-wrap:balance}
+html[lang=zh-CN] h1{letter-spacing:-.55px}
+.tagbar{white-space:nowrap;font-size:13px;font-weight:600;background:#e8eeff;color:#204ad3;border-radius:7px;padding:5px 11px}
+.options{gap:6px;margin-left:10px}
+.art{position:relative;isolation:isolate;aspect-ratio:16/9;overflow:hidden;background:#f0f4fb;border-radius:18px;box-shadow:0 14px 36px -21px #18315842,0 1px 1px #13274816}
+.art:after{content:'';pointer-events:none;position:absolute;inset:0;border-radius:inherit;border:1px solid #1e305412}
+.art img{display:block;width:100%;height:100%;object-fit:contain}
+.controls{gap:14px;min-height:72px;padding:16px 0 0;flex-wrap:wrap}
+.group{gap:8px;flex-wrap:wrap}
+.quiet,.pill,.download{gap:8px;justify-content:center;font-size:14px;font-weight:600;white-space:nowrap;line-height:20px}
+.quiet{color:var(--mute);padding:10px 9px;border-radius:10px}
+.pill{border:1px solid #d5ddec;border-radius:12px;background:white;min-height:42px;min-width:43px;padding:10px 13px}
+.pill:hover,.quiet:hover,.options button:hover{background:#e9eefd;color:#173fc1}
+.pill:active,.quiet:active,.download:active{transform:scale(.985)}
+.options button{padding:9px;min-width:38px;min-height:38px}
+.options .count{font:500 13px/1.2 Consolas,monospace;color:#52647f;min-width:60px;text-align:center}
+.options .count strong{color:var(--ink)}
+.download{border-radius:12px;min-height:46px;background:var(--blue);color:white;padding:12px 17px;box-shadow:0 3px 9px #2554ea24}
+.download:hover{background:#1841c6}
+.download .bytes{border-left:1px solid #ffffff61;padding-left:12px;margin-left:4px;font-size:13px;font-weight:500;color:#f1f4ff}
+#facts{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums;margin-left:8px}
+.list{grid-column:2;grid-row:1/3;min-width:0}
+.head h2{font-size:19px;letter-spacing:-.35px}
+.head span{font-size:13px;color:var(--mute)}
+.run{align-items:stretch;flex-direction:column;gap:7px;max-height:clamp(590px,calc(78vh + 4vw),940px);overflow:auto;padding:1px 7px 10px 1px;scrollbar-width:thin;scrollbar-color:#ccd6ea transparent;overscroll-behavior:contain}
+.entry{position:relative;display:flex;gap:13px;align-items:center;background:transparent;text-align:left;padding:9px 10px;border-radius:13px;width:100%;border:1px solid transparent;min-height:88px;flex-shrink:0}
+.entry:hover{background:#eaf0f9}
+.entry[aria-current=true]{background:#edf2ff;border-color:#adc1ff;color:#123ecd}
+.entry img{display:block;width:40%;max-width:126px;border-radius:8px;aspect-ratio:16/9;flex-shrink:0;box-shadow:0 3px 9px #14285318}
+.words{flex:1;min-width:0}
+.words b{font-weight:650;font-size:15px;line-height:1.3;display:block;text-wrap:balance;letter-spacing:-.25px}
+.numline{gap:8px;margin-top:7px;font-size:12.5px;line-height:1.25;color:var(--mute)}
+.numline strong{font:600 12px Consolas,monospace;color:inherit}
+.numline span{display:block;width:3px;height:3px;background:#a6b5d1;border-radius:50%}
+.entry[aria-current=true] .numline,.entry[aria-current=true] .numline strong{color:var(--blue)}
+.info{grid-column:1;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:1px}
+.notes{border-top:1px solid var(--line);padding:12px 0 0;min-width:0}
+.labelLine{margin-bottom:6px;gap:10px}
+.labelLine h3{font-size:16px;font-weight:650}
+.notes p{line-height:1.72;color:#3d526d;overflow-wrap:anywhere}
+.labelLine button{font-weight:600;color:var(--blue);font-size:13px;padding:6px 7px}
+.labelLine svg{width:16px;height:16px}
+.copied{color:#166c49!important}
+#notice{position:fixed;bottom:22px;left:50%;transform:translate(-50%,0);display:none;width:max-content;max-width:90%;border-radius:12px;box-shadow:0 8px 28px #0b1a3844;padding:12px 22px;color:white;background:#152039;z-index:5}
+footer{border-top:1px solid var(--line);color:var(--mute);font-size:13px;line-height:1.75}
+footer .frame{padding:20px 0 28px;gap:2vw}
+footer p{max-width:1000px}
+footer a{white-space:nowrap;display:inline-flex;align-items:center;gap:5px;color:#265bcc;font-weight:600}
+@media (min-width:1570px){main.frame{gap:28px 42px}.top .frame{height:82px}}
+@media (max-width:1199px){main.frame{gap:18px 23px;grid-template-columns:minmax(0,1fr) 300px}.tagbar{display:none}.entry{gap:10px}.entry img{width:38%}#facts{display:none}.words b{font-size:14px}.download{padding:11px 13px}}
+@media (max-width:969px){
+ .frame{width:min(93%,860px)}.top .frame{height:66px}
+ main.frame{display:flex;flex-direction:column;padding:17px 0 24px;gap:22px}
+ .stageTitle{margin-bottom:10px}.head{height:auto;margin-bottom:10px}
+ .run{flex-direction:row;max-height:none;padding:2px 1px 8px;gap:11px;overflow:auto;scroll-snap-type:x proximity}
+ .entry{flex-direction:column;align-items:flex-start;width:170px;scroll-snap-align:start;padding:7px;gap:9px}
+ .entry img{width:100%;max-width:none}.words{padding:0 2px 3px}.numline{margin-top:5px}
+ .head h2{font-size:18px}.controls{min-height:55px}.tagbar{display:flex}#facts{display:block}
+ footer .frame{align-items:flex-start;flex-direction:column}
+}
+@media (max-width:620px){
+ .frame{width:92%}.top .frame{height:60px}.nav{gap:15px}.brand{font-size:22px;gap:7px}.brand em{display:none}.brand svg{width:26px;height:26px}
+ .langs button{padding:5px 11px}.top a{font-size:14px}.top a svg{width:15px}
+ .stageTitle{height:auto;min-height:38px;margin-bottom:12px}
+ .options .count,.tagbar,#facts{display:none}.options{gap:6px}
+ .options button{min-width:33px;min-height:33px;padding:6px;border-radius:10px}
+ .art{border-radius:12px}
+ .entry{width:151px}.info{grid-template-columns:1fr;gap:16px}
+ .controls{gap:5px;padding-top:12px}.group{gap:6px;flex-wrap:nowrap}
+ .pill{padding:9px 10px;min-height:40px;gap:5px;font-size:13px}
+ .group .quiet{padding:9px 6px}.group .quiet span,.download .bytes{display:none}
+ .download{min-height:42px;padding:9px 12px;font-size:14px;gap:6px}
+ .labelLine{margin-bottom:3px}
+ .notes p{font-size:14px}h1{font-size:22px}main.frame{gap:21px}
+}
+@media (max-width:452px){.group .quiet{display:none}.download{font-size:13px}.group .pill{padding:8px}.group{gap:4px}.options{margin-left:4px}h1{font-size:20px}}
+@media (max-width:374px){.group #still span{display:none}.brand{font-size:20px}.nav{gap:9px}}
+@media (prefers-reduced-motion:no-preference){button,a,.entry{transition:background-color .2s ease,color .2s ease,border-color .2s ease,transform .15s ease}}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="icons" aria-hidden="true">
+ <symbol id="logo" viewBox="0 0 32 34"><path d="M3 10 16 3l13 7M3 20l13-7 13 7M3 30l13-7 13 7"/></symbol>
+ <symbol id="ext" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+ <symbol id="prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+ <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+ <symbol id="redo" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.3 7"/></symbol>
+ <symbol id="stillicon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="m4 18 4-4 3 2 5-5 5 5"/></symbol>
+ <symbol id="play" viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z"/></symbol>
+ <symbol id="open" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+ <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+ <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
+</svg>
+<header class="top"><div class="frame">
+ <div class="brand"><svg aria-hidden="true"><use href="#logo"/></svg>AIOS<em>Living Canvas</em></div>
+ <nav class="nav"><div class="langs"><button lang="zh-CN" id="zh">中文</button><button lang="en" id="en">EN</button></div>
+ <a href="https://github.com/tanguoran/AIOS" target="_blank" rel="noopener noreferrer">GitHub<svg aria-hidden="true"><use href="#ext"/></svg></a></nav>
+</div></header>
+<main class="frame">
+ <section id="stage" aria-labelledby="title">
+  <div class="stageTitle"><div class="titleSet"><h1 id="title" aria-live="polite"></h1><span class="tagbar" id="tag"></span></div>
+    <div class="options"><button id="back" class="pill"><svg aria-hidden="true"><use href="#prev"/></svg></button>
+    <span class="count" aria-hidden="true" id="position"></span>
+    <button id="forward" class="pill"><svg aria-hidden="true"><use href="#next"/></svg></button></div>
+  </div>
+  <div class="art" id="art"><img id="player" width="1152" height="648" alt=""></div>
+  <div class="controls">
+   <div class="group">
+    <button class="pill" id="replay"><svg aria-hidden="true"><use href="#redo"/></svg><span></span></button>
+    <button class="pill" id="still"><svg aria-hidden="true"><use href="#stillicon"/></svg><span></span></button>
+    <a class="quiet" id="openclip" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#open"/></svg><span></span></a>
+    <span id="facts"></span>
+   </div>
+   <a class="download" id="get"><svg aria-hidden="true"><use href="#down"/></svg><span></span><b class="bytes"></b></a>
+  </div>
+ </section>
+ <section class="list">
+   <div class="head"><h2 id="heading"></h2><span id="total"></span></div>
+   <div class="run" id="playlist"></div>
+ </section>
+ <section class="info">
+   <div class="notes"><div class="labelLine"><h3 id="idea"></h3><button class="quiet" id="promptCopy"><svg aria-hidden="true"><use href="#copy"/></svg><span></span></button></div><p id="prompt"></p></div>
+   <div class="notes"><div class="labelLine"><h3 id="share"></h3><button class="quiet" id="shareCopy"><svg aria-hidden="true"><use href="#copy"/></svg><span></span></button></div><p id="post"></p></div>
+ </section>
+</main>
+<footer><div class="frame"><p id="source"></p><a id="notes" href="README.md"><span></span><svg aria-hidden="true"><use href="#ext"/></svg></a></div></footer>
+<div role="status" id="notice"></div>
+<noscript><a href="README.md">浏览中英文 GIF 清单 / Browse all GIFs</a></noscript>
+<script>
+'use strict'
+const clips=[{"stem":"00-living-canvas","t":10.9,"bytes":[1285828,1350706],"words":["三段看懂 AIOS","AIOS at a glance","三段合辑","Highlights","把京都明信片、乒乓球记分牌和专注计时器放在一起，看写字、记分和换色。","A writable Kyoto postcard, a table tennis scoreboard and a focus timer, edited together from three sessions.","让 AI 在 Linux 白板上做个工具。往明信片写两行，点到 13 比 11，再给正在走的计时器换个颜色。你会先做哪一个？","What would you build on a Linux whiteboard? A postcard you can type on, a scoreboard for the deciding point, or a timer you can redesign while it runs?"]},{"stem":"01-offline-math","t":10.65,"bytes":[713858,699918],"words":["断开 AI 还能算","An offline calculator","本地按键","Local input","做一台深蓝色的按键计算器，运算键用橙色。","Build a navy calculator with orange operator keys.","让 AI 画了一台计算器，然后断开云端。7 × 6 = 42，再加 8 等于 50。每一下按键都由 AIOS 在本机处理。","Ask AI for a calculator. Disconnect the model. Tap 7 × 6, then add 8. You still get 50. AIOS handles each key locally."]},{"stem":"02-live-redesign","t":11,"bytes":[1876146,1892344],"words":["换色不停表","Redesign a running timer","连续编辑","Live editing","先做一个薄荷绿的 15 分钟专注钟。再把底色改成靛蓝，计时环换成金色，保留剩余时间。","Start a mint-green 15-minute focus timer. Then switch to an indigo background and a gold ring without resetting it.","给正在倒计时的专注钟换一套配色，表盘从薄荷绿变成靛蓝和金色。刚才用掉的时间，一秒也没还给我。","I asked AIOS to change my focus timer from mint to indigo and gold. The countdown kept running. I didn’t get a single second back."]},{"stem":"03-cook-along","t":10.95,"bytes":[1099330,1105747],"words":["会记进度的回锅肉菜谱","A recipe that remembers","勾选与恢复","Check & reopen","把回锅肉做法写成中文四步清单，配一根进度条。","Make a four-step recipe in Chinese for twice-cooked pork, with a checklist and progress bar.","边做回锅肉边勾步骤。四步做完，关掉卡片再按 F3，进度仍是 4/4。要是灶台也有撤销键就好了。","Check off the recipe as you cook. Close the card, press F3 and all four checks are still there. Now if only the stove had an Undo button."]},{"stem":"04-match-point","t":9.25,"bytes":[664852,654599],"words":["9 平开打，13 比 11","From 9–9 to 13–11","现场记分","Scorekeeping","做一块街机风乒乓球记分牌，两边分别加减分，从 9 比 9 开始。","Make an arcade-style table tennis scoreboard with separate plus and minus keys for each side. Start at 9–9.","9 平，10 平，11 平。谁来记分？我让 AIOS 画了一块记分牌，最后两球自己点。","Nine all. Ten all. Eleven all. Who’s keeping score? I asked AIOS for a scoreboard and tapped in the last two points myself."]},{"stem":"05-two-orbits","t":9.4,"bytes":[3504721,3488623],"words":["日、地、月怎么转","Two orbits, one diagram","动态讲解","Illustration","把太阳、地球和月亮的运动画成会动的示意图。","Draw an animated diagram of the Sun, Earth and Moon in motion.","给孩子讲月亮绕谁转，先让 AIOS 画出来。跟着蓝色的地球看一遍，再跟着白色的月亮看一遍。示意图未按比例。","How do you explain an orbit inside an orbit? First follow Earth, then follow the Moon. A moving diagram on the AIOS whiteboard, not to scale."]},{"stem":"06-two-cities","t":6.35,"bytes":[1436467,1453989],"words":["东京与伦敦的此刻","Tokyo and London, live","双城时钟","World clocks","东京和伦敦各放一张实时钟。东京用深蓝，伦敦用暖黄，数字要完整显示。","Make separate live clocks for Tokyo and London. Use navy and warm yellow, with large digits that fit.","伦敦刚过午饭时间，东京已是晚上九点多。两座城市，两张钟。关掉云端，秒数仍然一起跳。","Lunch in London, late evening in Tokyo. Two clocks on the same board, ticking in sync with the model disconnected."]},{"stem":"07-kyoto-postcard","t":11.45,"bytes":[747143,744907],"words":["京都日落明信片","A writable Kyoto postcard","可编辑备忘","Editable memo","画一张京都日落明信片。上面画鸟居，下面留出可以输入的横线纸。","Draw a Kyoto sunset postcard with a torii gate above lined paper I can type on.","把备忘录画成一张京都明信片。写下“六点见，记得带胶卷”，关掉再打开，约定还在。","I asked AIOS for a Kyoto postcard I could write on. “Meet at six. Bring film.” I closed it, reopened it and the plan was still there."]},{"stem":"08-lap-timer","t":11.25,"bytes":[672670,661305],"words":["赛车秒表，哪圈更快","Which lap was faster?","分圈计时","Lap timing","做一个黑黄赛车风秒表，大数字显示时间，记录最近两圈，能暂停和清零。","Build a black-and-yellow racing stopwatch with large digits, the last two laps, pause and reset.","4.443 秒，5.468 秒。第一圈快了 1.025 秒。刚才还只是一个想法，现在桌面上已经有了一块能计圈的秒表。","4.443 seconds, then 5.468. Lap one wins by 1.025 seconds. This working stopwatch started as a sentence on the AIOS desktop."]},{"stem":"09-lights-out","t":10.4,"bytes":[1381335,1364439],"words":["只要一个深色开关","Just the dark mode switch","系统设置","System setting","我只想要一个深色模式开关，放到白板上，让我自己切换。","Put just the dark mode switch on my whiteboard. I’ll toggle it myself.","想切换深色模式？我让 AIOS 把那一个开关拿出来。点下去，顶栏和白板一起变暗。打开完整设置，状态也对得上。","I asked AIOS for just the dark mode switch. One click changes the board and system bar. The full Settings panel shows the same state."]},{"stem":"10-app-dock","t":9.3,"bytes":[1623692,1659599],"words":["让程序坞排成两列","A dock in two columns","应用启动","App launcher","把我的程序坞改成紧凑的紫色双列列表，显示在白板上。","Show my app launcher in two compact columns with purple accents.","把程序坞改成紫色双列。点开系统设置，再从同一个程序坞启动 Orbit。AI 排的每个图标都连着系统入口。","I asked for a purple, two-column launcher. Then I opened Settings and launched Orbit from it. The layout comes from AI. The launch buttons come from AIOS."]},{"stem":"11-orbit","t":10.6,"bytes":[2058781,2031369],"words":["给 Orbit 换个阅读布局","A slimmer Orbit toolbar","浏览器控件","Browser controls","把 Orbit 切换到阅读布局，保留当前页面。","Switch Orbit to its reading layout and keep the current page.","对 Orbit 说“换成阅读布局”。工具栏变薄，地址栏照样能输入。关掉浏览器，它又收成一个小地址框。","Ask for a reading layout in Orbit. The toolbar gets slimmer, the address field still works, and closing the browser leaves just a small blank bar."]},{"stem":"12-starry-breath","t":6,"bytes":[3167359,3157538],"words":["六秒一轮的星空呼吸球","A six-second breathing orb","原速循环","Real-time loop","画一颗缓慢变大、变小的青色光球，六秒一轮。再加金色细环和星星。","Make a turquoise orb that expands and shrinks every six seconds. Add fine gold rings and a starry sky.","今天的桌面只想留一颗星球。它用三秒变大，再用三秒变小。AIOS 白板原速实录，刚好一个循环。","Today I wanted one quiet thing on my desktop. Three seconds to grow, three to shrink. One real-time loop on the AIOS whiteboard."]},{"stem":"13-pour-over","t":11.5,"bytes":[1631728,1624019],"words":["一杯手冲，两张卡","One pour-over, two tools","同屏协作","Two cards","我要手冲咖啡。给我一张润纸、闷蒸、注水的清单，再并排放一个三分钟计时器。","I’m making pour-over coffee. Put a three-step checklist for rinsing, blooming and pouring next to a running three-minute timer.","手冲咖啡要一张清单和一只计时器。AIOS 一次做了两张卡。把清单拖走，再说“只关掉刚才拖的那张”，计时器还在走。","I asked AIOS for a pour-over checklist and a three-minute timer. I moved the checklist and said, “Close only the one I moved.” The timer kept ticking."]},{"stem":"14-live-folders","t":10.3,"bytes":[409445,411625],"words":["一次收藏，两个视图","One favorite, two views","离线文件操作","Offline files","在左侧文件夹选中「人像调色.md」，点击收藏，观察右侧收藏夹。取消后再点一次。","Select the portrait notes in the folder on the left. Click Favorite, remove it, then add it again. Watch the view on the right.","摄影项目开了两张卡。左边看文件，右边只看收藏。点一下，右边从 3 项变成 4 项。取消收藏，原文件仍在。全程离线。","One photo project, two views. Star a file on the left and Favorites on the right goes from three items to four. Unstar it and the file stays put. Entirely offline."]}]
+const library=null
+const direct=!library&&location.protocol==='file:'
+const blobs=new Map()
+function resource(path,unique=false){
+ if(!library)return path
+ if(blobs.has(path)&&!unique)return blobs.get(path)
+ const raw=atob(library[path])
+ const bytes=new Uint8Array(raw.length)
+ for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
+ const type=path.endsWith('.gif')?'image/gif':path.endsWith('.webp')?'image/webp':'text/markdown;charset=utf-8'
+ const url=URL.createObjectURL(new Blob([bytes],{type}))
+ if(!unique)blobs.set(path,url)
+ return url
+}
+let playing=null
+const el=id=>document.getElementById(id),num=i=>String(i).padStart(2,'0')
+const order=[13,0,4,7,2,5,1,3,6,8,9,10,11,12,14]
+const repo='https://github.com/tanguoran/AIOS'
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+let selected=13,lang=0,still=reduced.matches,lastLang=-1,serial=0,noticeTimeout
+const abbr=()=>lang?'en':'zh'
+const pick=(zh,en)=>lang?en:zh
+const url=(i,poster=false)=>{
+ const s=clips[i].stem+'-'+abbr()
+ return poster?'posters/'+s+'.webp':abbr()+'/'+s+'.gif'
+}
+function msg(id,zh,en){el(id).textContent=pick(zh,en)}
+function label(id,zh,en){
+ const button=el(id),text=pick(zh,en),node=button.querySelector('span')
+ if(node)node.textContent=text
+ button.setAttribute('aria-label',text)
+ button.title=text
+}
+function list(){
+ const root=el('playlist')
+ root.replaceChildren()
+ for(const i of order){
+    const clip=clips[i],b=document.createElement('button')
+    b.className='entry';b.id='demo-'+i
+    const image=document.createElement('img')
+    image.src=resource(url(i,true));image.width=320;image.alt=''
+    const name=document.createElement('span')
+    name.className='words'
+    const title=document.createElement('b')
+    title.textContent=clip.words[lang]
+    const info=document.createElement('span')
+    info.className='numline'
+    const number=document.createElement('strong')
+    number.textContent=i===0?pick('精选','REEL'):num(i)
+    info.append(number,document.createElement('span'),document.createTextNode(clip.t+pick(' 秒',' s')))
+    name.append(title,info)
+    b.append(image,name)
+    b.onclick=()=>setClip(i)
+    root.append(b)
+ }
+}
+function announce(s){
+ const box=el('notice')
+ clearTimeout(noticeTimeout)
+ box.textContent=s;box.style.display='block'
+ noticeTimeout=setTimeout(()=>box.style.display='none',2000)
+}
+function play(){
+ const clip=clips[selected],src=url(selected)
+ const img=el('player')
+ img.alt=clip.words[lang]+'. '+clip.words[6+lang]
+ const prior=playing
+ ++serial
+ playing=still?resource(url(selected,true)):library?resource(src,true):src+'?replay='+serial
+ img.src=playing
+ img.dataset.source=still?url(selected,true):src
+ if(library&&prior&&![...blobs.values()].includes(prior))setTimeout(()=>URL.revokeObjectURL(prior),1300)
+ el('openclip').href=resource(src)
+ el('get').href=resource(src)
+ el('get').setAttribute('aria-label',pick(direct?'打开 GIF 原图':'下载 GIF',direct?'Open GIF':'Download GIF')+' · '+clip.words[lang])
+ if(direct){el('get').target='_blank';el('get').rel='noopener'}
+ else el('get').download=src.split('/').pop()
+ el('get').querySelector('b').textContent=(clip.bytes[lang]/1e6).toFixed(1)+' MB'
+ el('still').querySelector('use').setAttribute('href',still?'#play':'#stillicon')
+ label('still',still?'播放动图':'看静帧',still?'Play GIF':'Still frame')
+}
+function render(writeHash=true){
+ const clip=clips[selected],w=clip.words
+ if(lastLang!==lang){
+   lastLang=lang
+   document.documentElement.lang=lang?'en':'zh-CN'
+   el('zh').setAttribute('aria-pressed',lang===0);el('en').setAttribute('aria-pressed',lang===1)
+   msg('heading','演示集','Showcase')
+   msg('total','14 个用例和 1 条合辑','14 demos + 1 reel')
+   msg('share','分享文案','Share copy')
+   msg('source','AIOS 在 QEMU 中录制。01 至 13 使用真实 DeepSeek，14 使用离线示例文件，合辑由三段实录剪成。等待过程已剪短，呼吸球按原速播放。中英文标题、提示和点击标记为后期添加，系统画面保留录制时的语言。','Recorded in AIOS on QEMU. Demos 01–13 used DeepSeek. Demo 14 uses offline sample files. The reel combines three recordings. Waits are shortened. The breathing orb runs at 1×. Captions and pointers were added in editing. The recorded UI retains its original language.')
+   if(library){
+     label('notes','下载双语文案','Save bilingual copy')
+     el('notes').href=resource('POSTS.md');el('notes').download='AIOS-POSTS.md'
+     el('notes').querySelector('use').setAttribute('href','#down')
+   }else label('notes','素材清单','File index')
+   label('back','上一条','Previous demo');label('forward','下一条','Next demo')
+   label('replay','重播','Replay');label('get','下载 GIF','Download GIF')
+   if(direct){
+     label('get','打开 GIF','Open GIF')
+     el('get').querySelector('use').setAttribute('href','#ext')
+     label('openclip','复制文件名','Copy filename')
+     el('openclip').querySelector('use').setAttribute('href','#copy')
+   }else label('openclip','看原图','Full size')
+   label('promptCopy','复制','Copy')
+   label('shareCopy','复制并附项目链接','Copy with project link')
+   list()
+ }
+ msg('title',w[0],w[1]);msg('tag',w[2],w[3])
+ msg('prompt',w[4],w[5]);msg('post',w[6],w[7])
+ msg('idea',selected===14?'试试这个操作':selected===0?'合辑内容':'可以这样说',selected===14?'Try this action':selected===0?'In this reel':'Try this prompt')
+ msg('facts',clip.t+' 秒  ·  1152 × 648',clip.t+' s  ·  1152 × 648')
+ document.title=w[lang]+' · AIOS Living Canvas'
+ el('position').innerHTML='<strong>'+num(order.indexOf(selected)+1)+'</strong> / '+order.length
+ for(const i of order)el('demo-'+i).setAttribute('aria-current',String(i===selected))
+ play()
+ const path='#'+abbr()+'-'+num(selected)
+ if(writeHash&&location.hash!==path){
+   try{history.replaceState(null,'',path)}catch{location.hash=path}
+ }
+ const b=el('demo-'+selected),p=el('playlist')
+ const a=b.getBoundingClientRect(),r=p.getBoundingClientRect()
+ if(a.bottom>r.bottom)p.scrollTop+=a.bottom-r.bottom+4
+ if(a.top<r.top)p.scrollTop-=r.top-a.top+4
+ if(a.right>r.right)p.scrollLeft+=a.right-r.right+4
+ if(a.left<r.left)p.scrollLeft-=r.left-a.left+4
+}
+function setClip(id){
+ selected=id;render()
+}
+function step(d){
+ const i=(order.indexOf(selected)+d+order.length)%order.length
+ setClip(order[i])
+}
+function initial(){
+ let m=/^#(zh|en)-(\d{2})$/.exec(location.hash)
+ if(m&&order.includes(+m[2])){lang=+(m[1]==='en');selected=+m[2]}
+ render(false)
+}
+async function copy(id,withLink=false){
+ const content=(id==='filename'?url(selected).slice(3):el(id).textContent)+(withLink?'\n\n'+repo:'')
+ try{
+    if(!navigator.clipboard?.writeText)throw Error('no clipboard')
+    await navigator.clipboard.writeText(content)
+ }catch{
+    const text=document.createElement('textarea')
+    text.value=content;text.style.cssText='position:fixed;left:0;top:0;width:1px;height:1px;opacity:0'
+    document.body.append(text)
+    text.focus();text.select()
+    const done=document.execCommand('copy')
+    text.remove()
+    if(!done){window.prompt(pick('复制下方文本','Copy this text'),content);return}
+ }
+ announce(withLink?pick('已复制文案和项目链接','Copied with the project link'):pick('已复制','Copied'))
+}
+el('zh').onclick=()=>{lang=0;render()}
+el('en').onclick=()=>{lang=1;render()}
+el('back').onclick=()=>step(-1);el('forward').onclick=()=>step(1)
+el('replay').onclick=()=>{still=false;play()}
+el('still').onclick=()=>{still=!still;play()}
+el('promptCopy').onclick=()=>copy('prompt')
+el('shareCopy').onclick=()=>copy('post',true)
+if(direct){
+ el('openclip').onclick=e=>{e.preventDefault();copy('filename')}
+ el('get').onclick=()=>announce(pick('原图已在素材包中。可以在新标签页另存。','The original is in your folder. Save a copy from the new tab.'))
+}
+el('player').onerror=()=>announce(pick('请解压完整文件夹后再打开此页','Extract the entire folder before opening this page.'))
+window.addEventListener('keydown',event=>{
+ if(event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return
+ if(!['ArrowLeft','ArrowRight'].includes(event.key))return
+ event.preventDefault()
+ const active=document.activeElement?.classList.contains('entry')
+ step(event.key==='ArrowLeft'?-1:1)
+ if(active)el('demo-'+selected).focus({preventScroll:true})
+})
+let touch
+el('art').addEventListener('touchstart',e=>{touch=e.touches.length===1?e.touches[0]:null},{passive:true})
+el('art').addEventListener('touchend',e=>{
+ if(!touch||!e.changedTouches.length)return
+ const dx=e.changedTouches[0].clientX-touch.clientX,dy=e.changedTouches[0].clientY-touch.clientY
+ touch=null
+ if(Math.abs(dx)>55&&Math.abs(dx)>2*Math.abs(dy))step(dx>0?-1:1)
+},{passive:true})
+window.addEventListener('hashchange',initial)
+initial()
+</script>
+</body>
+</html>

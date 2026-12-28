@@ -117,11 +117,11 @@ def base(arch, output, seed=False, orbit=False):
 
 def boot_helper(arch, args, tmp, log, timeout):
     """Only for offline TCG tests and creation of new disks, never a live VM."""
-    def boot():
+    def boot(command):
         with log.open("wb") as output:
-            return subprocess.run(args, cwd=tmp, stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
+            return subprocess.run(command, cwd=tmp, stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
 
-    result = boot()
+    result = boot(args)
     if arch == "x86_64":
         # On busy Windows hosts the emulated PIT can fail its early kernel
         # check. Only this specific pre-init panic is safe to retry. Never
@@ -132,7 +132,13 @@ def boot_helper(arch, args, tmp, log, timeout):
                 and b"setup_IO_APIC+" in start and b"AIOS_HELPER_STARTED" not in start):
             print("x86_64 helper: early IO-APIC timer panic before init, retrying once", flush=True)
             log.with_suffix(".preinit.log").write_bytes(start)
-            result = boot()
+            # A new disk can be formatted under instruction-based virtual time.
+            # Another long host scheduling pause must not skew the same PIT
+            # check again. Keep ordinary timing for diskless assertion suites.
+            retry = args
+            if "-drive" in args and "-icount" not in args:
+                retry = [*args, "-icount", "shift=2"]
+            result = boot(retry)
     return result
 
 
@@ -192,14 +198,17 @@ def assemble(arch, output, orbit=False):
         if orbit and name == "aios-display":
             data = b"#!/bin/sh\nexec /usr/bin/orbit-launch\n"
         root.add("etc/" + name, data, 0o100644 if name == "inittab" else 0o100755)
-    files = ("Image", "rootfs.cpio.gz", "data-empty.img.gz", "rootfs.list")
+    # A host-only GTK module sits beside the kernel, outside both guest volumes.
+    import vm
+    shutil.copyfile(BUILD / vm.GTK_KEYBOARD, output / vm.GTK_KEYBOARD)
+    files = ("Image", "rootfs.cpio.gz", "data-empty.img.gz", "rootfs.list", vm.GTK_KEYBOARD)
     sources = {name: BUILD / arch for name in PROGRAMS}
     if orbit:
         from orbit_compile import PROGRAMS as browser
         from orbit_deps import lock_path
         from orbit_web import verify_web
         binaries = BUILD / arch / "orbit"
-        sources = {"aios-shell": BUILD / arch, **dict.fromkeys(browser, binaries)}
+        sources = {"aios-shell": BUILD / arch, "aios-files": BUILD / arch, **dict.fromkeys(browser, binaries)}
         for runtime in ("web-runtime", "cards-runtime"):
             data = (binaries / runtime).read_bytes()
             verify_web(arch, data)
@@ -213,7 +222,7 @@ def assemble(arch, output, orbit=False):
         data = (source / f"{name}.stripped").read_bytes()
         verify_elf(arch, data)
         root.add("usr/bin/" + name, data, 0o100755)
-    for name in ("media.bin", "type.bin"):
+    for name in ("media.bin", "type.bin", "ime.bin", "INPUT-NOTICES.txt"):
         root.add("usr/share/aios/" + name, (BUILD / name).read_bytes())
     root.write(output / "rootfs.cpio.gz")
     (output / "rootfs.list").write_text("\n".join(sorted(root.names)) + "\n", newline="\n")
