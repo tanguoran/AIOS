@@ -5,35 +5,29 @@
 <p align="center">一个基于 Linux 的实验性操作系统。说出你的想法，AI 把它画成能用的工具。用到一半，还能随时改。</p>
 
 <p align="center">
-  <a href="https://github.com/tanguoran/AIOS/releases/tag/v0.0.7-preview.1"><b>下载预览版</b></a>　·　
-  <a href="#启动虚拟机">开始使用</a>　·　
-  <a href="#连接-deepseek">设置密钥</a>　·　
-  <a href="docs/showcase/README.md">14 个实录用例</a>　·　
-  <a href="CONTRIBUTING.md">一起开发</a>
+  <a href="https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-v0.0.7-preview.1-x86_64.zip"><strong>↓ 下载 Windows 版 · x86-64 ZIP · 555 MiB</strong></a><br>
+  <a href="https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-v0.0.7-preview.1-arm64.zip"><strong>↓ 下载苹果芯片 Mac 版 · ARM64 ZIP · 535 MiB</strong></a>
 </p>
 
-[![AIOS 来宾实录，写一张京都明信片，给乒乓球决胜局记分，给走时中的计时器换色](docs/showcase/zh/00-living-canvas-zh.gif)](docs/showcase/README.md)
+<p align="center">
+  <a href="https://github.com/tanguoran/AIOS/releases/latest">最新发布</a>　·　
+  <a href="#启动虚拟机">启动步骤</a>　·　
+  <a href="#连接-deepseek">设置密钥</a>　·　
+  <a href="#14-个实录用例">14 个演示</a>　·　
+  <a href="CONTRIBUTING.md">参与开发</a>
+</p>
+
+[![AIOS 白板上的京都明信片、决胜局记分牌和倒计时](docs/showcase/zh/00-living-canvas-zh.gif)](docs/showcase/zh/00-living-canvas-zh.gif)
 
 > **“我要做手冲咖啡，给我一张步骤清单，再放个计时器。”**
 >
-> 做完三步，逐项打勾。把清单拖到旁边，再说“关掉我刚挪过的那张卡”。清单收起来了，计时器还在走。[用 12 秒看完这杯咖啡 →](docs/showcase/zh/13-pour-over-zh.gif)
+> 做完三步，逐项打勾。把清单拖到旁边，再说“关掉我刚挪过的那张卡”。清单收起来了，计时器还在走。
 
-AI 决定界面长什么样，AIOS 负责保存数据、核对权限、响应每一次点击。你可以让计时器换个配色，倒计时接着走。也可以锁定云端，继续用刚才生成的计算器。
-
-<table>
-<tr>
-<td width="50%"><a href="docs/showcase/zh/01-offline-math-zh.gif"><img src="docs/showcase/zh/01-offline-math-zh.gif" alt="计算器断开云端后继续运算"></a><br><strong>关掉 AI，接着算。</strong> 算完 7 × 6，再给结果加上 8。</td>
-<td width="50%"><a href="docs/showcase/zh/11-orbit-zh.gif"><img src="docs/showcase/zh/11-orbit-zh.gif" alt="网页保持打开，Orbit 控件重新排列"></a><br><strong>“把地址栏做得更适合阅读。”</strong> 页面留在原处，控件换个排法。</td>
-</tr>
-</table>
-
-[边做边勾的菜谱](docs/showcase/zh/03-cook-along-zh.gif)　·　[东京和伦敦的此刻](docs/showcase/zh/06-two-cities-zh.gif)　·　[只给我一个深色开关](docs/showcase/zh/09-lights-out-zh.gif)　·　[两个文件夹同步](docs/showcase/zh/14-live-folders-zh.gif)　·　[看全部实录](docs/showcase/README.md)
-
-画面录自 QEMU 中运行的 AIOS，做过剪辑、放大和适当加速。部分用例经过追问和调整，每次生成的布局可能不同。可下载中英双语 [GIF](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-GIFs-ZH-EN.zip)、[MP4](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-MP4-ZH-EN.zip) 或 [离线演示页](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-Gallery.html)。
+AI 决定界面长什么样，AIOS 负责保存数据、核对权限、响应每一次点击。 [看全部 14 个演示 ↓](#14-个实录用例)
 
 ## 启动虚拟机
 
-**v0.0.7-preview.1 是预发布版。** 下表选一个包即可。系统已经安装到可写的 UEFI 磁盘，包含白板、WebView 卡片、Orbit 浏览器、我的文件和 Wayland 终端。电脑上有 QEMU 或 UTM 就能开机，无需编译、WSL 或额外安装来宾组件。没有 API Key 也能离线使用。
+下载 **v0.0.7-preview.1** 时，在下表选一个包即可。系统已经安装到可写的 UEFI 磁盘，包含白板、WebView 卡片、Orbit 浏览器、我的文件和 Wayland 终端。电脑上有 QEMU 或 UTM 就能开机，无需编译、WSL 或额外安装来宾组件。没有 API Key 也能离线使用。
 
 | 你的电脑 | 下载 | 完整解压后 |
 | --- | --- | --- |
@@ -47,7 +41,7 @@ AI 决定界面长什么样，AIOS 负责保存数据、核对权限、响应每
 
 **手动导入**　新建 x86-64 Q35 或 ARM64 `virt` 虚拟机，启用 UEFI，在这台虚拟机里关闭安全启动。把包内 `.qcow2` 设为首块可写 **VirtIO Block** 磁盘，使用 VirtIO 显卡、随机数设备、键盘、指针和网卡。Mac 可右键 `.utm` → 显示包内容 → `Data`。单张 NAT 网卡供 Orbit 和 DeepSeek 使用，随包启动配置还为 Linux 应用准备了独立网卡。[完整配置与故障排查](docs/learning/58-uefi.md)
 
-两个架构均在 Windows QEMU 中验证，**Apple Silicon 上的 UTM 导入仍待真机验证**。微信等第三方桌面应用需另行安装。预览版建议用测试数据，重要文件请先备份。
+两个架构均在 Windows QEMU 中验证，**Apple Silicon 上的 UTM 导入仍待真机验证**。微信等第三方桌面应用需另行安装。建议先用测试数据体验，重要文件请提前备份。
 
 ## 开机第一分钟
 
@@ -78,6 +72,77 @@ AI 决定界面长什么样，AIOS 负责保存数据、核对权限、响应每
 
 </details>
 
+## 14 个实录用例
+
+这些动图录自 QEMU 中的 AIOS，经过剪辑，部分片段适当加速。有些任务经过了追问和调整。点任意动图可看原尺寸。
+
+[双语对照](docs/showcase/README.md) · [下载 GIF 合集](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-GIFs-ZH-EN.zip) · [MP4 合集](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-MP4-ZH-EN.zip) · [离线演示页](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-Gallery.html)
+
+### 从手冲咖啡到回锅肉
+
+<p align="center">
+  <a href="docs/showcase/zh/13-pour-over-zh.gif"><img src="docs/showcase/zh/13-pour-over-zh.gif" width="372" alt="拖动并关闭手冲咖啡清单，旁边的三分钟计时器继续走"></a>
+  <a href="docs/showcase/zh/03-cook-along-zh.gif"><img src="docs/showcase/zh/03-cook-along-zh.gif" width="372" alt="关掉回锅肉菜谱，按 F3 重新打开，四步仍然全部勾选"></a>
+</p>
+
+拖走咖啡清单，再让 AI 只关掉刚才挪过的那张，计时器继续走。回锅肉菜谱关掉再按 **F3**，勾过的四步都还在。
+
+### 算一道题，打一局球
+
+<p align="center">
+  <a href="docs/showcase/zh/01-offline-math-zh.gif"><img src="docs/showcase/zh/01-offline-math-zh.gif" width="372" alt="断开云端后，计算器算出 7 × 6，再加 8 得到 50"></a>
+  <a href="docs/showcase/zh/04-match-point-zh.gif"><img src="docs/showcase/zh/04-match-point-zh.gif" width="372" alt="点按乒乓球记分牌，从 9 平打到 13 比 11"></a>
+</p>
+
+断开云端，接着算完 7 × 6 + 8。再用记分牌从 9 平打到 13 比 11。每次按键和加分都在本机完成。
+
+### 换色不停表，计圈见分晓
+
+<p align="center">
+  <a href="docs/showcase/zh/02-live-redesign-zh.gif"><img src="docs/showcase/zh/02-live-redesign-zh.gif" width="372" alt="给专注钟换上靛蓝和金色，倒计时没有重置"></a>
+  <a href="docs/showcase/zh/08-lap-timer-zh.gif"><img src="docs/showcase/zh/08-lap-timer-zh.gif" width="372" alt="用秒表记录两圈，比较 4.443 秒和 5.468 秒"></a>
+</p>
+
+倒计时进行到一半，给它换套配色。再做一块计圈秒表，看看哪一圈快了 1.025 秒。
+
+### 两座城市，两条轨道
+
+<p align="center">
+  <a href="docs/showcase/zh/06-two-cities-zh.gif"><img src="docs/showcase/zh/06-two-cities-zh.gif" width="372" alt="断开云端后，东京和伦敦的时钟继续同步走时"></a>
+  <a href="docs/showcase/zh/05-two-orbits-zh.gif"><img src="docs/showcase/zh/05-two-orbits-zh.gif" width="372" alt="地球绕太阳运行，月球同时绕地球运行"></a>
+</p>
+
+并排对照东京和伦敦的时间。再看一张会动的示意图，跟着月球绕地球，跟着地球绕太阳。
+
+### 写张明信片，整理一组照片
+
+<p align="center">
+  <a href="docs/showcase/zh/07-kyoto-postcard-zh.gif"><img src="docs/showcase/zh/07-kyoto-postcard-zh.gif" width="372" alt="把备忘录变成京都明信片，写下约定，重新打开后文字还在"></a>
+  <a href="docs/showcase/zh/14-live-folders-zh.gif"><img src="docs/showcase/zh/14-live-folders-zh.gif" width="372" alt="在左边收藏一张照片，右边的收藏视图从三项变成四项"></a>
+</p>
+
+在京都日落上写下约定。打开同一目录的两张卡片，左边收藏一张照片，右边的收藏列表立即更新，全程离线。
+
+### 给网页多留一点空间
+
+<p align="center">
+  <a href="docs/showcase/zh/11-orbit-zh.gif"><img src="docs/showcase/zh/11-orbit-zh.gif" width="372" alt="Orbit 的工具栏变薄，当前网页保持打开"></a>
+  <a href="docs/showcase/zh/10-app-dock-zh.gif"><img src="docs/showcase/zh/10-app-dock-zh.gif" width="372" alt="用紫色双列程序坞打开设置和 Orbit"></a>
+</p>
+
+把 Orbit 工具栏改成阅读布局，保留当前网页。再把程序坞排成两列，点图标就能启动应用。
+
+### 一个开关，或六秒钟的呼吸
+
+<p align="center">
+  <a href="docs/showcase/zh/09-lights-out-zh.gif"><img src="docs/showcase/zh/09-lights-out-zh.gif" width="372" alt="单独放在白板上的深色开关与完整设置面板保持同步"></a>
+  <a href="docs/showcase/zh/12-starry-breath-zh.gif"><img src="docs/showcase/zh/12-starry-breath-zh.gif" width="372" alt="白板上的呼吸球用三秒放大、三秒收回"></a>
+</p>
+
+把深色模式开关单独放到白板上。也可以只留一个呼吸球，三秒放大，三秒收回。
+
+[启动虚拟机](#启动虚拟机) · [自己构建](#自己构建)
+
 ## 自己构建
 
 [Windows 构建包](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-v0.0.7-preview.1-build-kit.zip) 含本次发布的源码和两个架构的锁定内核。建议解压到 `D:\AIOS-work` 这样的短路径，在其中的 `AIOS` 目录打开 PowerShell。使用 Windows x64、[7-Zip](https://www.7-zip.org/) 和系统自带的 `curl.exe`、`tar.exe`、`certutil.exe`。首次构建需要联网下载其他工具和依赖。
@@ -101,7 +166,7 @@ Set-Location AIOS
 
 执行上面四条命令可构建同款便携桌面。要体验独立的 Linux 应用开发环境，请执行 `.\AIOS.cmd setup` 和 `.\AIOS.cmd linux-build x86_64`，后者会下载 Linux 微信。开发版支持将密钥加密保存在 Windows 账户中。运行 `.\AIOS.cmd deepseek set`，等到隐藏输入提示后输入自己的密钥，用 `.\AIOS.cmd deepseek status` 核对。
 
-首次打开 [AIOS-Linux-Online.cmd](AIOS-Linux-Online.cmd) 后正常关机，首次为该入口配盘时运行 `.\AIOS.cmd files-init x86_64 --profile linux-online`，再重新打开。这个[实验版](docs/learning/51-linux-online.md)使用单独的磁盘和启动器。预发布 ZIP 直接在来宾中设置密钥。
+首次打开 [AIOS-Linux-Online.cmd](AIOS-Linux-Online.cmd) 后正常关机，首次为该入口配盘时运行 `.\AIOS.cmd files-init x86_64 --profile linux-online`，再重新打开。这个[实验版](docs/learning/51-linux-online.md)使用单独的磁盘和启动器。从发布页下载的系统镜像可以直接在 AIOS 内设置密钥。
 
 </details>
 
@@ -135,4 +200,4 @@ Set-Location AIOS
 
 提交 PR 前请阅读[参与指南](CONTRIBUTING.md)。修改已登记的能力时，同步更新文档和测试。[开发指南](DEVELOPMENT.md) · [研发记录](docs/progress.md)
 
-AIOS 项目代码采用 [MIT 许可证](LICENSE)。随附软件、字体、词典和媒体保留各自的使用条款。[第三方声明](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/THIRD-PARTY-NOTICES.zip)和对应源码随[预发布版](https://github.com/tanguoran/AIOS/releases/tag/v0.0.7-preview.1)提供。
+AIOS 项目代码采用 [MIT 许可证](LICENSE)。随附软件、字体、词典和媒体保留各自的使用条款。[第三方声明](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/THIRD-PARTY-NOTICES.zip)和对应源码随[发布包](https://github.com/tanguoran/AIOS/releases/tag/v0.0.7-preview.1)提供。

@@ -5,35 +5,29 @@
 <p align="center">An experimental Linux operating system where you describe a tool, use it, and change it while it runs.</p>
 
 <p align="center">
-  <a href="https://github.com/tanguoran/AIOS/releases/tag/v0.0.7-preview.1"><b>Download Preview 1</b></a>　·　
+  <a href="https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-v0.0.7-preview.1-x86_64.zip"><strong>↓ Download for Windows · x86-64 ZIP · 555 MiB</strong></a><br>
+  <a href="https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-v0.0.7-preview.1-arm64.zip"><strong>↓ Download for Apple Silicon · ARM64 ZIP · 535 MiB</strong></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/tanguoran/AIOS/releases/latest">Latest release</a>　·　
   <a href="#boot-the-desktop">Setup</a>　·　
   <a href="#connect-deepseek">API key</a>　·　
-  <a href="docs/showcase/README.md">14 demos</a>　·　
+  <a href="#14-live-demos">14 demos</a>　·　
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-[![A handwritten-style postcard, a match-point scoreboard and a live timer change on the AIOS desktop](docs/showcase/en/00-living-canvas-en.gif)](docs/showcase/README.md)
+[![A Kyoto postcard, a match-point scoreboard and a live timer on the AIOS whiteboard](docs/showcase/en/00-living-canvas-en.gif)](docs/showcase/en/00-living-canvas-en.gif)
 
-> **“I'm making pour-over coffee. Give me a checklist and a timer.”**
+> **“I’m making pour-over coffee. Give me a checklist and a timer.”**
 >
-> Tick off three steps. Drag the checklist across the board. Ask AIOS to close the card you moved. The timer keeps running. [Watch the 12-second recording →](docs/showcase/en/13-pour-over-en.gif)
+> Tick off three steps. Drag the checklist away. Ask AIOS to close just the card you moved. The timer keeps running.
 
-The model designs the interface. AIOS owns the data, checks each requested action and handles the clicks. A timer can change color without losing a second. You can lock the model connection and keep using a calculator you just built.
-
-<table>
-<tr>
-<td width="50%"><a href="docs/showcase/en/01-offline-math-en.gif"><img src="docs/showcase/en/01-offline-math-en.gif" alt="The keypad calculates 42 and keeps working after AI is disconnected"></a><br><strong>Keep the tool.</strong> Disconnect AI and finish the calculation.</td>
-<td width="50%"><a href="docs/showcase/en/11-orbit-en.gif"><img src="docs/showcase/en/11-orbit-en.gif" alt="The Orbit browser gets smaller controls while its page stays open"></a><br><strong>Change one part.</strong> Give the current page a slimmer toolbar.</td>
-</tr>
-</table>
-
-[Interactive recipe](docs/showcase/en/03-cook-along-en.gif)　·　[Two time zones](docs/showcase/en/06-two-cities-en.gif)　·　[One dark mode switch](docs/showcase/en/09-lights-out-en.gif)　·　[Two views of one folder](docs/showcase/en/14-live-folders-en.gif)　·　[All recordings](docs/showcase/README.md)
-
-Real AIOS sessions recorded in QEMU. Clips are edited for clarity and speed. Some tasks took follow-up prompts. Layouts can vary. Download the bilingual [GIFs](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-GIFs-ZH-EN.zip), [MP4s](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-MP4-ZH-EN.zip) or [offline gallery](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-Gallery.html).
+The model designs the interface. AIOS owns the data, checks each requested action and handles the clicks. [Watch all 14 demos ↓](#14-live-demos)
 
 ## Boot the desktop
 
-**v0.0.7-preview.1** is a pre-release. Pick **one** ZIP. Each contains an installed, writable UEFI disk with Living Canvas, WebView cards, Orbit, My Files and a Wayland terminal. Bring QEMU or UTM. You can start offline without a key, a compiler, WSL or a separate guest installer. Most system labels are currently in Chinese.
+Choose **one** ZIP for **v0.0.7-preview.1**. Each contains an installed, writable UEFI disk with Living Canvas, WebView cards, Orbit, My Files and a Wayland terminal. Bring QEMU or UTM. You can start offline without a key, a compiler, WSL or a separate guest installer. Most system labels are currently in Chinese.
 
 | Host | Download | Start after extracting the entire ZIP |
 | --- | --- | --- |
@@ -47,7 +41,7 @@ Real AIOS sessions recorded in QEMU. Clips are edited for clarity and speed. Som
 
 **Manual import** · Create a new Q35 x86-64 or ARM64 `virt` VM. Enable UEFI, disable Secure Boot in that VM, and attach the included `.qcow2` as the first writable **VirtIO Block** disk. Choose VirtIO GPU, RNG, tablet/keyboard and networking. On Mac, use **Show Package Contents → Data** on the `.utm` bundle. One NAT adapter gives Orbit and DeepSeek connectivity. The supplied profiles add separate adapters for Linux apps. [Full settings, file locations and troubleshooting](docs/learning/58-uefi.md)
 
-Both architectures were tested in Windows QEMU. **Apple Silicon UTM import still needs a hardware check.** WeChat and other third-party desktop apps are separate installations. Keep a backup and use test data in this preview.
+Both architectures were tested in Windows QEMU. **Apple Silicon UTM import still needs a hardware check.** WeChat and other third-party desktop apps are separate installations. Keep backups and try the system with test data first.
 
 ## Your first minute
 
@@ -77,6 +71,77 @@ Use **F6 → DeepSeek API Key → 锁定** (Lock) to clear the active key and co
 Press **K** to review sharing. A request can include your prompt, recent conversation, board summaries and authorized tool results. Passphrase encryption protects the saved key only. Keep used disks and memory snapshots private. [Storage and permissions](docs/learning/58-uefi.md)
 
 </details>
+
+## 14 live demos
+
+Recorded in AIOS on QEMU. Clips are trimmed and sped up where helpful. Some tasks took follow-up prompts. Select any GIF to see it at full size.
+
+[Bilingual gallery](docs/showcase/README.md) · [Download GIFs](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-GIFs-ZH-EN.zip) · [MP4s](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-MP4-ZH-EN.zip) · [Offline gallery](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-Gallery.html)
+
+### Brew coffee, cook dinner
+
+<p align="center">
+  <a href="docs/showcase/en/13-pour-over-en.gif"><img src="docs/showcase/en/13-pour-over-en.gif" width="372" alt="A coffee checklist moves and closes while the three-minute timer keeps running"></a>
+  <a href="docs/showcase/en/03-cook-along-en.gif"><img src="docs/showcase/en/03-cook-along-en.gif" width="372" alt="All four cooking steps stay checked when the recipe reopens"></a>
+</p>
+
+Move the coffee checklist and close it. The timer keeps running. Reopen the recipe with **F3** and all four steps are still checked.
+
+### Tap a key, score a point
+
+<p align="center">
+  <a href="docs/showcase/en/01-offline-math-en.gif"><img src="docs/showcase/en/01-offline-math-en.gif" width="372" alt="The calculator works offline and adds 8 to the result of 7 × 6"></a>
+  <a href="docs/showcase/en/04-match-point-en.gif"><img src="docs/showcase/en/04-match-point-en.gif" width="372" alt="A table tennis scoreboard goes from 9–9 to 13–11"></a>
+</p>
+
+Disconnect the model and finish the calculation. Then take a table tennis match from 9–9 to 13–11. AIOS handles each tap locally.
+
+### Redesign a timer mid-countdown
+
+<p align="center">
+  <a href="docs/showcase/en/02-live-redesign-en.gif"><img src="docs/showcase/en/02-live-redesign-en.gif" width="372" alt="A running focus timer changes from mint to indigo and gold without restarting"></a>
+  <a href="docs/showcase/en/08-lap-timer-en.gif"><img src="docs/showcase/en/08-lap-timer-en.gif" width="372" alt="A stopwatch compares laps of 4.443 and 5.468 seconds"></a>
+</p>
+
+Change the colors of a running timer. Build a lap timer and see which lap was faster by 1.025 seconds.
+
+### Two cities, two orbits
+
+<p align="center">
+  <a href="docs/showcase/en/06-two-cities-en.gif"><img src="docs/showcase/en/06-two-cities-en.gif" width="372" alt="Clocks in Tokyo and London tick together after the model disconnects"></a>
+  <a href="docs/showcase/en/05-two-orbits-en.gif"><img src="docs/showcase/en/05-two-orbits-en.gif" width="372" alt="The Moon orbits Earth as Earth moves around the Sun"></a>
+</p>
+
+Compare Tokyo and London clocks side by side. Follow the Moon around Earth as the pair travel around the Sun.
+
+### A postcard and a photo collection
+
+<p align="center">
+  <a href="docs/showcase/en/07-kyoto-postcard-en.gif"><img src="docs/showcase/en/07-kyoto-postcard-en.gif" width="372" alt="A note becomes a writable Kyoto postcard and keeps its message when reopened"></a>
+  <a href="docs/showcase/en/14-live-folders-en.gif"><img src="docs/showcase/en/14-live-folders-en.gif" width="372" alt="Starring one file updates the Favorites view from three items to four"></a>
+</p>
+
+Write a note on a Kyoto sunset. Open two views of the same folder and star a photo. Favorites updates immediately, even offline.
+
+### Give Orbit more room
+
+<p align="center">
+  <a href="docs/showcase/en/11-orbit-en.gif"><img src="docs/showcase/en/11-orbit-en.gif" width="372" alt="Orbit keeps its page open while the toolbar changes to a reading layout"></a>
+  <a href="docs/showcase/en/10-app-dock-en.gif"><img src="docs/showcase/en/10-app-dock-en.gif" width="372" alt="The two-column purple dock launches Settings and Orbit"></a>
+</p>
+
+Make Orbit’s toolbar slimmer without leaving the page. Arrange the dock in two columns and launch an app from it.
+
+### A single switch or a quiet moment
+
+<p align="center">
+  <a href="docs/showcase/en/09-lights-out-en.gif"><img src="docs/showcase/en/09-lights-out-en.gif" width="372" alt="One switch changes the same dark mode setting shown in the full system panel"></a>
+  <a href="docs/showcase/en/12-starry-breath-en.gif"><img src="docs/showcase/en/12-starry-breath-en.gif" width="372" alt="A breathing orb expands for three seconds and contracts for three seconds"></a>
+</p>
+
+Pull just the dark mode switch out of Settings. Or make a breathing guide that grows for three seconds and shrinks for three.
+
+[Start AIOS](#boot-the-desktop) · [Build it yourself](#build-it-yourself)
 
 ## Build it yourself
 
@@ -135,4 +200,4 @@ From the project root run `make setup`, shut down the daily VM, then run `make u
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR. Changes to a registered capability include its documentation and a test. [Development guide](DEVELOPMENT.md) · [Progress log](docs/progress.md)
 
-AIOS project code is [MIT licensed](LICENSE). Bundled software, fonts, dictionaries and media retain their own terms. [Notices](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/THIRD-PARTY-NOTICES.zip) and corresponding sources accompany the [pre-release](https://github.com/tanguoran/AIOS/releases/tag/v0.0.7-preview.1).
+AIOS project code is [MIT licensed](LICENSE). Bundled software, fonts, dictionaries and media retain their own terms. [Notices](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/THIRD-PARTY-NOTICES.zip) and corresponding sources accompany the [release](https://github.com/tanguoran/AIOS/releases/tag/v0.0.7-preview.1).
