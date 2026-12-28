@@ -1,0 +1,173 @@
+// Local-only test. All words and clipboard values are synthetic.
+#include "ime.hpp"
+#include "native_input.hpp"
+#include <cassert>
+#include <cstdio>
+
+using namespace canvas::input;
+int main(int argc,char** argv) {
+    assert(argc==1||argc==2);
+    Dictionary d;
+    assert(d.load(argc==1?"ime.bin":argv[1]));
+    Method ime;
+    assert(ime.language==Language::English);
+    ime.cycle();
+    auto first=[&](std::string input,std::string expected){
+        ime.raw=input;ime.refresh(d);
+        if(ime.choices.empty()||ime.choices[0].text!=expected)
+            std::fprintf(stderr,"Unexpected conversion %s -> %s\n",input.c_str(),
+                         ime.choices.empty()?"empty":ime.choices[0].text.c_str());
+        assert(!ime.choices.empty()&&ime.choices[0].text==expected);
+    };
+    first("nihao","你好");first("nihaoshijie","你好世界");
+    first("beijing","北京");first("zhongwen","中文");first("shurufa","输入法");
+    first("zhongwenshurufa","中文输入法");first("jintiantianqi","今天天气");
+    first("nh","你好");first("zgr","中国人");
+    first("dakaiweixin","打开微信");first("nihuiyingyuma","你会英语吗");
+    first("lvse","绿色");first("xi'an","西安");first("shi","是");
+    assert(ime.choices.size()>10);
+    auto original=ime.choices[0].text;
+    ime.step(5);assert(ime.page()==5);
+    ime.step(-5);assert(!ime.page());
+    assert(ime.choose(0,d)==original&&!ime.active());
+    std::string out;
+    assert(ime.key(49,0,d,out)&&ime.key(23,0,d,out)&&ime.key(57,0,d,out)&&out=="你");
+    first("nihao","你好");
+    assert(ime.key(28,1,d,out)&&out=="nihao"&&!ime.active());
+    first("nihao","你好");
+    // Shift+number during a preedit must never pick a numbered candidate.
+    assert(ime.key(42,1,d,out)==false&&ime.active());
+    assert(ime.key(3,1,d,out)&&out=="你好@"&&!ime.active());
+    first("nihao","你好");
+    assert(ime.key(2,1,d,out)&&out=="你好！"&&!ime.active());
+    first("nihao","你好");
+    const auto shorter=std::find_if(ime.choices.begin(),ime.choices.end(),[](auto& c){return c.text=="你";});
+    assert(shorter!=ime.choices.end()&&ime.choose(shorter-ime.choices.begin(),d)=="你");
+    assert(ime.raw=="hao"&&ime.commit(d)=="好");
+    assert(ime.key(52,0,d,out)&&out=="。");
+    assert(ime.key(30,0,d,out));ime.cycle();
+    assert(!ime.active()&&ime.language==Language::Japanese);
+    assert(kana("konnichiha")=="こんにちは");
+    assert(kana("gakkou")=="がっこう");
+    assert(kana("matcha")=="まっちゃ");
+    assert(kana("shin'you")=="しんよう");
+    assert(kana("nihonn")=="にほん");
+    assert(kana("nihonngo")=="にほんご");
+    assert(kana("kannji")=="かんじ");
+    assert(kana("konnya")=="こんにゃ");
+    assert(kana("kon'ya")=="こんや");
+    assert(katakana(kana("ko-hi-"))=="コーヒー");
+    first("nihongo","日本語");first("toukyou","東京");first("kanji","漢字");
+    first("tesuto","テスト");first("konpyu-ta-","コンピューター");
+    first("arigatougozaimasu","ありがとうございます");first("konnichiwa","こんにちは");
+    first("katakana","カタカナ");first("burauza-","ブラウザー");
+    first("watashihanihonjindesu","私は日本人です");
+    assert(ime.key(57,0,d,out)&&ime.converting);
+    assert(ime.key(1,0,d,out)&&!ime.converting&&ime.active()&&out.empty());
+    assert(ime.key(1,0,d,out)&&!ime.active()&&out.empty());
+    first("nihongo","日本語");assert(ime.key(64,0,d,out)&&out=="にほんご");
+    first("nihongo","日本語");assert(ime.key(65,0,d,out)&&out=="ニホンゴ");
+    first("nihongo","日本語");assert(ime.key(68,0,d,out)&&out=="nihongo");
+    first("kyou","今日");first("watashiha","私は");
+    assert(ime.key(57,0,d,out)&&out.empty()&&ime.converting);
+    assert(ime.key(28,0,d,out)&&out=="私は"&&!ime.active());
+    first("nihon","日本");
+    assert(ime.key(28,0,d,out)&&out=="にほん");
+    ime.cycle();assert(!ime.key(30,0,d,out));
+    Editor e;
+    e.limit=20;
+    assert(e.insert("a東京🙂"));
+    assert(e.caret==11&&e.key(14,0)&&e.draft=="a東京");
+    assert(e.key(105,1)&&e.copy(clipboard().request(),true)&&e.draft=="a東");
+    assert(clipboard().text=="京");
+    assert(e.key(44,2)&&e.draft=="a東京");
+    assert(e.key(44,3)&&e.draft=="a東");
+    assert(e.insert(clipboard().text)&&e.draft=="a東京");
+    auto rev=e.revision;
+    assert(!e.insert("\xf0\x9f")&&!e.insert(std::string("x\0y",3))&&e.revision==rev);
+    assert(!e.insert(std::string(15,'z'))&&e.overflow&&e.draft=="a東京");
+    assert(e.key(30,2)&&e.insert("a\r\nb\t中")&&e.draft=="a b 中");
+    e.selectAll();assert(e.insert("a\r\nあい",true)&&e.draft=="a\nあい");
+    assert(e.key(103,0,true)&&e.caret==1);
+    int id=clipboard().request();
+    auto other=clipboard().request();
+    assert(!clipboard().deliver(id,"stale"));
+    assert(!clipboard().deliver(other,"\x01"));
+    assert(clipboard().deliver(other,"correct"));
+    assert(!clipboard().deliver(other,"repeat")&&clipboard().text=="correct");
+    auto& board=clipboard();
+    const int copy=board.request();
+    assert(board.deferPaste("prompt")&&!board.resumePaste("prompt"));
+    const auto deadline=board.expires;
+    const auto wait=std::chrono::milliseconds(1200);
+    board.queued(other,wait);
+    assert(board.expires==deadline);
+    board.queued(copy,wait);
+    board.queued(copy,wait);
+    assert(board.expires==deadline+wait);
+    assert(board.deliver(copy,"新内容"));
+    assert(board.resumePaste("prompt")&&!board.resumePaste("prompt")&&board.text=="新内容");
+    const int moved=board.request();
+    board.queued(moved,wait);
+    assert(board.deferPaste("orbit/1")&&!board.resumePaste("orbit/2"));
+    assert(board.deliver(moved,"next")&&!board.resumePaste("orbit/1"));
+    const int expire=board.request();
+    assert(board.deferPaste("memo"));
+    board.expires=Clipboard::Clock::now()-std::chrono::seconds(1);
+    board.queued(expire,wait);
+    assert(!board.deliver(expire,"late")&&!board.resumePaste("memo")&&board.text=="next");
+    const int over=board.request();
+    assert(!board.deliver(over,std::string(maxText+1,'a'))&&board.text=="next");
+    assert(board.deliver(over,std::string(maxText,'a'))&&board.text.size()==maxText);
+    auto before=board.text;
+    Editor longText;longText.limit=maxText+1;
+    longText.reset(std::string(longText.limit,'b'));longText.selectAll();
+    assert(!longText.copy(board.request(),true)&&!board.pending&&board.text==before);
+    assert(longText.draft.size()==longText.limit&&longText.caret==longText.limit);
+    assert(!longText.insert("a\x80")&&longText.draft.size()==longText.limit);
+    board.clear();
+    assert(!board.pending&&board.deferred.empty()&&board.text.empty());
+    Keyboard k;
+    assert(printable(79,false,k.locks)=='1'&&printable(83,false,k.locks)=='.');
+    k.update(69,true);k.update(69,true,true);k.update(69,false);
+    assert(!printable(79,false,k.locks));
+    k.update(58,true);k.update(58,false);
+    assert(printable(30,false,k.locks)=='A'&&printable(30,true,k.locks)=='a');
+    assert(printable(11,false,k.locks)=='0'&&printable(39,false,k.locks)==';');
+    constexpr int symbolKeys[]={2,3,4,5,6,7,8,9,10,11,12,13,26,27,43,39,40,41,51,52,53};
+    constexpr std::string_view base="1234567890-=[]\\;'" "\x60" ",./";
+    constexpr std::string_view shifted="!@#$%^&*()_+{}|:\"" "~<>?";
+    static_assert(base.size()==std::size(symbolKeys)&&shifted.size()==base.size());
+    for(int side:{42,54}){
+        for(int locks:{0,capsMask,numMask,numMask|capsMask}){
+            k.update(side,true);
+            Editor row;
+            for(int key:symbolKeys)assert(row.key(key,k.mods()|locks));
+            assert(row.draft==shifted);
+            k.update(side,false);
+            for(int key:symbolKeys)assert(row.key(key,k.mods()|locks));
+            assert(row.draft==std::string(shifted)+std::string(base));
+        }
+    }
+    k.update(42,true);k.update(54,true);k.update(42,false);
+    assert(k.mods()==1&&printable(3,k.mods()&1)=='@');
+    k.update(54,false);assert(k.mods()==0);
+    k.update(29,true);k.update(97,true);k.update(29,false);assert(k.mods()==2);
+    k.update(97,false);assert(!k.mods());
+    k.take(57);assert(k.swallow(57,false,true)&&k.swallow(57,true,false)&&!k.swallow(57,true,false));
+    using namespace canvas::native;
+    View view;
+    Item field;field.id="field";field.role=Role::Input;field.box={0,0,200,40};
+    view.items.push_back(field);view.typeToFocus="field";view.editors["field"]={};
+    Interaction input;
+    int submitted=0;input.activate=[&](Id){++submitted;};
+    assert(input.input(view,{Input::Text,0,0,0,0,"中文"}));
+    assert(view.focus=="field");
+    input.input(view,{Input::KeyDown,0,0,30,2});
+    input.input(view,{Input::KeyUp,0,0,30,2});
+    assert(input.input(view,{Input::Cut,0,0,clipboard().request()}));
+    assert(clipboard().text=="中文"&&view.editors.at("field").draft.empty());
+    assert(input.input(view,{Input::Paste,0,0,0,0,"あ\nい"}));
+    assert(view.editors.at("field").draft=="あ い"&&!submitted);
+    std::puts("PASS offline phonetics, conversion, UTF-8 edit, clipboard tickets and native field routing");
+}

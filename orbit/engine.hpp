@@ -21,6 +21,7 @@ public:
     std::function<bool(const uint32_t*, int, int)> frame;
     std::function<void(std::string, bool, bool, bool, std::string)> state;
     std::function<bool(const std::string&)> allowed;
+    std::function<void(int,const std::string&)> selection;
 
     // Configure before start(). The network session cannot switch profiles.
     void setPublic(bool enabled);
@@ -28,7 +29,7 @@ public:
     void resize(int width, int height);
     void visibility(bool visible);
     void input(const Input&);
-    void navigate(const std::string& url);
+    void navigate(const std::string& url,bool user=false,bool ask=false);
     void back();
     void forward();
     void reload();

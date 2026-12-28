@@ -79,7 +79,12 @@ const WidgetSDK=(()=>{
       if(stamp===version&&ports)notify('input_done',{device});
     },0);
   }
-  window.addEventListener('keydown',acknowledge,true);
+  window.addEventListener('keydown',ev=>{
+    // Local ordering only. A following InsertText or Copy must not jump
+    // ahead of the physical key. input_done still follows the default action.
+    if(ev.isTrusted)window.webkit.messageHandlers.widget.postMessage('key-ready');
+    acknowledge(ev);
+  },true);
   window.addEventListener('keyup',ev=>{if(ev.key===' ')acknowledge(ev)},true);
   window.addEventListener('mouseup',acknowledge,true);
   // Internal ordering only. The producer consumes this locally, with no
@@ -358,7 +363,10 @@ const WidgetSDK=(()=>{
       }else notify('error',{version:data.version});
     }
   }
-  return Object.freeze({deliver});
+  function edited(){
+    if(version&&ports)notify('input_done',{device:'keyboard'});
+  }
+  return Object.freeze({deliver,edited});
 })();
 </script></body></html>)WEB";
     return source;

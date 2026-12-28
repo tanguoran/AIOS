@@ -10,9 +10,11 @@ from compile_guest import BUILD, CACHE
 def atlas():
     from PIL import Image, ImageDraw, ImageFont
     chars = {chr(i) for i in range(32, 127)}
-    chars.update(bytes([a, b]).decode("gb2312", "ignore")
-                 for a in [161, 163, *range(176, 248)] for b in range(161, 255))
-    chars.discard("")
+    module = importlib.util.spec_from_file_location("ime_data", Path("tools/ime_data.py"))
+    ime = importlib.util.module_from_spec(module)
+    module.loader.exec_module(ime)
+    ime.compile_data(BUILD)
+    chars.update(ime.coverage())
     files = [Path("tools/type-atlas.mm"), *Path("src").glob("*.cpp"),
              *Path("src").glob("*.hpp"), *Path("orbit").glob("*.cpp")]
     for path in files:

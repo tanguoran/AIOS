@@ -36,8 +36,7 @@ class Host {
     } staged{}, written{};
     std::uint64_t windowEpoch = 0;
     Capture capture = Capture::None;
-    int sx = 0, sy = 0, modifiers = 0;
-    unsigned heldMods = 0;
+    int sx = 0, sy = 0;
     bool visible = true, focused = false, maximized = false, requestFocus = true;
     bool started = false, closing = false, canReopen = false, attached = false;
     bool online = false, placementChanged = false;
@@ -47,7 +46,6 @@ class Host {
     void show(bool open);
     bool route(const Input& ev);
     void focus(bool enabled);
-    void modifier(int key, bool down);
 public:
     // Only the trusted window frame, independent of page or control readiness.
     struct Window {
@@ -64,6 +62,11 @@ public:
     // Actions apply to the trusted frame only. Close ends a live session,
     // while minimize preserves it for restore.
     std::string manageWindow(demo::UI& ui, const std::string& action, cp::Box target = {});
+    std::string inputFocus() const {
+        if(!visible||!focused||!written.ready||!written.visible||closing)return {};
+        return (launcher?"quick/":"orbit/")+std::to_string(windowEpoch);
+    }
+    bool transfer(const Input& e){return !inputFocus().empty()&&e.transfer()&&route(e);}
     bool closingSession() const { return closing; }
     bool compact() const { return launcher.has_value(); }
     bool captured() const { return capture != Capture::None; }

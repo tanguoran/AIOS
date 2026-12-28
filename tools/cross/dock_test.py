@@ -30,6 +30,13 @@ def region(rgb, width, x, y, w, h):
     return b"".join(rgb[(r*width+x)*3:(r*width+x+w)*3] for r in range(y, y+h))
 
 
+def tab_x(left, width, action, *, fixed=False):
+    """Logical center of a floating system control, never a client widget."""
+    controls = {"drag": -3.5, "hide": 3.5, "close": 8.5} if fixed else {
+        "drag": -6, "maximize": 1, "hide": 6, "close": 11}
+    return left + width/2 + controls[action]
+
+
 def key(m, *keys):
     for name in keys:
         m.key(name)
@@ -51,6 +58,21 @@ class Desktop:
         self.u = min(m.width / 160, m.height / 100)
         self.x = round(m.width / self.u) // 2
         self.y = round(m.height / self.u)-5
+        self.fixed = {}
+
+    def presented(self, app, start=0, backend="wayland", *, timeout=120):
+        token = "LINUX presented app=" + app
+        self.serial.wait(token, start, timeout=timeout)
+        line = until(lambda: re.search(token.encode() +
+                rb" view=(\d+) backend=(\w+) popup=0 fixed=(\d) buffer=(\d+x\d+) box=([\d,]+)\n",
+                self.serial.path.read_bytes()[start:].replace(b"\r", b"")), "No complete window record")
+        require(line[2].decode() == backend, "Unexpected display backend")
+        box = tuple(map(int, line[5].split(b",")))
+        self.fixed[app, int(line[1])] = line[3] == b"1"
+        if app == "wechat":
+            require(line[3] == b"1", "WeChat login size hints missing")
+            require(line[4] == (b"280x380" if self.u < 12 else b"560x760"), "Inaccurate density")
+        return int(line[1]), box
 
     def click(self, x, y, delay=.35):
         self.m.click(round(self.u*x), round(self.u*y))
@@ -97,12 +119,26 @@ def dock(arch):
             until(desk.dock_visible, "Base F7 failed")
             key(m, "esc")
             until(lambda: not desk.dock_visible(), "Escape did not fold the Dock")
+            from cards_test import drag
+            def folder_at(x, y):
+                icon = region(frame(m), m.width, x-36, y-36, 72, 72)
+                return icon.count(bytes.fromhex("268bef")) > 500
             desk.grid()
+            until(lambda: folder_at(400,394), "One click did not paint the launcher card")
+            desk.click(71,38.7)
+            until(lambda: not folder_at(400,394), "Window tab did not change the card")
+            desk.click(58,38.7)
+            until(lambda: folder_at(400,394), "Application tab was not restored")
+            drag(m,640,309,-200,-96)
+            until(lambda: folder_at(200,298), "The launcher did not move with the grip")
             desk.grid()
-            # An outside click dismisses the menu as a pair, even over the orb.
-            desk.button(0)
+            until(lambda: not desk.dock_visible(), "Grid button did not fold the card")
+            desk.grid()
+            until(lambda: folder_at(200,298), "Reopening lost the drag position")
+            desk.click(145,12)
+            until(lambda: not folder_at(200,298) and desk.dock_visible(), "Outside click leaked")
             key(m, "f7")
-            until(lambda: not desk.dock_visible(), "Dismissal clicked through to prompt")
+            until(lambda: not desk.dock_visible(), "Dismissal failed to hand back input")
             desk.quiet()
         with guest(arch, "A", logs=Path(name)/"before", **opts) as (_, m, s):
             desk = Desktop(m, s)
@@ -128,7 +164,7 @@ def dock(arch):
             require(b"window=collapsed" in s.command("ai orbit status", "AIOS > "), "Pin launched Orbit")
             desk.grid()
             until(desk.dock_visible, "Reboot failed to restore the Dock")
-            m.move(510, 400)
+            m.move(1120, 100)
             until(lambda: not desk.dock_visible(), "Auto hide did not release the underlying workspace")
             desk.quiet()
     print("PASS", arch, "base and Orbit Dock, paired dismissal, right click, pin and auto-hide reboot", flush=True)
@@ -163,19 +199,6 @@ class Lab(Desktop):
             serial.wait("LINUX ready app=" + app, timeout=45)
         require(b"LINUX process" not in self.log(), "Boot must not start a Linux client")
 
-    def presented(self, app, start=0, backend="wayland"):
-        token = "LINUX presented app=" + app
-        self.serial.wait(token, start, timeout=120)
-        line = until(lambda: re.search(token.encode() +
-                rb" view=(\d+) backend=(\w+) popup=0 fixed=(\d) buffer=(\d+x\d+) box=([\d,]+)\n",
-                self.serial.path.read_bytes()[start:].replace(b"\r", b"")), "No complete window record")
-        require(line[2].decode() == backend, "Unexpected display backend")
-        box = tuple(map(int, line[5].split(b",")))
-        if app == "wechat":
-            require(line[3] == b"1", "WeChat login size hints missing")
-            require(line[4] == (b"280x380" if self.u < 12 else b"560x760"), "Inaccurate density")
-        return int(line[1]), box
-
     def wechat(self):
         self.grid()
         until(self.dock_visible, "Missing Dock")
@@ -189,7 +212,7 @@ class Lab(Desktop):
 
     def client(self, box, fx, fy):
         x, y, w, h = box
-        self.click(x + w*fx, y+5+(h-5)*fy)
+        self.click(x + w*fx, y+3+(h-3)*fy)
 
     def proxy_shown(self, box):
         # Only a small subregion of the bottom action is sampled. No QR
@@ -205,9 +228,32 @@ class Lab(Desktop):
         self.client(box, .76, .058)
         until(lambda: self.proxy_shown(box), "Proxy settings did not open after guest pointer click", 12)
 
+    def check_tab(self, box):
+        # The client draws its own close affordance. The host tab must react
+        # to hover by itself and stop intercepting the old shoulder.
+        from cards_test import drag
+        x, y, w, _ = box
+        cx = round(tab_x(x, w, "close", fixed=True)*self.u)
+        cy = round((y+1.5)*self.u)
+        def red():
+            return sample(frame(self.m), self.m.width, cx, cy) == (241, 108, 104)
+        self.m.move(25, 30)
+        until(red, "Missing compact system close button")
+        self.m.move(cx, cy)
+        until(lambda: not red(), "The tab did not show its controls")
+        self.m.move(round((x+4)*self.u), round((y+11)*self.u))
+        until(red, "Moving into the client did not clear the hover glyph")
+        start = self.serial.offset()
+        drag(self.m, round((x+3)*self.u), cy, 42, 11)
+        time.sleep(.35)
+        tail = self.serial.path.read_bytes()[start:]
+        require(b"LINUX geometry app=wechat" not in tail and red(),
+                "Transparent shoulder still moved the window")
+        print("PASS compact host tab, hover and transparent shoulders", flush=True)
+
     def lifetime(self, box, view):
         x, y, w, h = box
-        self.click(x+w-7.5, y+2.5)
+        self.click(tab_x(x, w, "hide", fixed=True), y+1.5)
         until(lambda: not self.proxy_shown(box), "Minimize left the client visible")
         time.sleep(.45)
         self.grid()
@@ -220,7 +266,7 @@ class Lab(Desktop):
     def close(self, box, view):
         x, y, w, h = box
         start = self.serial.offset()
-        self.click(x+w-2.5, y+2.5)
+        self.click(tab_x(x, w, "close", fixed=True), y+1.5)
         self.serial.wait(f"LINUX unmapped app=wechat view={view} ", start, 25)
         self.serial.wait("LINUX exit app=wechat code=0", start, 25)
         time.sleep(.45)
@@ -253,7 +299,7 @@ def mixed(arch, folder, boot, opts):
         require(not desk.proxy_shown(box) and desk.dock_visible(), "Menu clicked through to WeChat")
         desk.proxy(box)
         x, y, w, h = box
-        drag(m, x*8+39, y*8+18, 480, -72)
+        drag(m, round(tab_x(x, w, "drag", fixed=True)*8), y*8+12, (122-x)*8, (18-y)*8)
         serial.wait("LINUX geometry app=wechat", timeout=10)
         box = (122, 18, w, h)
         require(f"box=122,18,{w},{h}".encode() in desk.log(), "Window did not snap to the board")
@@ -262,16 +308,27 @@ def mixed(arch, folder, boot, opts):
         desk.button(1)
         key(m, "end", "ret")
         serial.wait("DOCK action=0 app= kind=2 accepted=1", timeout=10)
-        legacy.settled_content(m, card)
-        desk.grid()
-        desk.grid()
-        def checkbox():
-            return region(frame(m), m.width, card[0]*8+12, card[1]*8+17, 18, 19)
-        checked = checkbox()
-        desk.click(card[0]+2.5, card[1]+3.5)
-        require(desk.dock_visible() and checkbox() == checked, "Menu clicked through to HTML")
-        legacy.settled_content(m, card)
+        # Hover changes the shade of blue. Check the actual checkbox fill
+        # and prove that the same physical target toggles on the next click.
+        def checked():
+            rgb = region(frame(m), m.width, card[0]*8+12, card[1]*8+17, 18, 19)
+            return sum(rgb[i+2] - rgb[i] > 100 for i in range(0, len(rgb), 3)) > 50
         m.move(1220, 35)
+        legacy.settled_content(m, card)
+        require(checked(), "Seeded checkbox was not checked")
+        desk.grid()
+        desk.click(card[0]+2.5, card[1]+3.5)
+        m.move(1220, 35)
+        legacy.settled_content(m, card)
+        require(desk.dock_visible() and checked(), "Menu clicked through to HTML")
+        desk.click(card[0]+2.5, card[1]+3.5)
+        m.move(1220, 35)
+        legacy.settled_content(m, card)
+        require(not checked(), "Second click did not reach HTML after dismissal")
+        desk.click(card[0]+2.5, card[1]+3.5)
+        m.move(1220, 35)
+        legacy.settled_content(m, card)
+        require(checked(), "Checkbox could not be returned to its original state")
         desk.evidence(arch + "-mix")
         desk.lifetime(box, view)
         legacy.settled_content(m, card)
@@ -285,12 +342,14 @@ def density(arch, folder, boot, opts):
                **dict(opts, resources=(6, 8192))) as (_, m, serial):
         desk = Lab(m, serial)
         view, box = desk.wechat()
+        desk.check_tab(box)
         desk.proxy(box)
         desk.grid()
         until(desk.dock_visible, "High-DPI Dock did not open")
         m.move(350, 300)
         time.sleep(.6)
         desk.evidence(arch + "-2x")
+        desk.grid()
         desk.lifetime(box, view)
         next_view, box = desk.wechat()
         require(next_view > view, "Relaunch recycled the stale window identity")
@@ -315,7 +374,7 @@ def widescreen(arch, folder, boot, opts):
         time.sleep(1.25)
         desk.proxy(box)
         x, y, w, h = box
-        sx, sy = round((x+5)*desk.u), round((y+2)*desk.u)
+        sx, sy = round(tab_x(x, w, "drag", fixed=True)*desk.u), round((y+1.5)*desk.u)
         drag(m, sx, sy, 5-sx, 20-sy)
         serial.wait(f"LINUX geometry app=wechat view={view} box=0,6,{w},{h}", timeout=12)
         until(lambda: desk.proxy_shown((0, 6, w, h)), "Client does not reach usable top-left")
@@ -350,28 +409,44 @@ def isolation(arch, folder, boot, opts):
         print("PASS", arch, "confirmed GTK stopped, raised WeChat, accepted click and opened Dock", flush=True)
         desk.evidence(arch + "-isolation")
         serial.wait("TEST GTK continued", timeout=60)
+        desk.grid()
         desk.close(wx, view)
         # Keyboard must reach GTK, not Orbit, a web card or the prompt.
         time.sleep(.8)
-        # GTK can grow between its first mapped frame and the final font
-        # measurement. Use the settled 1280x800 client for these clicks.
-        m.click(50, 155)
+        # The GTK natural size can change after the first map (font metrics).
+        # Anchor clicks and the resize grip to the actual settled frame.
+        def bounds():
+            rgb = frame(m)
+            border = [x for x in range(m.width) if sample(rgb, m.width, x, 112) == (157, 186, 249)]
+            if len(border) < 2:
+                return None
+            left, stop = border[0], border[-1]+1
+            if left % 8 == stop % 8 == 0 and stop-left >= 1080:
+                return left, stop
+        left, stop = until(bounds, "Missing GTK frame after closing the other window")
+        m.click(left+50, 139)
         time.sleep(.45)
         def entry():
-            return region(frame(m), m.width, 16, 145, 155, 22)
+            return region(frame(m), m.width, left+16, 129, 155, 22)
         before = entry()
         key(m, "a", "i", "o", "s")
         until(lambda: sum(a != b for a, b in zip(before, entry())) > 280, "No GTK input")
         # This GTK control uses a distinct native xdg_popup. It must
         # receive local coordinates and must not create a second task.
-        m.click(325, 155)
+        # Even the natural size of the combo depends on the selected font.
+        # Find its arrow after editing, before the next control's caption.
+        rgb = frame(m)
+        arrow = next((x for x in range(left+236, left+385)
+                      if any(max(sample(rgb, m.width, x, y)) < 128 for y in range(135, 146))), None)
+        require(arrow is not None, "Missing GTK combo arrow")
+        m.click(arrow+4, 140)
         serial.wait("LINUX presented app=gtk view=2 backend=wayland popup=1", timeout=10)
         time.sleep(.45)
         typed = entry()
-        m.click(110, 216)
+        m.click(left+110, 200)
         serial.wait("LINUX unmapped app=gtk view=2 popup=1", timeout=10)
         until(lambda: sum(a != b for a, b in zip(typed, entry())) > 200, "Popup selection not applied")
-        m.click(422, 397)  # standard font chooser, a second real toplevel
+        m.click(arrow+110, 381)  # standard font chooser, a second real toplevel
         serial.wait("LINUX presented app=gtk view=3 backend=wayland popup=0", timeout=12)
         time.sleep(.65)
         desk.grid()
@@ -394,17 +469,22 @@ def isolation(arch, folder, boot, opts):
         key(m, "f6")
         time.sleep(.6)
         # Resize, maximize and restore the unmodified client via AIOS chrome.
-        drag(m, 1269, 789, -208, -128)
-        serial.wait("LINUX geometry app=gtk view=1 box=0,6,135,78", timeout=10)
+        left, stop = until(bounds, "Missing GTK frame after settings")
+        rgb = frame(m)
+        bottom = next((y+1 for y in range(m.height-1, 590, -1)
+                       if sample(rgb, m.width, left+65, y) == (157, 186, 249)), 0)
+        require(bottom and bottom%8==0, "Missing settled lower edge of the GTK frame")
+        drag(m, stop-11, bottom-11, 135*8-(stop-left), (6+78)*8-bottom)
+        serial.wait(f"LINUX geometry app=gtk view=1 box={left//8},6,135,78", timeout=10)
         time.sleep(.8)
         def top_right():
             return region(frame(m), m.width, 1210, 58, 50, 25)
         desktop = top_right()
-        desk.click(135-12.5, 8.5)
+        desk.click(tab_x(left/8, 135, "maximize"), 7.5)
         until(lambda: top_right() != desktop, "GTK maximize did not fill workspace")
-        desk.click(160-12.5, 8.5)
+        desk.click(160-12.5, 7.5)
         until(lambda: top_right() == desktop, "GTK restore lost prior size")
-        desk.click(135-2.5, 8.5)
+        desk.click(tab_x(left/8, 135, "close"), 7.5)
         serial.wait("LINUX unmapped app=gtk view=1 ", timeout=20)
         desk.quiet()
     print("PASS", arch, "GTK resumed, keyboard, popup, chooser, settings, resize, maximize, restore, graceful close", flush=True)
@@ -454,9 +534,11 @@ def x11(arch, folder, boot, opts):
         key(m, "f7", "ret", "down", "down", "ret")
         view, (x, y, w, h) = desk.presented("gtk", backend="xwayland")
         time.sleep(.8)
-        image = region(frame(m), m.width, x*8+12, (y+5)*8+8, w*8-24, (h-5)*8-16)
+        image = region(frame(m), m.width, x*8+12, (y+3)*8+8, w*8-24, (h-3)*8-16)
         require(image.count(b"\xff\xff\xff") > 360 and image.count(b"\0\0\0") > 80, "X11 pixels missing")
-        desk.click(x+w-2.5, y+2.5)
+        # Xwayland can report a fixed size for xeyes. Use the actual
+        # toplevel hints, even though the test borrows the GTK slot.
+        desk.click(tab_x(x, w, "close", fixed=desk.fixed["gtk", view]), y+1.5)
         serial.wait(f"LINUX unmapped app=gtk view={view} ", timeout=20)
         desk.quiet()
     print("PASS", arch, "test-only Xwayland xeyes client displayed and closed", flush=True)

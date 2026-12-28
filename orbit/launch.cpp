@@ -1,5 +1,6 @@
 // Runs from init in the dedicated Orbit guest only.
 #include "playback.hpp"
+#include "download_stage.hpp"
 #include <cerrno>
 #include "../src/linux_wire.h"
 #include <cstdio>
@@ -116,7 +117,7 @@ void cardMounts() {
 }
 #endif
 
-void webRoot(bool online, bool cards=false) {
+void webRoot(bool online, bool cards=false, bool staging=false) {
     const int uid=cards ? 1004 : 1002;
     int external=-1;
     if(online){
@@ -139,7 +140,7 @@ void webRoot(bool online, bool cards=false) {
     check(unshare(CLONE_NEWNS),"web mounts");
     check(mount(nullptr,"/",nullptr,MS_REC|MS_PRIVATE,nullptr),"private mounts");
     dir("/web",0755);
-    const char* disk="/dev/vdb";
+    const char* disk=access("/etc/aios-portable",F_OK)==0?"/dev/vda3":"/dev/vdb";
     int fd=-1;
     for (int i=0;i<100 && (fd=open(disk,O_RDONLY|O_CLOEXEC))<0;++i) usleep(50000);
     check(fd,"Orbit web disk");
@@ -165,6 +166,13 @@ void webRoot(bool online, bool cards=false) {
             bind(name,target.c_str());
         }
         exposePlayback();
+        if(staging){
+            const char* dest="/web/tmp/incoming";
+            dir(dest,0700);
+            bind(orbit::staging::drop,dest);
+            check(mount(nullptr,dest,nullptr,MS_BIND|MS_REMOUNT|MS_NOSUID|MS_NODEV|MS_NOEXEC,nullptr),
+                  "download staging flags");
+        }
     }
     // Bubblewrap writes its own uid_map when entering a user namespace.
     check(mount("proc","/web/proc","proc",MS_NOSUID|MS_NODEV|MS_NOEXEC,"hidepid=2"),"web proc");
@@ -220,13 +228,13 @@ void startCards(pid_t parent) {
 }
 #endif
 
-pid_t startWeb(const char* mode) {
+pid_t startWeb(const char* mode, bool staging) {
     pid_t parent=getpid();
     pid_t pid=fork();
     check(pid,"web fork");
     if(!pid) {
         identify(1002);
-        webRoot(*mode=='W');
+        webRoot(*mode=='W',false,staging);
         check(prctl(PR_SET_PDEATHSIG,SIGTERM),"web lifetime");
         if(getppid()!=parent)_exit(1);
         execl("/usr/bin/web-runtime","web-runtime",mode,nullptr);
@@ -275,6 +283,21 @@ long sample(int& processes,int& handles) {
     return total*(sysconf(_SC_PAGESIZE)/1024);
 }
 
+// Only init's root shutdown hook may request this. Have the live parent
+// signal its own unreaped children, never a PID read from a file. Removal
+// of the private spool acknowledges that its writable handles are gone.
+constexpr const char* shutdownMarker="/run/orbit-pids/stopping";
+bool stopping(){return access(shutdownMarker,F_OK)==0;}
+int drain(){
+    if(!orbit::staging::writable())return 0;
+    if(mkdir(shutdownMarker,0700)&&errno!=EEXIST)return 1;
+    for(int i=0;i<100;++i){
+        if(access(orbit::staging::drop,F_OK))return errno==ENOENT?0:1;
+        usleep(50000);
+    }
+    return 1;
+}
+
 [[noreturn]] void supervise(pid_t host,const char* mode) {
     check(prctl(PR_SET_PDEATHSIG,SIGTERM),"supervisor lifetime");
     // Reap sandbox helpers and the fixture even when the web UI exits first.
@@ -286,6 +309,7 @@ long sample(int& processes,int& handles) {
 #endif
     const bool standalone=!std::strcmp(mode,"C")||!std::strcmp(mode,"W");
     for(;;) {
+        if(stopping())_exit(0);
         pid_t app=-1;
         if(standalone) {
             app=fork();
@@ -299,12 +323,21 @@ long sample(int& processes,int& handles) {
                 fatal("exec orbit");
             }
         }
-        pid_t web=startWeb(mode);
-        int count=0,handles=0,status=0;
+        bool staging=orbit::staging::prepare(true);
+        pid_t web=startWeb(mode,staging);
+        int count=0,handles=0,status=0,draining=0;
         long peak=0;
         // A/B controls live in the host. Closing their browser session ends
         // only WebKit and its helpers, leaving the host and listener alive.
         while(waitpid(standalone?app:web,&status,WNOHANG)==0) {
+            if(staging&&stopping()){
+                if(draining==0||draining==10){
+                    const int signal=draining?SIGKILL:SIGTERM;
+                    if(standalone)kill(app,signal);
+                    kill(web,signal);
+                }
+                ++draining;
+            }
             long rss=sample(count,handles);
             if(rss>peak)peak=rss;
             usleep(100000);
@@ -326,17 +359,25 @@ long sample(int& processes,int& handles) {
         }
         fprintf(stderr,"Orbit closed peak_rss_kib=%ld remaining=%d rss_kib=%ld fds=%d\n",peak,count,rss,handles);
         // A new session must not overlap any helper of the old one.
-        while(count || !reopen(host)){
+        while(count){
             usleep(50000);
             while(waitpid(-1,&status,WNOHANG)>0){}
-            if(count)sample(count,handles);
+            sample(count,handles);
+        }
+        if(staging)orbit::staging::prepare(false);
+        while(!reopen(host)){
+            if(stopping())_exit(0);
+            usleep(50000);
+            while(waitpid(-1,&status,WNOHANG)>0){}
         }
     }
 }
 }
 
-int main() {
-    if (geteuid()!=0 || getppid()!=1) return 1;
+int main(int argc,char** argv) {
+    if (geteuid()!=0) return 1;
+    if (argc==2&&!std::strcmp(argv[1],"--drain"))return drain();
+    if (argc!=1||getppid()!=1) return 1;
     char line[4096]{};
     FILE* args=std::fopen("/proc/cmdline","r");
     if (!args || !std::fgets(line,sizeof line,args)) return 1;
@@ -385,7 +426,7 @@ int main() {
     check(pid,"supervisor fork");
     if(!pid){
         if(getenv("AIOS_LINUX"))
-            for(int i=0;i<GUI_COUNT;++i)close(GUI_FIRST+i);
+            for(int i=GUI_FIRST;i<=GUI_INSTALLER_FD;++i)close(i);
         supervise(host,profile.c_str());
     }
     // The scene changes composition only. The web service still runs as WA.

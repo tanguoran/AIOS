@@ -1,5 +1,7 @@
 # 系统架构
 
+**[个人文件服务](file-service.md)**　L4 通过 `system.files` 核对受信图形进程，异步转交独立的 `aios-files`。后者以低权限独占已配对的 ext4 卷，管理逻辑用户根、目录、不可变文件版本与事务回执。个人对象和设置仍在对象盘。Windows QEMU 双架构已接入，日常配置显式初始化。[原生文件夹卡片](learning/53-folder-cards.md)在 L6 通过后台查询取得目录页，用独立的本地显示记录恢复位置和已确认条件。多张卡片共享文件服务的变更序号，各自持有查询与历史。[项目检索](filesystem.md)、[Linux 应用共享](filesystem-capabilities.md)按后续阶段推进。
+
 **[开机桌面](learning/49-desktop-restore.md)**　L6 在画面提交后通过 `system.desktop` 按用户保存原生场景和 WebView 清单。L4 把业务数据与展示记录分开。重启时 L6 校验视图、建立新的运行期身份和绑定，从 `system.objects` 读取当前数据。整个恢复过程无需 L5 推理。Orbit 单独启动为空地址框。
 
 **[v0.0.7 卡片架构](web-cards.md)**　[应用](application-framework.md#下一版的应用分工)发布业务能力和可选界面。L4 Core 管理授权并核实业务结果，L5 通过 MCP 按最新状态设计界面，L6 维护 Card 的身份、VU 外框、焦点和可用动作，按[统一显示契约](app-surface.md#统一显示契约)合成各 Surface 提交的画面。[P0 测试镜像](learning/42-surface-cards.md)已接入十张 Web 卡片，每卡一个独立的 UI WebView。[Orbit](orbit.md#混合卡片验证) 将尝试在同一卡片内组合控件与独立网页。[Linux 原生应用兼容](linux-apps.md)以微信为样例。应用直接使用标准 Linux 接口，AIOS 提供运行环境、[程序坞](dock.md)和窗口管理，不要求应用适配 AI 框架。独立的[双架构实验镜像](learning/50-linux-apps.md)已用 wlroots 验证官方微信和 GTK 3 的 Wayland 窗口，另用 xeyes 验证 Xwayland。[P1 开发镜像](learning/43-ai-web-cards.md)在 Orbit 之外增加了独立的离线卡片服务。无 WPE 基础版保留。

@@ -5,14 +5,17 @@
 #include <optional>
 #include "board_motion.hpp"
 #include "protocol_ui.hpp"
+#include "file_open.hpp"
 #include "workspace.hpp"
 #ifdef AIOS_ORBIT
 #include "host.hpp"
+#include "downloads.hpp"
 #endif
 #ifdef AIOS_WEB_CARDS
 #include "cards-host.hpp"
 #endif
 #include <cstdio>
+#include <ctime>
 #include <set>
 #include <utility>
 
@@ -235,7 +238,8 @@ std::vector<cp::Box> UI::externalAreas() const {
     if(cardsHost&&!checks)cardsHost->appendAreas(areas);
 #endif
     if(!checks)for(const auto& w:windows.written)
-        if(w.key.kind==canvas::wm::Kind::Linux&&!w.minimized)areas.push_back(w.box);
+        if((w.key.kind==canvas::wm::Kind::Linux||w.key.kind==canvas::wm::Kind::Launcher)&&!w.minimized)areas.push_back(w.box);
+    if(!checks)for(const auto& v:folders.views)if(!v.minimized)areas.push_back(v.box);
     if(prefs.visible()&&!checks)areas.push_back(prefs.box);
     return areas;
 }
@@ -769,7 +773,14 @@ void UI::toolbar() {
     // Let a short-lived status use the subtitle on narrow displays. It
     // must not move a button between pointer down and release.
     const bool subtitle=personal&&extra<12&&!offer&&!drag.owner&&(arrival||!model.notice.empty());
-    if(!subtitle)label("Living Canvas",X(16),cy,1.94,shell.dim);
+    if(!subtitle)label("Living Canvas",X(15.5),cy,1.82,shell.dim);
+    const auto language=physical({29,0,6,work::top});
+    const bool active=ime.language!=canvas::input::Language::English;
+    const bool over=language.contains(mx,my);
+    box({language.x,language.y+px(1),language.w,language.h-2*px(1)},
+        over?shell.hover:active?shell.pale:shell.field,px(1.25));
+    label(ime.label(),language.cx(),cy,1.92,active||over?shell.blue:shell.dim,1,true);
+    if(!checks&&panel==Panel::None)add(language,"ime/cycle");
 #ifdef AIOS_ORBIT
     if(appHost&&!checks)appHost->drawRestore(*this);
 #endif
@@ -815,7 +826,7 @@ void UI::toolbar() {
         else action(75+extra,17,"允许辅助绘图","resume-visuals",true);
     }
     if(subtitle)
-        statusText(15,20,arrival?"新提醒   ·   F4":model.notice,arrival?shell.blue:shell.ink);
+        statusText(15,14,arrival?"新提醒   ·   F4":model.notice,arrival?shell.blue:shell.ink);
     else if(arrival&&!drag.owner&&!offer)
         statusText(statusStart,92-statusStart+extra,"新提醒   ·   F4",shell.blue);
     else if(drag.owner)
@@ -826,7 +837,9 @@ void UI::toolbar() {
     else statusText(statusStart,(offer?74:92)-statusStart+extra,model.notice,shell.ink);
     if(enabled&&!working&&!typing&&panel==Panel::None)
         action(93+extra,13,"上下文   K","context",false);
-    statusText(106+extra,18,enabled?modelName:date,shell.dim);
+    if(credential.available&&!enabled&&!working&&!typing&&panel==Panel::None)
+        action(106+extra,18,"DeepSeek API Key","connect-key",true);
+    else statusText(106+extra,18,enabled?modelName:date,shell.dim);
     divider(125+extra);
     box({X(127+extra),cy-px(.48),px(.96),px(.96)},offlineCanvas?shell.dim:connected?shell.green:0xdb9139,px(.48));
     label(offlineCanvas?"离线模式":connected?"网络已连接":"等待网络",X(129+extra),cy,1.7,shell.dim);
@@ -843,6 +856,11 @@ void UI::toolbar() {
 }
 
 #include "settings_paint.hpp"
+#include "folder_paint.hpp"
+#include "file_paint.hpp"
+#ifdef AIOS_ORBIT
+#include "download_paint.hpp"
+#endif
 
 void UI::controls() {
     if(cloud){toolbar();return;}
@@ -893,6 +911,119 @@ void UI::controls() {
     label("Canvas Protocol   0.1",left+px(152),y,1.78,muted,2);
 }
 
+// The display owns all caret locations. Store only whole UTF-8 boundaries,
+// in pixels from the last rendered text, including the current horizontal pan.
+void UI::placeCursor(canvas::input::Editor& field,int x,int y,bool extend) {
+    if(stops.empty())return;
+    auto distance=[&](const auto& s){
+        return int64_t(std::abs(y-s.y))*100000+std::abs(x-s.x);
+    };
+    auto best=std::min_element(stops.begin(),stops.end(),[&](auto a,auto b){
+        return distance(a)<distance(b);
+    });
+    field.caret=best->offset;
+    if(!extend)field.anchor=field.caret;
+    field.clamp();
+}
+void UI::editBox(canvas::input::Editor& field,Rect area,double size,int rows) {
+    const auto& colors=canvas::chrome(darkChrome);
+    const auto old=clip;
+    clip=clipTo(clip,area);
+    stops.clear();
+    field.clamp();
+    const auto& value=field.draft;
+    const auto a=std::min(field.caret,field.anchor),b=std::max(field.caret,field.anchor);
+    const int height=px(3.1),font=px(size);
+    int current=int(std::count(value.begin(),value.begin()+field.caret,'\n'));
+    int first=std::max(0,current-rows+1);
+    for(int row=0,start=0;row<first+rows;++row){
+        auto end=field.lineEnd(start);
+        if(row>=first){
+            const int y=area.cy()+(2*(row-first)+1-rows)*height/2;
+            const auto lineText=value.substr(start,end-start);
+            const auto cursor=std::clamp(field.caret,size_t(start),end);
+            const int width=int(std::ceil(runWidth(*this,lineText,font,false)));
+            const int offset=int(std::round(runWidth(*this,value.substr(start,cursor-start),font,false)));
+            const int leftEdge=area.x+2-std::max(0,std::min(width,offset+px(2))-area.w+5);
+            double x=leftEdge;
+            for(size_t i=start;;){
+                int pos=int(std::round(x));
+                stops.push_back({pos,y,i});
+                if(i==field.caret){
+                    imeX=pos;imeY=y;
+                    box({pos-1,y-font*2/3,std::max(2,px(.17)),font*4/3},colors.blue);
+                }
+                if(i==end)break;
+                const auto from=i;
+                x+=glyphAdvance(*this,codepoint(value,i),font,false);
+                if(from>=a&&from<b)
+                    box({pos,y-height/2,int(std::round(x))-pos,height},colors.blue,0,65);
+            }
+            label(lineText,leftEdge,y,size,colors.ink);
+        }
+        if(end==value.size())break;
+        start=int(end+1);
+    }
+    clip=old;
+}
+
+// No client, template, model or trial renderer ever receives the preedit.
+void UI::candidates() {
+    if(!ime.active()||checks)return;
+    const auto& colors=canvas::chrome(darkChrome);
+    const auto old=clip;
+    const auto first=ime.page(),last=std::min(first+ime.pageSize,ime.choices.size());
+    int widths[canvas::input::Method::pageSize]{};
+    int sum=0;
+    for(size_t i=first;i<last;++i){
+        int w=std::clamp(textWidthVU(ime.choices[i].text,2.1)+6,9,25);
+        widths[i-first]=w;sum+=w;
+    }
+    int total=std::max(sum+3,45);
+    int w=px(total),h=px(11);
+    int x=std::clamp(imeX-px(3),px(1),std::max(px(1),W-w-px(1)));
+    int y=imeY+px(3);
+    if(typing)y=H-px(10+3*std::min(3,int(std::count(prompt.draft.begin(),prompt.draft.end(),'\n'))))-h;
+    else if(y+h>H-px(1))y=imeY-px(3)-h;
+    y=std::clamp(y,px(6.3),H-h);
+    Rect panelBox{x,y,w,h};
+    shade(panelBox,px(1.4),55);
+    box(panelBox,colors.edge,px(1.65));
+    box({x+1,y+1,w-2,h-2},colors.paper,px(1.65));
+    add(panelBox,"ime/border");
+    int cy=y+px(2.7);
+    label(ime.zh()?"拼音":"かな",x+px(1.7),cy,1.58,colors.dim);
+    const auto& preview=!ime.zh()&&ime.converting&&ime.selected<ime.choices.size()?ime.choices[ime.selected].text:ime.preedit;
+    clip=clipTo(old,{x+px(6),y,w-px(21),px(5)});
+    int edge=std::min(0,clip.w-int(std::ceil(runWidth(*this,preview,px(2.02),false))));
+    label(preview,clip.x+edge,cy,2.02,colors.ink);
+    clip=old;
+    auto pages=(ime.choices.size()+ime.pageSize-1)/ime.pageSize;
+    if(pages>1){
+        label(to_string(first/ime.pageSize+1)+"/"+to_string(pages),x+w-px(10.8),cy,1.5,colors.dim,1);
+        for(int i=0;i<2;++i){
+            Rect target{x+w-px(8-i*4),y,px(4),px(5)};
+            if(target.contains(mx,my))box(target,colors.hover,px(1));
+            label(i?">":"<",target.cx(),cy,2,colors.blue,1,true);
+            add(target,i?"ime/next":"ime/prev");
+        }
+    }
+    box({x+px(1.5),y+px(5.1),w-px(3),1},colors.edge);
+    int cur=0;
+    for(size_t i=first;i<last;++i){
+        int width=widths[i-first];
+        Rect r{x+px(cur+1.5),y+px(5.7),px(width),px(4.6)};
+        cur+=width;
+        bool chosen=i==ime.selected;
+        if(chosen||r.contains(mx,my))box(r,chosen?colors.primary:colors.hover,px(1.1));
+        label(to_string(i-first+1),r.x+px(1),r.cy(),1.54,chosen?white:colors.dim);
+        clip=clipTo(old,{r.x+px(3),r.y,r.w-px(3.4),r.h});
+        label(ime.choices[i].text,clip.x,r.cy(),2.1,chosen?white:colors.ink);
+        clip=old;
+        add(r,"ime/pick/"+to_string(i));
+    }
+}
+
 void UI::cloudControls() {
     const auto& shell=canvas::chrome(darkChrome);
     const auto area=model.runtime.discover().area;
@@ -920,33 +1051,38 @@ void UI::cloudControls() {
         return wrapGlyphs(*this,source,px(width),px(size));
     };
     const int cy=Y(work::orbY);
-    const Rect old=clip;
 
     // Expand from a single anchored orb. Keep native controls and the working
     // area live while typing. Proportional glyph widths determine the length.
+    const auto& draft=prompt.draft;
     double extent=0;
-    for(unsigned char c:draft){
-        auto g=type.find(c);
-        if(g!=type.end())extent+=g->second.advance*(2.02/(48.*64.));
+    int rows=0;
+    for(size_t i=0;;){
+        const auto end=prompt.lineEnd(i);
+        extent=std::max(extent,runWidth(*this,draft.substr(i,end-i),px(2.02),false)/unit);
+        ++rows;
+        if(end==draft.size())break;
+        i=end+1;
     }
-    int width=typing?std::clamp(int(std::ceil(extent+15)),30,76):8;
-    const auto bar=dock({work::orbX-width/2,work::orbY-4,width,8});
+    rows=std::min(rows,4);
+    const int width=typing?std::clamp(int(std::ceil(extent+15)),30,76):8;
+    const int extraHeight=typing?(rows-1)*3:0;
+    const auto bar=dock({work::orbX-width/2,work::orbY-4-extraHeight,width,8+extraHeight});
     const int cx=typing?bar.x+bar.w-px(4):X(work::orbX);
     const int r=px(work::orbRadius);
     Rect orb{cx-r,cy-r,r*2,r*2};
     if(typing){
-        box(bar,0x7091bd,bar.h/2,110);
-        box({bar.x+1,bar.y+1,bar.w-2,bar.h-2},shell.paper,bar.h/2-1,222);
-        clip=clipTo(old,{bar.x+px(3),bar.y,bar.w-px(12),bar.h});
-        if(draft.empty())label("输入英文问题",bar.x+px(3),cy,1.83,shell.muted);
-        else label(draft+"|",bar.x+px(3)+std::min(0,px(width-13-extent)),cy,2.02,shell.ink);
-        clip=old;
-        add(bar,"edit",0,0,bar.h/2);
+        const int radius=px(4);
+        box(bar,prompt.overflow?0xc14944:0x7091bd,radius,150);
+        box({bar.x+1,bar.y+1,bar.w-2,bar.h-2},shell.paper,radius-1,245);
+        if(draft.empty())label("输入问题",bar.x+px(3.6),cy,1.83,shell.muted);
+        editBox(prompt,{bar.x+px(3),bar.y,bar.w-px(12),bar.h},2.02,rows);
+        add(bar,"edit",0,0,radius);
     }
-    // The orb is painted over the shelf, but its hit must stay under an
-    // open menu's outside-click catcher until both press and release finish.
-    if(!this->dock.showing())add(orb,working?"stop":typing?(draft.empty()?"close-chat":"send"):"prompt",0,0,r);
-    const bool hovering=!this->dock.showing()&&!hits.empty()&&hits.back().contains(mx,my);
+    // A launcher is a Canvas card. The prompt remains available for asking
+    // the model to edit the design while the user is looking at it.
+    add(orb,working?"stop":typing?(draft.empty()&&!ime.active()?"close-chat":"send"):"prompt",0,0,r);
+    const bool hovering=!hits.empty()&&hits.back().contains(mx,my);
     const int alpha=working||typing?244:hovering?220:162;
     // Blend directly with the current scene. No opaque backing or bottom dock.
     for(int y=-r;y<r;y++)for(int x=-r;x<r;x++){
@@ -959,14 +1095,14 @@ void UI::cloudControls() {
         dot(cx+x,cy+y,tint,int(alpha*std::min(1.,(1.-d)*r+.5)));
     }
     if(working)box({cx-px(.83),cy-px(.83),px(1.66),px(1.66)},white,px(.35));
-    else if(typing&&!draft.empty()){
+    else if(typing&&(!draft.empty()||ime.active())){
         line(cx,cy-px(1.2),cx,cy+px(1.2),white,px(.32));
         for(int sign:{-1,1})line(cx,cy-px(1.2),cx+sign*px(1.1),cy,white,px(.32));
     }else{
         star((cx-left)/unit-dx-.14,work::orbY+.12,1.65,white);
         star((cx-left)/unit-dx+1.07,work::orbY-1.01,.58,white);
     }
-    if(typing||panel!=Panel::None||this->dock.open)return;
+    if(typing||panel!=Panel::None||(this->dock.open&&!reading))return;
     if(!reading){
         if(!answer.empty()||working){
             auto rows=wrap(expandAnswer?"回答后自动展开":answer.empty()?"正在回答…":answer,25,1.74);
@@ -982,11 +1118,11 @@ void UI::cloudControls() {
         }
         return;
     }
-    auto rows=wrap(answer.empty()?"正在等待回复…":answer,68,2.04);
+    auto answerLines=wrap(answer.empty()?"正在等待回复…":answer,68,2.04);
     constexpr int count=9;
-    int pages=(int(rows.size())+count-1)/count;
+    int pages=(int(answerLines.size())+count-1)/count;
     page=std::clamp(page,0,pages-1);
-    int lines=std::min(count,int(rows.size())-page*count);
+    int lines=std::min(count,int(answerLines.size())-page*count);
     int start=86-16-lines*4;
     auto sheet=dock({42,start,76,86-start});
     surface(sheet);
@@ -997,7 +1133,7 @@ void UI::cloudControls() {
     icon("dismiss",close.cx(),close.cy(),shell.dim);
     add(close,"close-chat");
     for(int i=0;i<lines;++i)
-        label(rows[page*count+i],X(46),Y(start+10+i*4),2.04,shell.ink);
+        label(answerLines[page*count+i],X(46),Y(start+10+i*4),2.04,shell.ink);
     if(page>0)button({45,78,13,6},"prev-page","上一页");
     if(pages>1)label(to_string(page+1)+" / "+to_string(pages),X(63),Y(81),1.8,shell.dim,1);
     if(page+1<pages)button({68,78,13,6},"next-page","下一页");
@@ -1027,6 +1163,11 @@ void UI::overlay() {
     }
     hits.clear();
     box({0,0,W,H},0x0c1f40,0,113);
+#ifdef AIOS_ORBIT
+    if(panel==Panel::Downloads&&downloadsView)return paintDownloads();
+#endif
+    if(panel==Panel::Credential)return paintCredential();
+    if(panel==Panel::File&&fileView)return paintFile();
     const auto desktop=model.runtime.discover().area;
     const int trim=panel==Panel::Inbox&&!month.visible()?10*(5-std::clamp(int(inbox.size()),1,5)):0;
     const int dx=(desktop.w-work::width)/2,dy=(desktop.h-work::bottom+trim)/2;
@@ -1143,13 +1284,15 @@ void UI::overlay() {
             return;
         }
         textAt("本机资料库",28,16,2.9,shell.ink,true);
-        const auto search=popup({49,13,55,6});
+        button({44,13,15,6},"我的文件","folders",false);
+        const auto search=popup({61,13,43,6});
         box(search,darkChrome?shell.field:0xf1f5fc,px(1.8));
-        if(p.query.empty())textAt("直接输入，搜索标题或正文",51,16,1.86,shell.dim);
-        else{
-            string text=p.query;
-            while(!text.empty()&&runWidth(*this,text,px(1.95),false)>px(42))text.erase(0,1);
-            textAt(text+"|",51,16,1.95,shell.ink);
+        if(searchBox.draft!=p.query)searchBox.reset(p.query);
+        if(p.query.empty())textAt("搜索标题或正文",63,16,1.86,shell.dim);
+        editBox(searchBox,popup({63,13,31,6}),1.95,1);
+        add(search,"lib-edit");
+        add(physical({29,0,6,work::top}),"ime/cycle");
+        if(!p.query.empty()){
             auto clear=popup({95,13,9,6});
             label("清空",clear.cx(),clear.cy(),1.78,shell.blue,1,true);
             add(clear,"lib-clear");
@@ -1314,11 +1457,11 @@ void UI::overlay() {
     }
     if(panel==Panel::Help){
         title("画布操作");
-        sub("拖动吸附网格点   ·   Esc 取消拖动",42);
+        sub(cloud?"Ctrl + Space   英语 / 拼音 / 日语":"拖动吸附网格点   ·   Esc 取消拖动",42);
         sub(cloud?"点小球或按 / 提问    ·    Enter 发送":"左右键调整等待时间   ·   D 展开明细",46);
         sub(cloud?"K 上下文   ·   G 布局与撤销":"A 闹钟   ·   T 时钟   ·   P 固定分析窗",50);
         if(cloud&&personal)sub("F4 提醒   ·   F5 资料   ·   F6 设置",54);
-        sub(cloud?"C 清空   ·   V 仅文字   ·   Esc 返回":"C 清空   ·   R 恢复   ·   Esc 返回",58);
+        sub(cloud?"Ctrl  +  A 全选  /  C 复制  /  V 粘贴  /  Z 撤销":"C 清空   ·   R 恢复   ·   Esc 返回",58);
     }else if(panel==Panel::Power){
         title("关闭 AIOS");
         sub("确认安全关闭虚拟机？",48);
@@ -1364,7 +1507,7 @@ void UI::draw(canvas::BoardMotion* motion,std::chrono::steady_clock::time_point 
     const auto target=physical(drag.target);
     if(drag.owner)guides(target);
     // Trial renderers and pointer captures always use exact logical geometry.
-    if(checks||drag.owner||prefs.dragging)motion=nullptr;
+    if(checks||drag.owner||prefs.dragging||folders.dragging)motion=nullptr;
     const auto shown=[&](const cp::Node& n){return n.visible&&binding(n,"visible",1);};
     using namespace canvas::wm;
     using Motion=canvas::BoardMotion;
@@ -1399,13 +1542,24 @@ void UI::draw(canvas::BoardMotion* motion,std::chrono::steady_clock::time_point 
     if(cardsHost&&!checks)cardsHost->collect(scene,true);
 #endif
     if(desktop&&windows.external)windows.external->collect(scene,windows.status);
+    if(!checks)for(const auto& v:folders.views)
+        scene.push_back({{Kind::Folder,v.id,1},v.box,"文件夹 "+to_string(v.id),App::None,
+                         v.minimized,false,v.restored,v.maximized});
     if(prefs.visible()&&!checks)
         scene.push_back({{Kind::Settings,0,prefs.generation},prefs.box,"设置"});
     if(drag.owner){
         auto i=std::find_if(scene.begin(),scene.end(),[&](auto& w){return w.key.kind==Kind::Board&&w.key.id==drag.owner;});
         if(i!=scene.end())std::rotate(i,i+1,scene.end());
     }
+    if(desktop){
+        if(panel!=Panel::None)dock.fold();
+        if(dock.showing()){
+            dock.place(model.runtime.discover().area);
+            scene.push_back({dock.key(),dock.box,"程序坞"});
+        }
+    }
     const auto& layers=desktop?windows.compose(scene):scene;
+    if(desktop)dock.list(windows,layers);
     auto adapted=[&](cp::Id id){
         const auto& roots=model.adaptedRoots;
         return std::find(roots.begin(),roots.end(),id)!=roots.end();
@@ -1420,6 +1574,8 @@ void UI::draw(canvas::BoardMotion* motion,std::chrono::steady_clock::time_point 
             if(k.kind==Kind::Orbit){id.second=k.generation;radius=px(2);}
             if(k.kind==Kind::Web)id.second=3+k.generation*64+k.id;
             if(k.kind==Kind::Linux)id.second=(cp::Id(1)<<62)+k.id;
+            if(k.kind==Kind::Folder){id.second=(cp::Id(1)<<61)+k.id;radius=px(2);}
+            if(k.kind==Kind::Launcher){id.second=(cp::Id(1)<<60)+k.generation;radius=px(3);}
             stack.push_back({id,w.box,physical(w.box),radius});
         }
         motion->begin(*this,stack,unit,stamp,panel==Panel::None&&!prefs.state.values[aios::settings::Reduce]);
@@ -1452,7 +1608,11 @@ void UI::draw(canvas::BoardMotion* motion,std::chrono::steady_clock::time_point 
 #ifdef AIOS_WEB_CARDS
             else if(k.kind==Kind::Web)cardsHost->drawWindow(*this,int(k.id));
 #endif
+            else if(k.kind==Kind::Folder&&!w.minimized){
+                if(auto v=folders.get(k.id))paintFolder(*v);
+            }
             else if(k.kind==Kind::Settings)paintPreferences();
+            else if(k.kind==Kind::Launcher)dock.drawCard(*this,layers);
             else if(k.kind==Kind::Linux&&windows.external&&!w.minimized)windows.external->paint(*this,k);
             for(auto i=first;i<hits.size();++i)hits[i].window=k;
         };
@@ -1461,12 +1621,10 @@ void UI::draw(canvas::BoardMotion* motion,std::chrono::steady_clock::time_point 
     }
     if(motion)motion->end(*this);
     controls();
-    if(desktop){
-        if(typing||reading||panel!=Panel::None)dock.fold();
-        else dock.draw(*this,windows,layers);
-    }
+    if(desktop&&!typing&&!reading&&panel==Panel::None)dock.draw(*this,windows,layers);
     if(cloud)cloudControls();
     overlay();
+    if(cloud)candidates();
     if(!hostCursor&&mx>=0&&my>=0) {
         for(int y=0;y<=px(2.1);y++){
             int edgeX=y*3/4, stop=std::min(edgeX,px(1.2)),start=std::max(0,y-px(1.5));

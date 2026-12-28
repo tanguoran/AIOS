@@ -1,5 +1,7 @@
 """Resolution parsing, VM arguments and local preferences without starting QEMU."""
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
+import hashlib
+import os
 import io
 from pathlib import Path
 import tempfile
@@ -86,6 +88,35 @@ class ResolutionLauncher(unittest.TestCase):
                     self.assertEqual("show-cursor=on" in display.split(","), native)
         self.check_run(["--guest-cursor"], vm.DEFAULT_RESOLUTION)
         self.assertNotIn("aios.host_cursor=1", self.launch.call_args.args[0][-1])
+
+    @unittest.skipUnless(os.name == "nt", "Windows QEMU GTK")
+    def test_keyboard_module_is_private_to_the_verified_graphical_guest(self):
+        module = self.root / vm.GTK_KEYBOARD
+        module.write_bytes(b"fixture")
+        digest = hashlib.sha256(module.read_bytes()).hexdigest()
+        sums = self.root / "SHA256SUMS"
+        sums.write_text(f"{digest}  {vm.GTK_KEYBOARD}\n")
+        with patch.dict(os.environ, GTK3_MODULES="host-only"):
+            for arch in vm.ARCHES:
+                for options in ({}, {"orbit": "WA", "deepseek": True}, {"guest_cursor": True},
+                                {"mode": "serial"}, {"test_port": 12345}):
+                    args = vm.command(arch, self.root / "test.img", root=self.root, **options)
+                    env = vm.guest_environment(args)
+                    if options.get("mode") == "serial" or "test_port" in options:
+                        self.assertIsNone(env)
+                    else:
+                        self.assertEqual(env["GTK3_MODULES"], str(module.resolve()))
+                    self.assertEqual(os.environ["GTK3_MODULES"], "host-only")
+                    self.assertNotIn(str(module), [str(a) for a in args])
+            args = vm.command("x86_64", self.root / "test.img", root=self.root)
+            module.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                vm.guest_environment(args)
+            module.unlink()
+            with self.assertRaisesRegex(ValueError, "Missing AIOS GTK"):
+                vm.guest_environment(args)
+            sums.write_text("")  # Older images do not bundle the module.
+            self.assertIsNone(vm.guest_environment(args))
 
     def test_default_save_override_reset(self):
         self.check_run([], (1280, 800))

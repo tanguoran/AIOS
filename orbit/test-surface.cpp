@@ -8,6 +8,7 @@
 #endif
 
 #include "surface.hpp"
+#include "input_text.hpp"
 #include "surface_group.hpp"
 #include <algorithm>
 #include <array>
@@ -169,6 +170,26 @@ void exchange(const char* path) {
     assert(client.input(ev) && ev.type == Input::Wheel && ev.value == -1);
     assert(client.input(ev) && ev.type == Input::Cancel && !client.input(ev));
     std::string payload(surfaceMaxMessage,'q'), copy;
+    auto& board=canvas::input::clipboard();
+    board.clear();
+    const int ticket=board.request();
+    // A surface cannot publish a selection without this server requesting
+    // one first, even with a guessed number from the most recent gesture.
+    assert(client.selection(ticket,"unsolicited")&&server.poll()&&board.text.empty());
+    assert(server.input({Input::Text,0,0,0,0,"こんにちは"}));
+    assert(server.input({Input::Paste,0,0,0,0,"a\n中文"}));
+    assert(!server.input({Input::Paste,0,0,0,0,payload+"x"}));
+    assert(!server.input({Input::Text,0,0,0,0,std::string("\xc0\xaf",2)}));
+    assert(server.input({Input::Copy,0,0,ticket}));
+    assert(client.poll()&&client.input(ev)&&ev.type==Input::Text&&ev.text=="こんにちは");
+    assert(client.input(ev)&&ev.type==Input::Paste&&ev.text=="a\n中文");
+    assert(client.input(ev)&&ev.type==Input::Copy&&ev.value==ticket&&!client.input(ev));
+    assert(!client.selection(ticket,std::string("\0",1))&&!client.selection(ticket,payload+"x"));
+    assert(client.selection(ticket+1,"stale")&&server.poll()&&board.text.empty());
+    assert(client.selection(ticket,"文字列")&&server.poll()&&board.text=="文字列");
+    assert(client.selection(ticket,"repeat")&&server.poll()&&board.text=="文字列");
+    assert(!server.receive(copy)); // the App/WidgetSDK message queue never sees this payload
+    board.clear();
     assert(!server.send(payload+"!"));
     assert(server.send(payload) && client.poll() && client.receive(copy) && copy == payload);
     assert(!client.receive(copy));

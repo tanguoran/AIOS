@@ -11,7 +11,7 @@ from html_cards_test import make, write
 import vm
 
 
-def snapshot(target, expected):
+def snapshot(target, expected, terminal=True):
     tools = {}
 
     def collect(offered, windows):
@@ -40,6 +40,8 @@ def snapshot(target, expected):
         def status(cards, board, names, replies):
             if not replies:
                 require("system_status" in names, "One-time grant did not expose system_status")
+                require(not {"linux_app", "dock_card"}.intersection(names),
+                        "One-off storage grant exposed the launcher")
                 return "system_status", {}
             require("system_status" not in names, "Storage grant was retained after use")
 
@@ -57,13 +59,181 @@ def snapshot(target, expected):
                 return "canvas_inspect", {}
             require("canvas_apply" in names, "Missing native transaction schema after inspection")
 
+        if terminal:
+            serial.wait("LINUX ready app=terminal")
         run("ai share status", "Storage state permitted for next question only.")
         ask("Check storage availability", status)
         ask("Draw a sample WebView", create)
         ask("Check the usable canvas", inspect)
         run("ai orbit status", "actions=0", "document=0")
 
-    wc.check(target, "WA", scenario=exercise, catalog_probe=collect)
+        def design(cards, board, names, replies):
+            require("folders" in board["dock"]["keys"], "Missing live launcher catalog")
+            if not terminal:
+                require("linux_apps" not in board and not {"terminal","wechat","gtk","app0"}.intersection(
+                    board["dock"]["keys"]), "Linux catalog was published without a runtime")
+            tiles = [dict(key="folders", x=0, y=0, w=39, h=36, tone="mint"),
+                     dict(key="preferences", x=40, y=0, w=40, h=17, style="row"),
+                     dict(key="inbox", x=40, y=18, w=40, h=18, style="row", tone="violet")]
+            if not replies:
+                require("dock_card" in names and not board["dock"]["visible"], "Missing Dock permission")
+                return "dock_card", dict(action="show", slots=[tiles[0], dict(tiles[1], x=30)])
+            if len(replies)==1:
+                require(names=={"dock_card"} and replies[0].get("error")=="invalid_slot_layout"
+                        and not board["dock"]["visible"], "Bad proposal changed the launcher")
+                return "dock_card", dict(action="show", accent="mint", slots=tiles)
+            require(len(replies)==2 and replies[-1].get("verified") and
+                    any(w["role"]=="dock_card" for w in board["windows"]) and board["dock"]["visible"]
+                    and board["dock"]["slots"][0]["key"]=="folders", "Missing composed launcher")
+
+        def hide(cards, board, names, replies):
+            if not replies:
+                require(board["dock"]["visible"], "Lost current launcher")
+                return "dock_card", {"action":"hide"}
+            require(len(replies)==1 and replies[0].get("verified") and not board["dock"]["visible"],
+                    "Closing the launcher did not withdraw its hits")
+
+        ask("把程序坞排成左边我的文件，右边设置和提醒", design)
+        wc.capture(monitor, target+"-dock-custom")
+        def switch(cards, board, names, replies):
+            if not replies:
+                return "dock_card", dict(action="show", view="windows", position=dict(x=140, y=94))
+            panel = next((w for w in board["windows"] if w["role"]=="dock_card"), {})
+            if len(replies)==1:
+                require(names=={"dock_card"} and replies[0].get("error")=="invalid_position" and
+                        panel.get("view")=="apps" and panel["bounds"]==[37,34,86,53],
+                        "Invalid placement changed the current launcher")
+                return "dock_card", dict(action="show", view="windows", position=dict(x=25, y=13))
+            require(replies[-1].get("verified") and panel.get("view")=="windows" and
+                    panel["bounds"]==[26,12,86,53] and len(board["dock"]["slots"])==3,
+                    "Window overview lost position, layout, or hits")
+
+        def compact(cards, board, names, replies):
+            if not replies:
+                return "dock_card", dict(action="show", preset="compact", accent="violet")
+            dock=board["dock"]
+            require(replies[-1].get("verified") and dock["preset"]=="compact" and "slots" not in dock and
+                    any(w["role"]=="dock_card" and w["view"]=="apps" and w["bounds"][:2]==[26,12]
+                        for w in board["windows"]), "Compact preset left stale bindings")
+
+        def reset(cards, board, names, replies):
+            if not replies:
+                return "dock_card", dict(action="reset")
+            dock=board["dock"]
+            require(replies[-1].get("verified") and dock["preset"]=="grid" and dock["accent"]=="blue" and
+                    any(w["role"]=="dock_card" and w["bounds"]==[37,34,86,53] for w in board["windows"]),
+                    "Reset did not restore grid and position")
+
+        ask("show window overview on the left", switch, "orb")
+        wc.capture(monitor, target+"-dock-window")
+        ask("use compact dock", compact, "orb")
+        wc.capture(monitor, target+"-dock-compact")
+        ask("Reset the Dock", reset)
+        ask("hide the dock", hide, "orb")
+        require(b"LINUX process app=" not in serial.path.read_bytes(), "A design ran a program")
+        if not terminal:
+            require("terminal_style" not in tools and "linux_app" not in tools,
+                    "Standalone WA exposed a Linux capability")
+            return
+        from input_test import Seat
+        from orbit_test_vm import frame
+        from dock_test import until
+        seat = Seat(monitor)
+        terminal_views = []
+        def control(action, expected, *, window=None, extra=None, app="terminal"):
+            def plan(cards, board, names, replies):
+                visible = [w for w in board["windows"] if w["role"]=="linux_app" and w["app"]==app]
+                if not replies:
+                    require("linux_app" in names and "privatedraft" not in str(board),
+                            "Missing Linux tool or private content shared")
+                    require("terminal" in {a["id"] for a in board["linux_apps"]}, "Missing live app IDs")
+                    args = {"action":action, "app":app}
+                    if window is not None:
+                        args["window"] = window
+                    if extra:
+                        args.update(extra)
+                    return "linux_app", args
+                require(len(replies)==1, "Repeated a native action")
+                r = replies[0]
+                if expected in ("opened","activated","window_closed"):
+                    require(r.get("verified") and r.get("status")=="committed" and r["state"]==expected,
+                            "Unverified native action "+str(r))
+                    if expected=="window_closed":
+                        require(not visible, "Closed surface still on the board")
+                    else:
+                        require(len(visible)==1 and visible[0]["state"]=="visible", "Missing actual surface")
+                        if app=="terminal":
+                            terminal_views.append(visible[0]["window"])
+                else:
+                    require(r.get("error")==expected and not r.get("verified") and not r.get("requested"),
+                            "Unexpected acceptance "+str(r))
+            return plan
+
+        ask("Check that only an application can be opened", control("open","invalid_arguments",
+                                                                   extra={"command":"exit"}))
+        ask("Do not open an unknown app", control("open","unknown_app",app="app5"))
+        require(b"LINUX process app=" not in serial.path.read_bytes(), "Unapproved launch")
+        ask("打开终端", control("open","opened"))
+        serial.wait("LINUX presented app=terminal", timeout=90)
+        ask("Bring Terminal to the front", control("open","activated"))
+        require(len(set(terminal_views))==1 and serial.path.read_bytes().count(b"LINUX process app=terminal ")==1,
+                "Duplicate process on activation")
+        until(lambda: frame(monitor).count(bytes.fromhex("101928")) > 90000,
+              "Missing default terminal palette")
+        seat.type("echo privatedraft")
+        seat.press("ret")
+
+        def style(cards, board, names, replies):
+            if not replies:
+                require("terminal_style" in names, "Missing terminal style capability")
+                return "terminal_style", {"theme":"paper", "command":"exit"}
+            if len(replies)==1:
+                require(replies[0].get("status")=="rejected" and names=={"terminal_style"},
+                        "Unexpected style result " + str((replies[0].get("status"), replies[0].get("error"), sorted(names))))
+                return "terminal_style", {"theme":"paper", "font_size":16, "cursor":"beam"}
+            require(len(replies)==2 and replies[-1].get("status")=="committed" and
+                    replies[-1].get("verified") and not replies[-1].get("executed_command"),
+                    "No terminal host acknowledgement")
+
+        ask("Make the terminal light with a 16 point font and a beam cursor", style)
+        until(lambda: frame(monitor).count(bytes.fromhex("f8f7f2")) > 90000,
+              "Changing the live terminal palette failed")
+        require(b"LINUX exit app=terminal" not in serial.path.read_bytes(), "Command reached shell")
+        print("PASS terminal_style visual change, input privacy and command rejection", flush=True)
+        seat.press("ctrl+alt+t")
+        seat.type("exit")
+        seat.press("ret")
+        serial.wait("LINUX exit app=terminal code=0", timeout=35)
+        start = serial.offset()
+
+        def cursor_only(cards, board, names, replies):
+            if not replies:
+                require("terminal_style" in names, "Closed Terminal lost its style provider")
+                return "terminal_style", {"cursor": "underline"}
+            require(len(replies) == 1 and replies[0].get("status") == "committed"
+                    and replies[0].get("verified") and replies[0].get("executed_command") is False,
+                    "Missing appearance-only commit while closed")
+
+        ask("Change just the Terminal cursor to underline for the next open", cursor_only)
+        require(b"LINUX process app=terminal" not in serial.path.read_bytes()[start:],
+                "Changing a preference must not start a process")
+        seat.press("ctrl+alt+t")
+        serial.wait("LINUX presented app=terminal", start, 60)
+        until(lambda: frame(monitor).count(bytes.fromhex("f8f7f2")) > 90000,
+              "A partial preference or reopening reset the Terminal palette")
+        print("PASS closed Terminal style without launch, partial update and next open", flush=True)
+        ask("Reject stale window", control("close","unknown_window",window=terminal_views[0]))
+        require(b"LINUX close app=terminal " not in serial.path.read_bytes()[start:], "Stale target reached client")
+        ask("Close Terminal", control("close","window_closed"))
+        ask("Close Terminal again", control("close","no_window"))
+        require(serial.path.read_bytes()[start:].count(b"LINUX close app=terminal ")==1,
+                "Wrong number of native close requests")
+        ask("打开微信", control("open","opened",app="wechat"))
+        ask("关闭微信窗口", control("close","window_closed",app="wechat"))
+        print("PASS scoped app launch, no duplicates, stale reference refused, Terminal and WeChat withdrawn",
+              flush=True)
+
+    wc.check(target, "WA", scenario=exercise, catalog_probe=collect, terminal=terminal)
     require(set(tools)==set(expected), "Check tool differences "+str(sorted(set(expected)^set(tools))))
     print("PASS", target, len(tools), "documented MCP functions observed in WA", flush=True)
     return [tools[name] for name in sorted(tools)]
@@ -72,7 +242,9 @@ def snapshot(target, expected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arch", choices=(*vm.ARCHES, "all"), default="all", nargs="?")
-    parser.add_argument("--export", action="store_true", help="Write sanitized examples to the build directory")
+    kind = parser.add_mutually_exclusive_group()
+    kind.add_argument("--export", action="store_true", help="Write sanitized examples to the build directory")
+    kind.add_argument("--standalone", action="store_true", help="Force WA without a Linux volume, assert 2 tools are absent")
     args = parser.parse_args()
     openssl = vm.PROJECT / ".cache/win/debug/mingw64/bin"
     if (openssl / "openssl.exe").is_file():
@@ -84,10 +256,23 @@ def main():
     sample = vm.PROJECT / "docs/capabilities.tools.json"
     reference = None if args.export else json.loads(sample.read_text(encoding="utf-8"))
     for arch in vm.ARCHES if args.arch=="all" else (args.arch,):
-        schemas = snapshot(arch, expected)
+        # An ordinary Orbit-only checkout still exercises its complete catalog.
+        # Export always requires a matching Linux runtime on every requested arch.
+        import linux_guest
+        terminal = not args.standalone
+        if terminal and not args.export:
+            try:
+                linux_guest.artifacts(arch)
+            except (RuntimeError, OSError, ValueError) as exc:
+                print("Checking standalone WA without terminal:", exc, flush=True)
+                terminal = False
+        required = set(expected) if terminal else set(expected) - {"terminal_style","linux_app"}
+        schemas = snapshot(arch, required, terminal)
         if reference is None:
             reference = schemas
-        require(schemas == reference, "MCP parameters changed. Review docs/capabilities.md and "
+        baseline = reference if terminal else [row for row in reference
+                                               if row["function"]["name"] not in ("terminal_style","linux_app")]
+        require(schemas == baseline, "MCP parameters changed. Review docs/capabilities.md and "
                 "regenerate the examples with tools/cross/capability_probe.py all --export")
         print("PASS", arch, "MCP descriptions and parameter schemas", flush=True)
         if args.export:

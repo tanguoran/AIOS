@@ -60,6 +60,13 @@ utm-canvas-a: out/orbit/.built
 connect-canvas-a:
 	@python3 -B tools/utm-orbit.py WA --scene connect
 
+.PHONY: test-input
+test-input:
+	@mkdir -p out/host
+	@python3 -B tools/ime_data.py build/native-assets
+	$(CXX) $(AI_CXXFLAGS) tools/test-input.cpp src/native_input.cpp -o out/host/test-input
+	@out/host/test-input build/native-assets/ime.bin
+
 test-canvas-a:
 	@bash tools/setup-json.sh
 	@mkdir -p out/host
@@ -81,7 +88,7 @@ connect-orbit:
 	@python3 -B tools/utm-orbit.py "$(ORBIT_MODE)" connect
 
 INPUTS := Config.in external.desc external.mk tools/builder.sh tools/build-linux.sh tools/sqlite_source.py \
-	tools/versions.sh $(wildcard src/*.cpp src/*.hpp src/*.h prototype/media/*.jpg prototype/media/*.mp4) tools/type-atlas.mm tools/prepare-media.py src/Makefile \
+	tools/versions.sh $(wildcard src/*.cpp src/*.hpp src/*.h prototype/media/*.jpg prototype/media/*.mp4) tools/type-atlas.mm tools/ime_data.py tools/ime-data.lock tools/prepare-media.py src/Makefile \
 	$(shell find board configs package -type f)
 
 setup:
@@ -105,7 +112,7 @@ test-capability-guide:
 	@python3 -B tools/check-capabilities.py --check
 	@python3 -B tools/test-capability-guide.py
 
-test-host: test-window-manager test-capability-guide test-protocol-cli test-ai test-planning test-mcp test-web-card
+test-host: test-input test-window-manager test-capability-guide test-protocol-cli test-ai test-planning test-mcp test-web-card
 	@python3 -B tools/test-utm-text.py
 	@$(MAKE) -C src test OUT="$(CURDIR)/out/host"
 

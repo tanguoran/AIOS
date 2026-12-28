@@ -8,6 +8,10 @@
 2. **P1　AI 与应用**　[首批动态 WebView 卡片](learning/43-ai-web-cards.md)在 Windows 双架构验证了 MCP、按元素修改、批量布局、时间订阅和勾选进度保存。[HTML、CSS 与内联 SVG](html-cards.md)已接入相同工具。每张卡独立渲染，[个人对象服务](system-objects.md)管理备忘录、清单、计时与计数。[基础版也能独立工作](learning/46-personal-core.md)。[本机系统服务](local-services.md)已接入 12 类字段、时区、日程占用、通知、换算与来宾采样。界面支持精确文本编辑、追加样式、响应式排版与失败回滚。下一项用 [Orbit](orbit.md#混合卡片验证) 验证同一外框下的离线 UI 与独立网页，重排要保持网页、草稿和焦点。[程序坞与统一窗口列表](dock.md)已接入原生白板，两种架构的[微信 Linux 版](linux-apps.md)已通过 Wayland [离线验证](learning/50-linux-apps.md)。Xwayland 单测 xeyes。[联网入口和独立资料盘](learning/51-linux-online.md)已验证至扫码前。下一阶段处理真实会话、输入法与托盘。应用无需接入 AI 框架。
 3. **P2　性能与回归**　双架构十卡验收，三十卡容量探索。记录内存、CPU、输入延迟、故障影响和关闭回收。对比 Orbit 原生控件与混合卡片的成本，分别报告基础版、Mac UTM 和原生应用兼容结果。
 
+## 下一项系统服务 · 文件与文件夹卡片
+
+[文件系统](filesystem.md)第 0 阶段已经接入[本地文件服务](file-service.md)，以独立临时卷在双架构跑通用户根、层级、保存、移动、重启、冲突和废纸篓。第 1 阶段已接入 [F5 文件夹卡片](learning/53-folder-cards.md)，支持离线定位、筛选、跨卡同步和重启重建。之后依次接入[项目 AI 检索与授权](filesystem-capabilities.md)、Linux 文件共享、附件和预览。撤销检索不应影响手动浏览，单文件共享不得泄漏相邻文件。
+
 ## 现有能力的持续回归
 
 - 每次新建或修改应用、IPC、工具和卡片端口时同步更新[能力全集](capabilities.md)。`.\AIOS.cmd test-capabilities` 或 `make test-capability-guide` 核对登记和文档。变更权限时另验发现、错误目标、撤权与重试。

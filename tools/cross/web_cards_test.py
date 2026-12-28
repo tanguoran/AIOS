@@ -136,7 +136,8 @@ class CardsHandler(Handler):
             self.event({"role": "assistant", "tool_calls": calls}, "tool_calls")
         else:
             f.last = cards
-            if replies and any(event in f.events for event in ("canvas_web_apply", "canvas_dismiss", "system_object_apply", "system_settings_show")):
+            if replies and any(event in f.events for event in ("canvas_web_apply", "canvas_dismiss", "system_object_apply", "system_settings_show", "terminal_style",
+                                                               "linux_app", "dock_card")):
                 require(not names and data["phase"] == "final", "Write reopened after terminal result")
             self.headers_for(200, "text/event-stream")
             self.event({"content": "Verified."}, "stop")
@@ -160,7 +161,10 @@ def state(run):
 
 
 def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog_probe=None,
-          expand=True, third_boot=None):
+          expand=True, third_boot=None, terminal=False, installed_browser=None):
+    openssl = vm.PROJECT / ".cache/win/debug/mingw64/bin"
+    if (openssl / "openssl.exe").is_file() and str(openssl) not in os.environ["PATH"].split(os.pathsep):
+        os.environ["PATH"] = str(openssl) + os.pathsep + os.environ["PATH"]
     scratch = tempfile.TemporaryDirectory(dir="build")
     with scratch as tmp, Fixture(Path(tmp)) as fixture:
         fixture.http.RequestHandlerClass = CardsHandler
@@ -170,6 +174,11 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
         fixture.launcher = not expand
         image = vm.verify(arch, orbit=not fixture.base)
         cloud.canvas.ROOTFS = image / "rootfs.cpio.gz"
+        terminal_fixture = None
+        if terminal:
+            import linux_guest
+            require(not reboot and mode == "WA" and test_overlay is None, "Unexpected terminal fixture")
+            _, cloud.canvas.ROOTFS, terminal_fixture = linux_guest.artifacts(arch)
         initrd = cloud.test_initrd(Path(tmp), fixture.ca)
         if test_overlay is not None:
             # Only this disposable first boot gets the probe. The reboot
@@ -178,7 +187,16 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
                 out.write(b"\0" * (-out.tell() % 4))
                 out.write(test_overlay)
         options = dict(scratch=scratch, accelerate=True, resources=None if fixture.base else (6, 8192))
-        with guest(arch, mode, initrd=initrd, logs=tmp, expand=expand, **options) as (_, monitor, serial):
+        if installed_browser is not None:
+            import apps_test
+            require(terminal and not expand and installed_browser in ("netsurf", "chrome"),
+                    "Expected an isolated Linux launcher scenario")
+            # Seed packages on a fresh WA volume. No production HOME,
+            # live credentials or external connectivity for Linux clients.
+            apps_test.prepare(arch, Path(tmp), online=True, chrome=installed_browser == "chrome")
+            options["files"] = "mock-apps"
+        with guest(arch, mode, initrd=initrd, logs=tmp, expand=expand, terminal_fixture=terminal_fixture,
+                   **options) as (_, monitor, serial):
             console = ctx.Console(serial, fixture)
             console.wait(0, b"AIOS: eth0 ready ip=", cloud.PROMPT, timeout=50)
             run = console.command
@@ -194,7 +212,7 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
             monitor.move(16, 16)
 
             fixture.private_addresses = set()
-            def ask(prompt, plan, gesture=None, *, email=None):
+            def ask(prompt, plan, gesture=None, *, email=None, type_text=None):
                 fixture.email = email
                 if email:
                     fixture.private_addresses.add(email)
@@ -206,8 +224,13 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
                         monitor.click(640, 760)
                     else:
                         monitor.key("slash")
-                    for c in prompt:
-                        monitor.key("spc" if c == " " else c)
+                    if type_text is not None:
+                        # The system-input test composes non-ASCII text with
+                        # real QMP keys before the single explicit submission.
+                        type_text()
+                    else:
+                        for c in prompt:
+                            monitor.key("spc" if c == " " else c)
                     monitor.key("ret")
                     monitor.move(16, 16)
                     until = time.monotonic() + 65
@@ -222,6 +245,10 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
                     result = run("ask " + prompt, timeout=65)
                     ok = b"Verified." in result
                 if not ok:
+                    if terminal:
+                        print("Terminal events", fixture.events, "diagnostics",
+                              re.findall(rb"(?:terminal_style|style_issues|last_error|last_outcome|error|issue|phase|reason)=[a-z_]+",
+                                         result + run("ai status"))[-10:])
                     print("Diagnostics", [m.decode() for m in re.findall(
                         rb'(?:CARDS_|WIDGET_|DESKTOP |The whiteboard is updating\.|AI error:|\[canvas_web_)[^\r\n]{0,120}', serial.path.read_bytes())][-16:])
                 require(ok and not fixture.errors, "Model loop failed " + str(fixture.errors))
@@ -509,7 +536,10 @@ def exercise(ask, run, monitor, serial):
     require(recipe_key, "Missing the most recently closed object")
     capture(monitor, "closed")
     monitor.key("f3")
-    saved = wait_state(lambda v: 0 in v and v[0][4] and v[0][5] == 2 and v[0][8], "Reopen saved object")
+    # F3 starts a new WebView. Its guest cold-start budget is 40 seconds,
+    # including rebinding and the first rendered projection (card_manager.cpp).
+    saved = wait_state(lambda v: 0 in v and v[0][4] and v[0][5] == 2 and v[0][8],
+                       "Reopen saved object", timeout=45)
     require(saved[0][1] > views[0][1] and saved[1][1] == views[1][1], "Generation did not change")
     require(serial.path.read_bytes().count(b"WIDGET_SAVE ") == 1, "Save replayed during edit or restore")
 
@@ -616,9 +646,6 @@ def main(scenario=exercise):
     parser.add_argument("--mode", choices=("WA", "WB", "all"), default="WA")
     parser.add_argument("--reboot", action="store_true", help="Reopen saved progress after a clean guest restart")
     args = parser.parse_args()
-    openssl = vm.PROJECT / ".cache/win/debug/mingw64/bin"
-    if (openssl / "openssl.exe").is_file():
-        os.environ["PATH"] = str(openssl) + os.pathsep + os.environ["PATH"]
     for target in vm.ARCHES if args.arch == "all" else (args.arch,):
         for profile in ("WA", "WB") if args.mode == "all" else (args.mode,):
             check(target, profile, args.reboot, scenario=scenario)

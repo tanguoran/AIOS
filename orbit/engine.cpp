@@ -4,6 +4,8 @@
 
 #include <wpe/headless/wpe-headless.h>
 #include <wpe/webkit.h>
+#include "wpe-input.hpp"
+#include "wpe-download.hpp"
 
 #include <utility>
 
@@ -14,18 +16,13 @@ guint32 eventTime() {
     return static_cast<guint32>(g_get_monotonic_time() / 1000);
 }
 
-WPEModifiers modifiers(int flags, bool button) {
-    unsigned result = button ? WPE_MODIFIER_POINTER_BUTTON1 : 0;
-    if (flags & 1) result |= WPE_MODIFIER_KEYBOARD_SHIFT;
-    if (flags & 2) result |= WPE_MODIFIER_KEYBOARD_CONTROL;
-    if (flags & 4) result |= WPE_MODIFIER_KEYBOARD_ALT;
-    return static_cast<WPEModifiers>(result);
-}
+
 
 } // namespace
 
 struct Engine::Impl {
     Engine& owner;
+    WebInput editor;
     WebKitWebView* web = nullptr;
     WPEView* view = nullptr; // Borrowed from web.
     int width = 0, height = 0;
@@ -37,14 +34,18 @@ struct Engine::Impl {
     unsigned renderedCount = 0, copiedCount = 0, releasedCount = 0;
     std::string committed, error, pendingLink;
     gint64 activationDeadline = 0;
+    bool chooseLocation=false;
+    download::Transfers downloads;
     SurfacePixels pixels;
     bool pending=false;
 
     explicit Impl(Engine& engine) : owner(engine) {}
 
     ~Impl() {
+        downloads.items.clear();
         if (view) g_signal_handlers_disconnect_by_data(view, this);
         if (web) {
+            g_signal_handlers_disconnect_by_data(webkit_web_view_get_network_session(web),this);
             g_printerr("orbit-engine: rendered=%u copied=%u dropped=%u released=%u\n",
                        renderedCount, copiedCount, renderedCount - copiedCount, releasedCount);
             g_signal_handlers_disconnect_by_data(web, this);
@@ -84,6 +85,7 @@ struct Engine::Impl {
     void invalidateDocument() {
         // A pointer-up from a previous document must never reach its replacement.
         cancelActivation();
+        downloads.clear();
         ++document;
         pending=false;
         pixels.clear();
@@ -135,6 +137,20 @@ struct Engine::Impl {
             }
             auto* request = webkit_navigation_action_get_request(action);
             rejection = self->requestIssue(request);
+            if(!rejection){
+                auto* uri=webkit_uri_request_get_uri(request);
+                // Same-tab links consume one real input release. A document,
+                // an iframe or a model navigation alone cannot mint a grant.
+                if(webkit_navigation_action_is_user_gesture(action)&&self->focused&&
+                   !self->committed.empty()&&wpe_view_get_mapped(self->view)&&
+                   self->activationDeadline>=g_get_monotonic_time()){
+                    self->downloads.allow(uri,self->chooseLocation);
+                    self->activationDeadline=0;
+                }else if(webkit_navigation_action_is_redirect(action)&&self->downloads.pending()&&
+                         webkit_web_view_is_loading(self->web)){
+                    self->downloads.uri=uri;
+                }
+            }
             // A subframe can request a disallowed URL while the top page is
             // healthy. A frame name alone cannot identify a main navigation.
             report = self->committed.empty() || webkit_navigation_action_is_user_gesture(action)
@@ -144,9 +160,15 @@ struct Engine::Impl {
             auto* response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
             report = webkit_response_policy_decision_is_main_frame_main_resource(response);
             rejection = self->requestIssue(webkit_response_policy_decision_get_request(response));
-            if (!rejection && !webkit_response_policy_decision_is_mime_type_supported(response)) {
-                auto* reply = webkit_response_policy_decision_get_response(response);
+            auto* reply = webkit_response_policy_decision_get_response(response);
+            if (!rejection && (download::attachment(reply)||
+                !webkit_response_policy_decision_is_mime_type_supported(response))) {
                 const auto status = reply ? webkit_uri_response_get_status_code(reply) : 0;
+                auto* uri=reply?webkit_uri_response_get_uri(reply):nullptr;
+                if(report&&status==200&&self->permits(uri)&&self->downloads.matches(uri)){
+                    webkit_policy_decision_download(decision);
+                    return TRUE;
+                }
                 rejection = status == 502 ? "network" : status == 403 ? "forbidden" : "unsupported";
             }
         }
@@ -163,6 +185,7 @@ struct Engine::Impl {
         self->dirty = true;
         if (event == WEBKIT_LOAD_STARTED) {
             self->cancelActivation();
+            self->editor.cancel();
             self->error.clear();
         }
         if (event != WEBKIT_LOAD_COMMITTED) return self->notify();
@@ -229,16 +252,18 @@ struct Engine::Impl {
         wpe_event_unref(event);
     }
 
+    // A focus change must not discard the user's asynchronous copy.
+    // Navigation, a new configuration or a newer ticket invalidates it.
     void cancel() {
         cancelActivation();
         // Never turn a cancelled press into a release on a live control.
         if (inside) {
             send(wpe_event_pointer_move_new(WPE_EVENT_POINTER_LEAVE, view, WPE_INPUT_SOURCE_MOUSE,
-                eventTime(), modifiers(0, false), -1, -1, 0, 0));
+                eventTime(), webModifiers(0, false), -1, -1, 0, 0));
         }
         if (pressed) {
             send(wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, view, WPE_INPUT_SOURCE_MOUSE,
-                eventTime(), modifiers(0, false), WPE_BUTTON_PRIMARY, -1, -1, 0));
+                eventTime(), webModifiers(0, false), WPE_BUTTON_PRIMARY, -1, -1, 0));
         }
         pressed = inside = false;
     }
@@ -257,20 +282,24 @@ struct Engine::Impl {
         if (in.type == Input::Focus) return setFocus(in.value != 0);
         if (in.type == Input::Cancel) return cancel();
         if (committed.empty()) return;
+        if(in.transfer()){
+            if(focused)editor.event(web,view,in);
+            return;
+        }
         const auto time = eventTime();
         if (in.type == Input::KeyDown || in.type == Input::KeyUp) {
             if (!focused || in.value < 1 || in.value > 767) return;
             // XKB evdev hardware keycodes start eight above Linux KEY_*.
             const guint keycode = static_cast<guint>(in.value) + 8;
-            auto* keymap = wpe_display_get_keymap(wpe_view_get_display(view));
-            const auto flags = modifiers(in.mods, pressed);
+            const auto flags = webModifiers(in.mods, pressed);
             guint keyval = 0;
-            if (keymap && wpe_keymap_translate_keyboard_state(keymap, keycode, flags, 0,
-                                                               &keyval, nullptr, nullptr, nullptr)) {
+            if (webSymbol(view,in,flags,keyval)) {
                 // Key repeats remain page input but cannot renew popup permission.
                 if (in.type == Input::KeyDown && !(in.mods & 8) &&
-                    (in.value == 28 || in.value == 96 || in.value == 57))
+                    (in.value == 28 || in.value == 96 || in.value == 57)){
+                    chooseLocation=in.mods&1;
                     activationDeadline = g_get_monotonic_time() + G_USEC_PER_SEC;
+                }
                 auto type = in.type == Input::KeyDown ? WPE_EVENT_KEYBOARD_KEY_DOWN
                                                        : WPE_EVENT_KEYBOARD_KEY_UP;
                 send(wpe_event_keyboard_new(type, view, WPE_INPUT_SOURCE_KEYBOARD, time,
@@ -282,7 +311,7 @@ struct Engine::Impl {
         if (in.type == Input::Up && !pressed) return;
         if (!inside || pointerX != in.x || pointerY != in.y) {
             send(wpe_event_pointer_move_new(inside ? WPE_EVENT_POINTER_MOVE : WPE_EVENT_POINTER_ENTER,
-                view, WPE_INPUT_SOURCE_MOUSE, time, modifiers(in.mods, pressed), in.x, in.y,
+                view, WPE_INPUT_SOURCE_MOUSE, time, webModifiers(in.mods, pressed), in.x, in.y,
                 inside ? in.x - pointerX : 0, inside ? in.y - pointerY : 0));
             inside = true;
             pointerX = in.x;
@@ -292,15 +321,18 @@ struct Engine::Impl {
             bool down = in.type == Input::Down;
             if (down == pressed) return;
             if (down) setFocus(true);
-            else if (focused) activationDeadline = g_get_monotonic_time() + G_USEC_PER_SEC;
+            else if (focused) {
+                chooseLocation=in.mods&1;
+                activationDeadline = g_get_monotonic_time() + G_USEC_PER_SEC;
+            }
             pressed = down;
             const guint count = down ?
                 wpe_view_compute_press_count(view, in.x, in.y, WPE_BUTTON_PRIMARY, time) : 0;
             send(wpe_event_pointer_button_new(down ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP,
-                view, WPE_INPUT_SOURCE_MOUSE, time, modifiers(in.mods, pressed),
+                view, WPE_INPUT_SOURCE_MOUSE, time, webModifiers(in.mods, pressed),
                 WPE_BUTTON_PRIMARY, in.x, in.y, count));
         } else if (in.type == Input::Wheel && in.value) {
-            send(wpe_event_scroll_new(view, WPE_INPUT_SOURCE_MOUSE, time, modifiers(in.mods, pressed),
+            send(wpe_event_scroll_new(view, WPE_INPUT_SOURCE_MOUSE, time, webModifiers(in.mods, pressed),
                                       0, in.value, FALSE, FALSE, in.x, in.y));
         }
     }
@@ -347,9 +379,19 @@ bool Engine::start(int width, int height) {
     }
     webkit_network_session_set_tls_errors_policy(session, WEBKIT_TLS_ERRORS_POLICY_FAIL);
     g_signal_connect(session, "download-started", G_CALLBACK(+[](
-        WebKitNetworkSession*, WebKitDownload* download, gpointer) {
-        webkit_download_cancel(download);
-    }), nullptr);
+        WebKitNetworkSession*, WebKitDownload* item, Impl* self) {
+        auto* request=webkit_download_get_request(item);
+        if(webkit_download_get_web_view(item)!=self->web||self->requestIssue(request)||
+           !self->downloads.start(item,self->publicMode)){
+            // A script or a subframe cannot download on its own. Do not
+            // replace the healthy main document's navigation status either.
+            if(request&&self->downloads.matches(webkit_uri_request_get_uri(request))){
+                self->downloads.clear();
+                self->fail("policy");
+            }
+            webkit_download_cancel(item);
+        }
+    }),impl.get());
     impl->web = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display,
                                             "network-session", session, nullptr));
     g_object_unref(session);
@@ -430,6 +472,7 @@ bool Engine::start(int width, int height) {
 
 void Engine::resize(int width, int height) {
     if (!impl->view || !validSurfaceSize(width, height)) return;
+    impl->editor.cancel();
     impl->cancel();
     // Multiple configurations may arrive in one poll. Returning to the same
     // size starts a new input lease, even if a static page needs no redraw.
@@ -454,32 +497,38 @@ void Engine::visibility(bool visible) {
     wpe_view_set_visible(impl->view, visible);
 }
 
-void Engine::navigate(const std::string& url) {
+void Engine::navigate(const std::string& url,bool user,bool ask) {
     impl->cancelActivation();
+    impl->downloads.clear();
     if (!impl->web) return;
     if (url.find('\0') != std::string::npos || !impl->permits(url.c_str()))
         return impl->fail("policy");
+    if(user)impl->downloads.allow(url.c_str(),ask);
     webkit_web_view_load_uri(impl->web, url.c_str());
 }
 
 void Engine::back() {
+    impl->downloads.clear();
     impl->cancelActivation();
     if (impl->web && webkit_web_view_can_go_back(impl->web))
         webkit_web_view_go_back(impl->web);
 }
 
 void Engine::forward() {
+    impl->downloads.clear();
     impl->cancelActivation();
     if (impl->web && webkit_web_view_can_go_forward(impl->web))
         webkit_web_view_go_forward(impl->web);
 }
 
 void Engine::reload() {
+    impl->downloads.clear();
     impl->cancelActivation();
     if (impl->web && !impl->committed.empty()) webkit_web_view_reload(impl->web);
 }
 
 void Engine::stop() {
+    impl->downloads.clear();
     impl->cancelActivation();
     if (impl->web && webkit_web_view_is_loading(impl->web))
         webkit_web_view_stop_loading(impl->web);
@@ -488,9 +537,11 @@ void Engine::stop() {
 void Engine::tick() {
     // Bound the work per turn so animated pages cannot starve the control socket.
     for (int i = 0; i < 16 && g_main_context_iteration(nullptr, FALSE); ++i) {}
+    impl->downloads.tick();
+    if(selection)impl->editor.poll(impl->view,selection);
     if (!impl->pendingLink.empty()) {
         auto url = std::exchange(impl->pendingLink, {});
-        if (impl->focused && wpe_view_get_mapped(impl->view)) navigate(url);
+        if (impl->focused && wpe_view_get_mapped(impl->view)) navigate(url,true,impl->chooseLocation);
     }
     // Headless synthesizes focus once when the view is mapped. The seat in
     // this process is virtual and focus always belongs to Canvas.

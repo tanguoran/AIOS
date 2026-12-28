@@ -23,7 +23,7 @@ BROWSER = (units("src", "native_binding native_input native_paint") +
            units("orbit", "browser controls surface session"))
 PROGRAMS = {
     "aios-protocol": (units("src", BASE["aios-protocol"]) + BROWSER
-                      + ("src/linux_host",) + units("orbit", "bridge intent host card_manager card_services")),
+                      + ("src/linux_host",) + units("orbit", "bridge intent host downloads card_manager card_services")),
     "aios-core": units("src", BASE["aios-core"]),
     "orbit": BROWSER + ("src/raster", "orbit/main"),
     "orbit-launch": ("orbit/launch",),
@@ -89,7 +89,8 @@ def compile_orbit(arch, *, cards=False, check_only=False):
             raise RuntimeError(f"Stale Orbit objects ({src}). Run AIOS.cmd orbit-build {arch} before injecting faults.")
         print("CXX", arch, src, flush=True)
         staged = target.with_suffix(".tmp.o")
-        subprocess.run([*cxx, "-c", src, "-o", staged], check=True, env=env)
+        includes = ["-idirafter", BUILD/arch/"usr/include"] if unit == "src/local_key" else []
+        subprocess.run([*cxx, *includes, "-c", src, "-o", staged], check=True, env=env)
         staged.replace(target)
         stamp.write_text(key.hexdigest())
 

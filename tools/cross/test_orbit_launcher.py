@@ -54,6 +54,30 @@ class OrbitLauncher(unittest.TestCase):
         self.assertEqual(self.launch.call_count, 2)
         self.deepseek.assert_not_called()
 
+    def test_launcher_fixture_stays_separate_from_online_and_daily_runs(self):
+        import dev
+        from unittest.mock import Mock
+        module = Mock()
+        synthetic = module.launcher
+        with patch.dict("sys.modules", {"apps_test": module}):
+            with patch("sys.argv", ["dev.py", "test-apps", "all", "--launcher"]):
+                self.assertEqual(dev.main(), 0)
+            self.assertEqual([c.args[0] for c in synthetic.call_args_list], list(vm.ARCHES))
+            synthetic.reset_mock()
+            with patch("sys.argv", ["dev.py", "test-apps", "all", "--launcher", "--chrome"]):
+                self.assertEqual(dev.main(), 0)
+            self.assertEqual([(c.args[0], c.kwargs["chrome"]) for c in synthetic.call_args_list],
+                             [(arch, True) for arch in vm.ARCHES])
+            synthetic.reset_mock()
+            for option in ("--online", "--web", "--base"):
+                with patch("sys.argv", ["dev.py", "test-apps", "--launcher", option]), \
+                        redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as rejected:
+                    dev.main()
+                self.assertEqual(rejected.exception.code, 2)
+            synthetic.assert_not_called()
+        self.deepseek.assert_not_called()
+        self.provision.assert_not_called()
+
     def test_mcp_checks_model_facing_schemas_in_temporary_guest(self):
         import dev
         with patch("sys.argv", ["dev.py", "test-mcp", "all"]):

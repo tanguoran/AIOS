@@ -11,7 +11,7 @@
 namespace aios {
 namespace {
 
-enum class Operation { status, capabilities, subscribe, unsubscribe, put, get, list, personal, settings, desktop,
+enum class Operation { status, capabilities, subscribe, unsubscribe, put, get, list, personal, settings, desktop, files,
 #ifdef AIOS_WEB_CARDS
                        widget_progress,
 #endif
@@ -32,6 +32,7 @@ constexpr Capability registry[] = {
     {"system.objects", Operation::personal, Access::guest_runtime},
     {"system.settings", Operation::settings, Access::guest_runtime},
     {"system.desktop", Operation::desktop, Access::guest_runtime},
+    {"system.files", Operation::files, Access::guest_runtime},
 #ifdef AIOS_WEB_CARDS
     {"widget.progress", Operation::widget_progress, Access::guest_runtime},
 #endif
@@ -191,7 +192,7 @@ Response Core::dispatch(Session& peer, std::string_view line, std::size_t subscr
     }
     const bool needs_args = cap->op == Operation::put || cap->op == Operation::get
                          || cap->op == Operation::personal || cap->op == Operation::settings
-                         || cap->op == Operation::desktop
+                         || cap->op == Operation::desktop || cap->op == Operation::files
 #ifdef AIOS_WEB_CARDS
                          || cap->op == Operation::widget_progress
 #endif
@@ -208,6 +209,10 @@ Response Core::dispatch(Session& peer, std::string_view line, std::size_t subscr
     case Operation::personal: return ok(personal_.call(peer.uid,args));
     case Operation::settings: return ok(personal_.preferences(peer.uid,args));
     case Operation::desktop: return ok(personal_.desktop(peer.uid,args));
+    case Operation::files:
+        // Only the authenticated display owner may use the private file worker.
+        if (args.empty() || args.size() > 48 * 1024) return error("invalid");
+        return {std::string(args), {}, PowerAction::none, id};
 #ifdef AIOS_WEB_CARDS
     case Operation::widget_progress: {
         // This IPC is exclusively for the authenticated display owner.

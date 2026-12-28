@@ -25,6 +25,8 @@ struct Response {
     std::string reply;
     std::string event{};
     PowerAction power = PowerAction::none;
+    // Nonempty only for a verified file call. reply then holds its input.
+    std::string file_call{};
 };
 
 class Core {

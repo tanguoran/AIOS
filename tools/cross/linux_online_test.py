@@ -11,6 +11,7 @@ import time
 
 from dock_test import Lab, key, probe_image, region, until
 from cloud_fixture import require
+import file_disk
 import linux_guest
 import orbit_public_test as web
 from orbit_test_vm import frame, guest
@@ -43,17 +44,28 @@ def check_stop(serial):
     require(b"evdev overrun" not in log and b"Kernel panic" not in log, "Guest input or shutdown fault")
 
 
-async def key_port(arch, folder, root, boot, linux):
+async def key_port(arch, folder, root, boot, linux, *, desktop=False):
     """Boot the production key-port device topology with synthetic bytes only."""
-    import deepseek
-    disk = folder / "key-test.img"
-    home = folder / "key-test.qcow2"
+    profile = "WA" if desktop else "linux-online"
+    disk = file_disk.state_disk(folder / "key-test", arch, profile)
     vm.provision(arch, disk, root=root)
-    wechat_profile.provision(home)
+    file_disk.create(disk, arch, profile)
     args = vm.command(arch, disk, orbit="WA", root=root, cpus=4,
                       memory_mib=6144, accelerate=True, deepseek=True)
-    args[args.index("-initrd")+1] = boot
-    linux_guest.attach_online(args, linux, home)
+    if desktop:
+        require(linux_guest.reuse(arch, root, args), "Daily WA did not reuse the Linux runtime")
+    else:
+        home = folder / "key-test.qcow2"
+        wechat_profile.provision(home)
+        args[args.index("-initrd")+1] = boot
+        linux_guest.attach_online(args, linux, home)
+        linux_guest.attach_apps(args)
+    with file_disk.attached(args, disk, arch, profile):
+        await run_key_port(arch, folder, args, profile)
+
+
+async def run_key_port(arch, folder, args, profile):
+    import deepseek
     # Keep QEMU's dedicated stdio channel for the *real* activation code.
     # The console is separate, connected only to this harness on localhost.
     ready = asyncio.get_running_loop().create_future()
@@ -96,19 +108,22 @@ async def key_port(arch, folder, root, boot, linux):
                     and b"turns=0" in status, "Missing key handshake or unexpected turn")
             await command(b"ai off")
             require(b"cloud=off key=missing" in await command(b"ai status"), "Credential not cleared")
+            require(b"Files state=ready" in await command(b"files status"), "Missing paired volume")
             await command(b"poweroff", b"Powering off...")
             # Windows QEMU resets the console socket on exit. Read the
             # kernel shutdown marker instead of depending on a clean EOF.
             transcript.extend(await asyncio.wait_for(reader.readuntil(b"Power down"), 40))
             writer.close()
             require(await asyncio.wait_for(proc.wait(), 10) == 0 and fake not in transcript
-                    and b"LINUX profile unmounted app=wechat" in transcript
+                    and (b"LINUX profile unmounted app=wechat" in transcript) == (profile == "linux-online")
+                    and b"LINUX ready app=terminal" in transcript and b"APPS installer ready" in transcript
+                    and b"LINUX process app=" not in transcript
                     and b"AIOS: object volume read-only" in transcript, "Key-port shutdown failed")
         finally:
             if proc.returncode is None:
                 proc.kill()
                 await proc.wait()
-    print("PASS", arch, "synthetic key via VirtIO, no automatic question, ai off", flush=True)
+    print("PASS", arch, profile, "synthetic key, Files, installer and terminal, no auto-launch, ai off", flush=True)
 
 
 def test(arch):
@@ -116,13 +131,23 @@ def test(arch):
     scratch = tempfile.TemporaryDirectory(dir="build")
     with scratch as tmp:
         folder = Path(tmp)
+        asyncio.run(key_port(arch, folder, root, boot, linux, desktop=True))
         asyncio.run(key_port(arch, folder, root, boot, linux))
+        objects = file_disk.state_disk(folder, arch, "linux-online")
+        vm.provision(arch, objects, root=root)
+        file_disk.create(objects, arch, "linux-online")
         probe = probe_image(arch, boot, folder, "profile")
         for turn in ("written", "restored"):
             with guest(arch, "WA", scratch=scratch, initrd=probe, linux_image=linux,
-                       linux_online=True, host_cursor=True, resources=(6, 8192),
+                       linux_online=True, apps_online=True, files="public-apps",
+                       host_cursor=True, resources=(6, 8192),
                        accelerate=True, logs=folder / turn) as (_, monitor, serial):
-                serial.wait("TEST GTK ephemeral offline", timeout=15)
+                serial.wait("TEST GTK ephemeral offline", timeout=30)
+                serial.wait("APPS installer ready", timeout=30)
+                serial.wait(f"TEST independent network and home app=terminal {turn}", timeout=30)
+                # Empty slots wait for an explicit launch without a compositor or HOME.
+                require(b"TEST independent network and home app=app" not in serial.path.read_bytes(),
+                        "An unused application slot started during boot")
                 result = "written" if turn == "written" else "restored with application files"
                 serial.wait("TEST WeChat independent network, profile " + result, timeout=15)
                 desk = Lab(monitor, serial)

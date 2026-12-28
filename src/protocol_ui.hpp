@@ -3,6 +3,8 @@
 #include "raster.hpp"
 #include "result_verification.hpp"
 #include "library.hpp"
+#include "folder_view.hpp"
+#include "ime.hpp"
 #include "window_manager.hpp"
 #include "system_settings.hpp"
 #include <chrono>
@@ -11,15 +13,18 @@ namespace aios { class PersonalClient; }
 
 #ifdef AIOS_ORBIT
 namespace orbit { class Host; }
+namespace canvas::wm {class LinuxHost;}
+namespace demo::downloads {struct View;}
 #endif
 #ifdef AIOS_WEB_CARDS
 namespace orbit { class CardsHost; }
 #endif
 
 namespace demo {
+namespace opening {struct View;}
 using canvas::Rect;
 using canvas::RGB;
-enum class Panel { None, Confirm, Settings, Help, Power, Reminder, Context, Layout, ObjectDelete, Inbox, Library };
+enum class Panel { None, Credential, Confirm, Settings, Help, Power, Reminder, Context, Layout, ObjectDelete, Inbox, Library, Downloads, File };
 struct InboxRow {
     string title,when,kind;
     bool canFinish=false,done=false,canReopen=false;
@@ -55,6 +60,15 @@ struct UI : canvas::Raster {
     orbit::CardsHost* cardsHost=nullptr;
 #endif
     aios::PersonalClient* personal=nullptr;
+    // Only display metadata crosses from the trusted session into rendering.
+    struct Credential {
+        enum Mode { Create, Unlock, Active, Forget, Broken, Unavailable };
+        Mode mode=Create;
+        bool available=false,busy=false;
+        int field=0;
+        int length[3]{};
+        string error;
+    } credential;
     struct Preferences {
         aios::settings::Snapshot state;
         std::vector<aios::settings::Item> rows;
@@ -70,6 +84,10 @@ struct UI : canvas::Raster {
     void applyPreferences(const aios::settings::Snapshot& value);
     string objectDeleteTitle,objectDeleteContents;
     Library library;
+    folder::Board folders;
+    opening::View* fileView=nullptr;
+    void paintFile();
+    void previewFolder(folder::Card&,cp::Box origin,int dx,int dy,bool resize);
     void showRecord(int index,const string& text);
     std::vector<InboxRow> inbox;
     InboxMonth month;
@@ -77,7 +95,10 @@ struct UI : canvas::Raster {
     bool inboxMore=false,arrival=false;
     string inboxStatus,inboxDay,inboxWeekday;
 #ifdef AIOS_ORBIT
+    canvas::wm::LinuxHost* linuxHost=nullptr;
     orbit::Host* appHost=nullptr; // Live UI only. Trial renderers have no connection.
+    downloads::View* downloadsView=nullptr;
+    void paintDownloads();
     std::vector<cp::Box> externalAreas() const;
 #endif
     Workbench model;
@@ -86,7 +107,13 @@ struct UI : canvas::Raster {
     bool cloud=false,connected=false,enabled=false,working=false,typing=false,reading=false;
     bool localReceipt=false,offlineCanvas=false;
     bool expandAnswer=false;
-    string answer,draft,modelName,answerNotice;
+    string answer,modelName,answerNotice;
+    canvas::input::Editor prompt, searchBox;
+    canvas::input::Method ime;
+    int imeX=0,imeY=0;
+    struct CaretStop {int x,y;size_t offset;};
+    std::vector<CaretStop> stops;
+    void placeCursor(canvas::input::Editor&,int x,int y,bool extend);
     string contextInfo, destinationInfo, layoutInfo;
     bool layoutPending=false;
     std::vector<cp::Shift> previewMoves;
@@ -158,8 +185,12 @@ private:
     void controls();
     void toolbar();
     void paintPreferences();
+    void paintCredential();
+    void paintFolder(folder::Card&);
     void wallpaper();
     void cloudControls();
+    void editBox(canvas::input::Editor&,Rect,double,int rows);
+    void candidates();
     bool cardDark=false;
     void surface(Rect r,int radiusVU=3,bool theme=true);
 };

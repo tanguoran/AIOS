@@ -178,7 +178,6 @@ class CardsHost : public aios::PersonalViews {
     // being discussed. Selection outlives that focus, never the card.
     int active = -1, selectedCard = -1, sx = 0, sy = 0;
     cp::Box initial{};
-    unsigned modifiers = 0;
 
     static int snap(int n,int origin,int low,int high) {
         const int step=canvas::workspace::gridStep;
@@ -319,22 +318,6 @@ class CardsHost : public aios::PersonalViews {
             b.y=snap(initial.y+dy,canvas::workspace::top,canvas::workspace::top,area.h-b.h);
         }
     }
-    void modifier(const Raw& ev) {
-        unsigned bit=0;
-        switch(ev.value){
-        case KEY_LEFTSHIFT: bit=1;break;
-        case KEY_RIGHTSHIFT: bit=2;break;
-        case KEY_LEFTCTRL: bit=4;break;
-        case KEY_RIGHTCTRL: bit=8;break;
-        case KEY_LEFTALT: bit=16;break;
-        case KEY_RIGHTALT: bit=32;break;
-        }
-        if(ev.type==Raw::KeyUp)modifiers&=~bit;
-        else modifiers|=bit;
-    }
-    int mods() const {
-        return int(bool(modifiers&3))|(int(bool(modifiers&12))<<1)|(int(bool(modifiers&48))<<2);
-    }
 public:
     bool enabled()const{
 #ifdef AIOS_CARDS
@@ -402,7 +385,6 @@ public:
         }
         active=-1;
         hold=Hold::None;
-        modifiers=0;
     }
     bool tick(UI& ui) {
         bool changed=enabled()&&pumpServices(ui);
@@ -470,6 +452,19 @@ public:
         if(success&&installed)written();
         if(success&&enabled())checkpoint();
     }
+    std::string inputFocus() const {
+        if(active<0)return {};
+        auto& c=cards[active];
+        if(c.next||c.restoreUntil||c.closing||c.blurring||!c.group.focused())return {};
+        return "card/"+std::to_string(active)+"/"+std::to_string(c.generation);
+    }
+    bool transfer(const Input& e){
+        if(inputFocus().empty()||!e.transfer())return false;
+        auto& c=cards[active];
+        if(!c.group.input(e))return false;
+        if(e.type!=Input::Copy)trackInput(c,true);
+        return true;
+    }
     bool input(UI& ui,const Raw& ev,bool& redraw) {
         if(ev.type==Raw::Cancel){selectedCard=-1;cancel();return true;}
         if(blocked(ui))return false;
@@ -491,13 +486,12 @@ public:
                 return true;
             }
             if(active<0)return false;
-            modifier(ev);
-            if(ev.value==KEY_ESC&&(captured()||(mods()&2))){cancel();return true;}
+            if(ev.value==KEY_ESC&&(captured()||(ev.mods&2))){cancel();return true;}
             auto& group=cards[active].group;
             if(cards[active].next||cards[active].restoreUntil||cards[active].closing||cards[active].blurring)return true;
             if(!group.focused())return false;
             if(group.input({ev.type==Raw::KeyUp?Input::KeyUp:Input::KeyDown,0,0,ev.value,
-                         mods()|(ev.type==Raw::KeyRepeat?8:0)})){
+                         ev.mods|(ev.type==Raw::KeyRepeat?8:0)})){
                 // Space activates a focused checkbox or button on key release.
                 if(ev.type!=Raw::KeyUp||ev.value==KEY_SPACE)trackInput(cards[active],true);
                 if(ev.type==Raw::Key&&(ev.value==KEY_ENTER||ev.value==KEY_SPACE))arm(cards[active],0,0,true);
@@ -540,7 +534,7 @@ public:
             else if(l.grip.contains(x,y))hold=Hold::Resize;
             else if(l.grab.contains(x,y))hold=Hold::Drag;
             else if(l.body.contains(x,y)){
-                if(l.ready&&c.group.input({Input::Down,x,y,ev.value,mods()}))hold=Hold::Body;
+                if(l.ready&&c.group.input({Input::Down,x,y,ev.value,ev.mods}))hold=Hold::Body;
             }else if(!c.full)hold=Hold::Drag;
             if(hold!=Hold::Body)c.blur();
             else c.blurring=false;
@@ -555,16 +549,16 @@ public:
                     selectedCard=active=hit;
                     c.blurring=false;
                     ui.focus.clear();
-                    c.group.input({Input::Wheel,x,y,ev.value,mods()});
+                    c.group.input({Input::Wheel,x,y,ev.value,ev.mods});
                 }
-                if(ev.type==Raw::Move)c.group.input({Input::Move,x,y,ev.value,mods()});
+                if(ev.type==Raw::Move)c.group.input({Input::Move,x,y,ev.value,ev.mods});
             }
             return true;
         }
         auto& c=cards[active];
         if(hold==Hold::Body){
             if((ev.type==Raw::Move||ev.type==Raw::Up)&&
-               c.group.input({ev.type==Raw::Up?Input::Up:Input::Move,x,y,ev.value,mods()})&&
+               c.group.input({ev.type==Raw::Up?Input::Up:Input::Move,x,y,ev.value,ev.mods})&&
                ev.type==Raw::Up&&hit==active&&c.shown.body.contains(x,y)){
                 trackInput(c,false);
                 arm(c,x-c.shown.body.x,y-c.shown.body.y,false);

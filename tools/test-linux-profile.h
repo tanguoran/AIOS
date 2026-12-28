@@ -45,18 +45,45 @@ __attribute__((constructor)) static void probe_linux_home(void) {
     require_test(!if_nametoindex("eth0") && access("/data", F_OK) && access("/run/orbit", F_OK)
         && access("/dev/vda", F_OK) && access("/dev/vdd", F_OK) && access("/dev/input", F_OK)
         && access("/run/aios-wechat-stop", F_OK), 4);
+    struct if_nameindex *interfaces = if_nameindex();
+    require_test(interfaces != NULL, 15);
+    int external = 0;
+    for (struct if_nameindex *it = interfaces; it->if_index; ++it)
+        if (strcmp(it->if_name, "lo")) ++external;
+    if_freenameindex(interfaces);
     if (getuid() == gui_apps[GUI_GTK].uid) {
-        require_test(fs.f_type == TMPFS_MAGIC && !if_nametoindex("eth1")
-            && !routable("1.1.1.1") && !getenv("AIOS_WX_STOP"), 5);
+        require_test(fs.f_type == TMPFS_MAGIC && external == 0
+            && !routable("1.1.1.1") && !getenv("AIOS_SESSION_STOP"), 5);
         fprintf(stderr, "TEST GTK ephemeral offline\n");
         return;
     }
-    require_test(getuid() == gui_apps[GUI_WX].uid && fs.f_type == EXT4_SUPER_MAGIC
-        && if_nametoindex("eth1") && getenv("AIOS_WX_STOP"), 6);
+    require_test(fs.f_type == EXT4_SUPER_MAGIC && external == 1 && getenv("AIOS_SESSION_STOP"), 6);
     require_test(routable("1.1.1.1") && routable("10.73.0.3")
         && !routable("10.73.0.2") && !routable("10.0.2.2") && !routable("169.254.169.254")
         && !routable("192.168.1.1") && !routable("172.16.0.1"), 7);
     require_test(!access("/etc/ssl/certs/ca-certificates.crt", R_OK), 8);
+    if (getuid() != gui_apps[GUI_WX].uid) {
+        int slot = GUI_TERMINAL;
+        while (slot < GUI_COUNT && gui_apps[slot].uid != getuid()) ++slot;
+        require_test(slot < GUI_COUNT && access("/home/app/.aios-test-marker", F_OK)
+            && access("/run/aios-linux-stop-2", F_OK) && access("/dev/vde", F_OK), 16);
+        // Every app writes the same private name. If two homes alias, at
+        // least one owner check or reopen reads another process's marker.
+        const char *marker = "/home/app/.slot-test";
+        int out = open(marker, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (out >= 0) {
+            require_test(write(out, &slot, sizeof(slot)) == sizeof(slot) && !close(out), 17);
+        } else {
+            require_test(errno == EEXIST, 18);
+            int in = open(marker, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            int saved = -1;
+            require_test(in >= 0 && read(in, &saved, sizeof(saved)) == sizeof(saved)
+                && saved == slot && !close(in), 19);
+        }
+        fprintf(stderr, "TEST independent network and home app=%s %s\n",
+                gui_apps[slot].key, out < 0 ? "restored" : "written");
+        return;
+    }
     int id = open("/etc/machine-id", O_RDONLY | O_CLOEXEC);
     char expected[33], saved[33];
     require_test(id >= 0 && read(id, expected, sizeof(expected)) == sizeof(expected), 9);

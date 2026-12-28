@@ -12,7 +12,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-// Only the root launcher can move the second VirtIO NIC. The main network
+// Only the root launcher can move a dedicated VirtIO NIC. The main network
 // namespace, its DHCP lease and the Orbit proxy are never shared with clients.
 namespace linuxnet {
 inline int require(int result,const char* stage){
@@ -64,24 +64,25 @@ template<class T> struct Change{
         }
     }
 };
-inline int device(){
+inline int device(unsigned char number,bool optional=false){
     int sock=require(socket(AF_INET,SOCK_DGRAM|SOCK_CLOEXEC,0),"probe");
-    constexpr unsigned char mac[]={0x52,0x54,0,0x77,0x58,1};
+    const unsigned char mac[]={0x52,0x54,0,0x77,0x58,number};
     ifreq nic{};
-    std::strcpy(nic.ifr_name,"eth1");
     for(int i=0;i<100;i++){
-        if(!ioctl(sock,SIOCGIFHWADDR,&nic)){
-            if(std::memcmp(nic.ifr_hwaddr.sa_data,mac,sizeof(mac)))break;
+        for(int n=1;n<=16;++n){
+            std::snprintf(nic.ifr_name,sizeof nic.ifr_name,"eth%d",n);
+            if(ioctl(sock,SIOCGIFHWADDR,&nic)||std::memcmp(nic.ifr_hwaddr.sa_data,mac,sizeof(mac)))continue;
             require(ioctl(sock,SIOCGIFINDEX,&nic),"index");
             close(sock);
             return nic.ifr_ifindex;
         }
+        if(optional){close(sock);return -1;}
         usleep(50000);
     }
     errno=ENODEV;
     return require(-1,"dedicated interface");
 }
-inline void moveAndConfigure(int original,int index){
+inline void moveAndConfigure(int original,int index,unsigned char number){
     int ns=require(open("/proc/self/ns/net",O_RDONLY|O_CLOEXEC),"namespace");
     Change<ifinfomsg> move(RTM_NEWLINK);
     move.info.ifi_index=index;
@@ -89,7 +90,7 @@ inline void moveAndConfigure(int original,int index){
     move.commit(original,"move");
     close(ns);
     close(original);
-    index=device(); // ifindex is local to the destination namespace
+    index=device(number); // ifindex is local to the destination namespace
     int fd=channel();
     Change<ifinfomsg> up(RTM_NEWLINK);
     up.info.ifi_index=index;

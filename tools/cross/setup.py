@@ -1,6 +1,7 @@
 """Install the Windows tools into this checkout only, without running installers."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,8 @@ import shutil
 import subprocess
 import tarfile
 import zipfile
+import tempfile
+import threading
 
 from compile_guest import CACHE
 
@@ -38,6 +41,38 @@ TOOLS = {
 }
 
 
+# Alpine removes superseded kernels from its stable mirror. The release
+# build kit carries the exact two APKs from packages.json, never a live disk.
+KERNELS = {f"{a}/linux-virt-6.18.69-r0.apk" for a in ("x86_64", "aarch64")}
+KIT = "AIOS-v0.0.7-preview.1-build-kit.zip"
+KIT_URL = "https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/" + KIT
+kit_lock = threading.Lock()
+
+
+def recover_kernel(name, expected, part):
+    if name not in KERNELS:
+        raise ValueError("Unexpected release fallback")
+    with kit_lock:
+        archive = CACHE / KIT
+        if not archive.is_file():
+            print("Using the pinned kernels from the preview build kit", flush=True)
+            with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+                incoming = Path(tmp) / "download"
+                subprocess.run(["curl.exe", "--proto", "=https", "--proto-redir", "=https",
+                                "-fsSL", "--retry", "3", "--connect-timeout", "20", "--max-time", "1800",
+                                KIT_URL, "-o", incoming], check=True)
+                incoming.replace(archive)
+        # Read a single known member, never extract or run code from this ZIP.
+        with zipfile.ZipFile(archive) as z:
+            member = z.getinfo("AIOS/.cache/win/" + name)
+            if member.file_size > 128 << 20:
+                raise ValueError("Unexpected kernel size")
+            data = z.read(member)
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"Unexpected kernel checksum: {name}")
+        part.write_bytes(data)
+
+
 def fetch(item):
     name, (expected, url) = item
     dst = CACHE / name
@@ -45,8 +80,21 @@ def fetch(item):
     if not dst.is_file():
         print("GET", name, flush=True)
         part = dst.with_suffix(dst.suffix + ".part")
-        subprocess.run(["curl.exe", "-fsSL", "--retry", "3", "--connect-timeout", "20",
-                        "--max-time", "600", url, "-o", part], check=True)
+        cmd = ["curl.exe", "--proto", "=https", "--proto-redir", "=https",
+               "-fsSL", "--retry", "3", "--connect-timeout", "20",
+               "--max-time", "3600" if name == "qemu.exe" else "600", url, "-o", part]
+        # The Windows QEMU installer is large. Preserve a partial download
+        # between setup runs. A stale fragment never passes the SHA check.
+        resume = name == "qemu.exe" and part.is_file() and part.stat().st_size > 0
+        if resume and hashlib.sha256(part.read_bytes()).hexdigest() != expected:
+            result = subprocess.run([*cmd, "--continue-at", "-"], stderr=subprocess.PIPE)
+            if result.returncode or hashlib.sha256(part.read_bytes()).hexdigest() != expected:
+                resume = False
+        if not resume:
+            result = subprocess.run(cmd, check=name not in KERNELS,
+                                    stderr=subprocess.PIPE if name in KERNELS else None)
+            if result.returncode:
+                recover_kernel(name, expected, part)
         if hashlib.sha256(part.read_bytes()).hexdigest() != expected:
             raise ValueError(f"Download failed checksum: {name}")
         part.replace(dst)
@@ -90,6 +138,9 @@ def setup():
             except OSError:
                 seven = Path(os.environ["ProgramFiles"]) / "7-Zip/7z.exe"
         subprocess.run([seven, "x", "-y", CACHE / "qemu.exe", "-o" + str(qemu)], check=True)
+    # Python caches a missing ..\site directory during first-run imports.
+    # Discover the just-extracted wheels in this same setup process.
+    importlib.invalidate_caches()
     import zstandard
     for name in debug:
         with (CACHE / "debug" / name).open("rb") as f:

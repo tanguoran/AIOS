@@ -10,6 +10,7 @@
 #include "agent_turn.hpp"
 #include "native_provider.hpp"
 #include "capability_registry.hpp"
+#include "desktop_tools.hpp"
 #include "contact_inputs.hpp"
 
 #include <mutex>
@@ -18,7 +19,7 @@
 namespace ai {
 
 struct Boot {
-    bool network=false,compat=false,staged=false,canvas02=false,hostCursor=false,deepseek=false;
+    bool portable=false,network=false,compat=false,staged=false,canvas02=false,hostCursor=false,deepseek=false;
     std::string key;
     void load();
 };
@@ -32,7 +33,8 @@ public:
     Conversation(const Conversation&)=delete;
     Conversation& operator=(const Conversation&)=delete;
     // Event loop only. The trusted injector retains and wipes its own input.
-    bool loadDefaultKey(std::string& key);
+    bool loadDefaultKey(std::string_view key);
+    bool acceptsLocalKey()const;
     bool readyForDeepSeek() const;
     static bool isQuestion(const std::string& line);
     // Use when the UI rejects a question before handing it to command().
@@ -75,6 +77,9 @@ private:
     } windowOp;
     struct ScopedOperation {
         bool waiting=false;
+        unsigned styleSerial=0;
+        long long styleUntil=0;
+        desktop::Operation desktop;
         ContactInputs inputs;
         Json scope,receipt,webData,isolatedWrite;
         std::string tool,issues,attachRef;

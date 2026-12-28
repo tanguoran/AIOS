@@ -81,6 +81,9 @@ def catalog():
     if len(rows) != regs.count("{") or len({r[0] for r in rows}) != len(rows):
         raise ValueError("incomplete or duplicate Core registry")
     data["Core IPC"] = [name+" @ "+priv for name, op, priv in rows]
+    files = read("src/file_store.cpp").split("FileStore::dispatch(",1)[1].split("FileStore::call(",1)[0]
+    data["system.files 操作"] = sorted(set(re.findall(r'\bop\s*==\s*"([a-z_.]+)"',files)))
+    data["文件变更动作"] = array(read("src/file_operations.cpp"),"actions_allowed")
     modes = read("src/system_settings.hpp")
     option_table = capture(modes, r"Option\s+catalog\[\]\s*=\s*\{(.*?)\};")
     options = re.findall(r'\{\s*"(\w+)"\s*,\s*"[^"]+"\s*,\s*(true|false)\s*\}', option_table)
@@ -93,12 +96,18 @@ def catalog():
     desktop = store.split("PersonalStore::desktop(", 1)[1].split("PersonalStore::preferences(", 1)[0]
     data["system.desktop 分区"] = sorted(set(re.findall(r'\bscope\s*[!=]=\s*"(\w+)"', desktop)))
     installed = capture(read("src/linux_catalog.h"), r'gui_apps\[GUI_COUNT\]\s*=\s*\{(.*?)\};')
-    clients = re.findall(r'\{\s*"([a-z0-9_-]+)"\s*,\s*"[^"]+"\s*,\s*"(/usr/bin/[a-z0-9_-]+)"'
+    clients = re.findall(r'\{\s*"([a-z0-9_-]+)"\s*,\s*"[^"]+"\s*,\s*"(/usr/bin/[a-z0-9_-]+|/app/\.entry)"'
                          r'\s*,\s*"([a-z0-9_-]+)"\s*,\s*(\d+)\s*\}', installed)
     if (len(clients) != installed.count("{") or len({a[0] for a in clients}) != len(clients)
             or len({a[3] for a in clients}) != len(clients)):
         raise ValueError("invalid Linux launch catalog")
     data["Linux 兼容入口"] = [name+" @ "+exe+" @ "+uid for name, exe, user, uid in clients]
+    desktop = read("src/desktop_tools.hpp")
+    for group, key, section in (("程序坞视图动作", "action", "card"), ("Linux 应用动作", "action", "app"),
+                                ("程序坞页签", "view", "card"), ("程序坞预制件", "preset", "card"), ("程序坞槽位样式", "style", "slot")):
+        schema = capture(desktop, r'auto '+section+r'=objectSchema\(\{(.*?)\);')
+        data[group] = strings(capture(schema, r'\{"'+key+r'",.*?"enum",\{(.*?)\}'))
+    data["程序坞配色"] = array(desktop, "tones")
     data["system.settings 操作"] = sorted(set(re.findall(r'\bop\s*[!=]=\s*"(\w+)"',
         store.split("PersonalStore::preferences(", 1)[1].split("PersonalStore::call(", 1)[0])))
     data["system.objects 操作"] = sorted(set(re.findall(r'\bop\s*[!=]=\s*"(\w+)"',
@@ -129,6 +138,19 @@ def catalog():
         servers.update("app."+x.lower() for x in providers)
     data["MCP 提供方"] = sorted(servers)
     data["MCP 函数"] = sorted(tools)
+    # Local, compositor-owned input is deliberately outside model discovery.
+    languages = capture(read("src/ime.hpp"), r"enum class Language\s*\{([^}]+)\}")
+    data["系统输入源"] = [s.strip() for s in languages.split(",")]
+    events = capture(read("src/native_event.hpp"), r"enum Type\s*:\s*int\s*\{(.*?)\}")
+    event_names = [s.strip() for s in events.split(",") if s.strip()]
+    data["本机文本事件"] = event_names[event_names.index("Cancel")+1:]
+    wire = capture(read("src/linux_wire.h"), r"enum gui_type\s*\{(.*?)\}")
+    install = capture(read("src/app_install.hpp"), r"enum\s+class\s+Op\s*:\s*unsigned\s*\{(.*?)\};")
+    data["本机应用安装消息"] = [v.split("=")[0].strip() for v in install.split(",") if v.strip()]
+    data["终端外观私有消息"] = re.findall(r"\bGUI_(?:TERMINAL|STYLE)_\w+\b", wire)
+    data["Linux 文本事件"] = re.findall(r"\bGUI_(?:TEXT|PASTE|COPY|CUT|SELECTION)\b", wire)
+    equivalent("Linux text transports", data["Linux 文本事件"],
+               ["GUI_"+s.upper() for s in data["本机文本事件"]+["Selection"]])
     data["业务字段类型"] = array(services, "kinds")
     data["字段与通知动作"] = array(services, "actions")
     meta = read("src/personal_tools.hpp")
@@ -162,6 +184,9 @@ def catalog():
     data["基础读绑定"] = re.findall(r"\['([^']+)',",capture(markup,r"bindingKinds=new Map\(\[(.*?)\]\)"))
     data["基础输入绑定"] = sorted(set(re.findall(r"d\.bind==='([^']+)'",markup))-set(data["记录属性"]))
     data["基础输入事件"] = sorted(set(re.findall(r"command\(ev,'([^']+)'", read("orbit/widget-markup.hpp"))))
+    key_controls = re.findall(r'\baction[!=]="(key-[a-z0-9-]+)"', read("src/key_dialog.hpp"))
+    key_controls += re.findall(r'\ba=="([a-z-]+-key)"', read("src/protocol_main.cpp"))
+    data["本机密钥界面动作"] = sorted(set(key_controls))
     data["设置视图动作"] = strings(capture(read("src/settings_tools.hpp"),r'"enum",\{("show".*?)\}'))
     data["日程查询模式"] = strings(capture(meta,r'"mode".*?"enum",\{("calendar".*?)\}'))
     data["HTML 元素"] = names(markup,"htmlTags")
@@ -196,6 +221,8 @@ def catalog():
         name="tabA."+part.lower()
         data["Orbit 内部端口" if details.endswith(",false") else "Orbit 公开端口"].append(name)
     equivalent("Orbit ports",ids,data["Orbit 公开端口"]+data["Orbit 内部端口"])
+    wire = capture(read("orbit/download_wire.hpp"), r"enum\s+Event\s*:\s*uint32_t\s*\{(.*?)\};")
+    data["Orbit 私有下载事件"] = [v.split("=")[0].strip() for v in wire.split(",") if v.strip()]
     data["Orbit 显隐条件"] = list(dict.fromkeys(strings(capture(orbit,r'c\.conditions=\{(.*?)\};'))))
     data["Orbit 预制件"] = re.findall(r'"(app/orbit/[^"]+)"',orbit)
     data["Orbit 整体布局"] = re.findall(r'\{"(\w+)","[^"]+",\{\d+,\d+,\d+,\d+\}',orbit)
@@ -215,8 +242,8 @@ def render(data):
 
 def check_tables(head, data):
     """A name in an unrelated example is not a substitute for a registry row."""
-    def entries(section):
-        start = head.partition("\n## "+section+"\n")[2]
+    def entries(section, level="##"):
+        start = head.partition("\n"+level+" "+section+"\n")[2]
         if not start:
             raise ValueError("missing capability table: "+section)
         # Only the first table belongs to the declaration, later tables
@@ -229,9 +256,17 @@ def check_tables(head, data):
 
     ipc = [key+" @ "+cells[1] for names, cells in entries("Core 注册表") for key in names[0]]
     equivalent("Core IPC access in guide", ipc, data["Core IPC"])
+    for section, level, group in (("system.desktop 的所有子操作", "###", "system.desktop 分区"),
+                                   ("本机文件服务", "##", "system.files 操作"),
+                                   ("本机应用安装消息", "####", "本机应用安装消息"),
+                                   ("终端外观私有消息", "####", "终端外观私有消息"),
+                                   ("文件变更动作", "###", "文件变更动作")):
+        equivalent(section, [key for names, _ in entries(section, level) for key in names[0]], data[group])
     programs = [" @ ".join(col[0] for col in names[:3]) for names, _ in entries("程序坞和原生 Linux 窗口")
                 if len(names) >= 3 and all(len(col)==1 for col in names[:3])]
     equivalent("Linux launch catalog in guide", programs, data["Linux 兼容入口"])
+    events = [key for names, cells in entries("系统输入") for key in names[0]]
+    equivalent("local editor events in guide", events, data["本机文本事件"])
     functions, providers = [], set()
     for names, cells in entries("模型工具"):
         if len(names[0]) != 1 or len(names[1]) != 1:
@@ -254,11 +289,13 @@ def checked_guide(original, data):
         raise ValueError("missing capability index boundaries in "+str(DOC))
     _, _, foot = tail.partition(END)
     written = set(re.findall(r"`([^`\n]+)`",head+foot))
-    mandatory = ("Core IPC", "system.objects 操作", "MCP 提供方", "MCP 函数",
-                 "业务字段类型", "字段与通知动作", "设置可切换项", "设置只读项",
-                 "system.settings 操作", "system.desktop 操作", "system.desktop 分区", "Linux 兼容入口", "widget.progress 操作", "web.access 操作",
+    mandatory = ("Core IPC", "system.files 操作", "文件变更动作", "system.objects 操作", "MCP 提供方", "MCP 函数",
+                 "业务字段类型", "字段与通知动作", "设置可切换项", "设置只读项", "本机密钥界面动作",
+                 "system.settings 操作", "system.desktop 操作", "system.desktop 分区", "Linux 兼容入口",
+                 "程序坞视图动作", "Linux 应用动作", "程序坞页签", "程序坞预制件", "程序坞槽位样式", "程序坞配色",
+                 "本机应用安装消息", "终端外观私有消息", "widget.progress 操作", "web.access 操作",
                  "对象管理动作", "WebView 操作", "Canvas 0.2 场景操作", "原生图元",
-                 "Orbit 公开端口", "Orbit 内部端口", "窗口动作")
+                 "Orbit 公开端口", "Orbit 内部端口", "Orbit 私有下载事件", "窗口动作", "系统输入源", "本机文本事件", "Linux 文本事件")
     missing = {v.split(" @ ")[0] for k in mandatory for v in data[k]} - written
     if missing:
         raise ValueError("document these capabilities in docs/capabilities.md before rebuilding the index: "+

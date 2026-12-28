@@ -37,6 +37,7 @@ int main(int argc,char** argv) {
     int width=0,height=0;
     bool failed=false,visible=true;
     engine.setPublic(online);
+    engine.selection=[&](int ticket,const std::string& text){output.selection(ticket,text);};
     engine.allowed=[online](const std::string& url){return online?publicAddress(url):allowedAddress(url);};
     engine.state=[&](std::string url,bool busy,bool back,bool forward,std::string error){
         if(!url.empty()&&!engine.allowed(url)){
@@ -75,16 +76,16 @@ int main(int argc,char** argv) {
         std::string msg;
         while(output.receive(msg)){
             auto a=Json::parse(msg,nullptr,false);
-            if(!width||!a.is_object()||a.size()!=3||!a["id"].is_number_unsigned()||
+            if(!width||!a.is_object()||a.size()!=4||!a["manual"].is_boolean()||!a["id"].is_number_unsigned()||
                !a["op"].is_string()||!a["url"].is_string())return 3;
             auto id=a["id"].get<uint64_t>();
             auto op=a["op"].get<std::string>(),url=a["url"].get<std::string>();
             if(id<=lastAction)continue;
-            if(op!="navigate"&&!url.empty())return 3;
+            if(op!="navigate"&&(!url.empty()||a["manual"].get<bool>()))return 3;
             lastAction=id;
             if(op=="navigate"){
                 if(!engine.allowed(url))return 3;
-                engine.navigate(url);
+                engine.navigate(url,a["manual"].get<bool>());
             }else if(op=="back")engine.back();
             else if(op=="forward")engine.forward();
             else if(op=="reload")engine.reload();

@@ -68,10 +68,36 @@ def base(arch):
         print("PASS", arch, "offline base, manual drag, restart, pixels and close", flush=True)
 
 
+def folder_projection(ask, run, monitor, serial):
+    # The local model fixture never attaches a file volume. A typed filter on
+    # an offline view is still private. CardsHandler checks the entire request
+    # for the sentinel, including messages and tool descriptions.
+    from folder_test import Board
+    desk = Board(monitor, serial, serial.path.parent)
+    desk.keys("f5", wait=.57)
+    desk.click(51, 16, .75)
+    desk.rows("")
+    blank = desk.ink(7, 30, 24, 3.5)
+    desk.keys("ctrl+f")
+    desk.write("privatedraft")
+    require(desk.ink(7, 30, 24, 3.5) != blank, "Missing private folder filter")
+
+    def frame_only(cards, board, names, replies):
+        views = [w for w in board["windows"] if w["role"] == "folder"]
+        require(views == [dict(role="folder", title="文件夹", state="visible",
+                               bounds=[0,15,75,66], maximized=False)],
+                "Unexpected public folder projection")
+        require(not any(n.startswith(("files_", "system_files")) for n in names), "File tool exposed")
+    ask("which windows are on this whiteboard", frame_only)
+    desk.click(71.4, 19, .7)
+    require(not desk.window() and b"privatedraft" not in desk.log(), "Folder close or privacy failed")
+
+
 def exercise(ask, run, monitor, serial):
     run("ai orbit status", "window=collapsed", "bounds=0,6,42,6", "actions=0", "document=0")
     require(not wc.state(run)["cards"] and not inspect_canvas(run)["ai_nodes"], "Nonempty new volume")
     snapshot(monitor, "empty")
+    folder_projection(ask, run, monitor, serial)
 
     def draw(cards, board, names, replies):
         if not replies:

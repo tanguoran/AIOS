@@ -107,15 +107,14 @@ build() {
     fetch ffmpeg.whl "$FFMPEG_SHA" "$FFMPEG_URL"
     mkdir -p build/native-assets
     clang++ -std=c++17 -O2 tools/type-atlas.mm -framework Foundation -framework CoreText -framework CoreGraphics -o build/type-atlas
-    # Common simplified Chinese plus punctuation for dynamic model output.
-    python3 -c 'print("".join(bytes([a,b]).decode("gb2312","ignore") for a in [161,163,*range(176,248)] for b in range(161,255)))' >build/native-assets/han.txt
+    python3 -B tools/ime_data.py build/native-assets
     build/type-atlas build/native-assets/type.bin
     python3 tools/prepare-media.py
     python3 tools/sqlite_source.py .cache/sqlite
     # Only public project inputs cross into the isolated build environment.
     COPYFILE_DISABLE=1 tar --no-xattrs --exclude='._*' --exclude=.DS_Store -cf - Config.in external.desc external.mk configs board package \
-        src/{*.cpp,*.hpp,stb_image.h,Makefile} .cache/sqlite/{sqlite3.c,sqlite3.h} \
-        build/native-assets/{media.bin,type.bin} tools/build-linux.sh | \
+        src/{*.cpp,*.hpp,*.h,Makefile} .cache/sqlite/{sqlite3.c,sqlite3.h} \
+        build/native-assets/{media.bin,type.bin,ime.bin,INPUT-NOTICES.txt} tools/build-linux.sh | \
         guest bash -ec '
             cd ~/aios
             incoming=$(mktemp -d incoming.XXXXXX)

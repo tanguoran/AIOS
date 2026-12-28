@@ -12,27 +12,8 @@ enum Key {
 };
 enum Modifier { Shift=1, Ctrl=2, Alt=4, Repeat=8 };
 
-char printable(int key, bool shift) {
-    if (key >= 2 && key <= 13) return (shift ? "!@#$%^&*()_+" : "1234567890-=")[key-2];
-    if (key >= 16 && key <= 27) return (shift ? "QWERTYUIOP{}" : "qwertyuiop[]")[key-16];
-    if (key >= 30 && key <= 41) return (shift ? "ASDFGHJKL:\"~" : "asdfghjkl;'\x60")[key-30];
-    if (key >= 43 && key <= 53) return (shift ? "|ZXCVBNM<>?" : "\\zxcvbnm,./")[key-43];
-    return key==Space ? ' ' : 0;
-}
-
-// Editor offsets and measured glyph boundaries are byte-indexed. Step over
-// whole UTF-8 characters even when the initial value came from the host.
-bool continuation(char c) { return (c & 0xc0)==0x80; }
-size_t previous(const std::string& text, size_t pos) {
-    if (pos) --pos;
-    while (pos && continuation(text[pos])) --pos;
-    return pos;
-}
-size_t next(const std::string& text, size_t pos) {
-    if (pos<text.size()) ++pos;
-    while (pos<text.size() && continuation(text[pos])) ++pos;
-    return pos;
-}
+using canvas::input::printable;
+using canvas::input::next;
 size_t indexAt(const Editor& e, int x) {
     if (e.stops.size()==e.draft.size()+1) {
         for (size_t i=0, j; i<e.draft.size(); i=j) {
@@ -42,48 +23,6 @@ size_t indexAt(const Editor& e, int x) {
     }
     return e.draft.size();
 }
-void selectAll(Editor& e) {
-    e.anchor=0;
-    e.caret=e.draft.size();
-}
-void edit(Editor& e, const Input& event) {
-    const int key=event.value;
-    const bool shift=event.mods & Shift;
-    e.caret=std::min(e.caret,e.draft.size());
-    e.anchor=std::min(e.anchor,e.draft.size());
-    size_t first=std::min(e.caret,e.anchor), last=std::max(e.caret,e.anchor);
-    if ((event.mods & Ctrl) && key==A) {
-        selectAll(e);
-        return;
-    }
-    if (key==Left || key==Right || key==Home || key==End) {
-        if (key==Home) e.caret=0;
-        if (key==End) e.caret=e.draft.size();
-        if (key==Left) e.caret=!shift && first!=last ? first : previous(e.draft,e.caret);
-        if (key==Right) e.caret=!shift && first!=last ? last : next(e.draft,e.caret);
-        if (!shift) e.anchor=e.caret;
-        return;
-    }
-    if (event.mods & (Ctrl|Alt)) return;
-    const char ch=printable(key,shift);
-    if (!ch && key!=Backspace && key!=Delete) return;
-    if (!ch && first==last) {
-        if (key==Backspace && first) first=previous(e.draft,first);
-        else if (key==Delete && last<e.draft.size()) last=next(e.draft,last);
-        else return;
-    }
-    if (ch && e.draft.size()-(last-first)>=e.limit) {
-        e.overflow=true;
-        return;
-    }
-    e.draft.replace(first,last-first,ch ? 1 : 0,ch);
-    e.caret=e.anchor=first+(ch ? 1 : 0);
-    ++e.revision;
-    e.edited=true;
-    e.overflow=e.draft.size()>e.limit;
-    e.stops.clear();
-}
-
 bool surface(const View& view, const Id& id) {
     const auto* item=view.find(id);
     return item && item->role==Role::Surface;
@@ -216,7 +155,7 @@ void Interaction::key(View& view, const Input& event) {
         const auto* control=view.find(target);
         if (repeat || !control || !available(view,*control)) return;
         if (control->role==Role::Input) {
-            selectAll(view.editors.at(target));
+            view.editors.at(target).selectAll();
             focus(view,target);
         } else if (control->role==Role::Button) trigger(view,target);
         return;
@@ -228,13 +167,13 @@ void Interaction::key(View& view, const Input& event) {
         send(view,current,event);
     } else if (editing) {
         if (enter && !(event.mods & (Ctrl|Alt))) trigger(view,current);
-        else edit(view.editors.at(current),event);
+        else view.editors.at(current).key(code,event.mods);
     } else if (enter || code==Space) {
         trigger(view,current);
-    } else if (current.empty() && !(event.mods & (Ctrl|Alt)) && printable(code,event.mods & Shift)) {
+    } else if (current.empty() && !(event.mods & (Ctrl|Alt)) && printable(code,event.mods & Shift,event.mods)) {
         const auto* target=view.find(view.typeToFocus);
         if (target && target->role==Role::Input && available(view,*target)) {
-            edit(view.editors.at(target->id),event);
+            view.editors.at(target->id).key(code,event.mods);
             focus(view,view.typeToFocus);
             keys_[code]=Local;
         }
@@ -247,6 +186,20 @@ bool Interaction::input(View& view, const Input& event) {
         return true;
     }
     if (event.type==Input::Focus) return false;
+    if (event.transfer()) {
+        auto id=view.focus;
+        if (id.empty()&&event.carriesText())id=view.typeToFocus;
+        const auto* item=view.find(id);
+        if (!item||!available(view,*item))return false;
+        if(item->role==Role::Surface){send(view,id,event);return true;}
+        if(item->role!=Role::Input)return false;
+        if(view.focus!=id)focus(view,id);
+        if(view.focus!=id||!view.editors.count(id))return false;
+        auto& field=view.editors.at(id);
+        if(event.selection())field.copy(event.value,event.type==Input::Cut);
+        else field.insert(event.text);
+        return true;
+    }
     if (event.type==Input::KeyDown || event.type==Input::KeyUp) {
         key(view,event);
         return event.type==Input::KeyDown;
@@ -261,7 +214,7 @@ bool Interaction::input(View& view, const Input& event) {
         view.held=item && available(view,*item) ? item->id : Id{};
         if (!view.held.empty() && item->role==Role::Input) {
             auto& editor=view.editors.at(view.held);
-            if (view.focus!=view.held) selectAll(editor);
+            if (view.focus!=view.held) editor.selectAll();
             else editor.caret=editor.anchor=indexAt(editor,event.x);
             anchorX_=event.x;
             dragging_=false;

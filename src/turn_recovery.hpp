@@ -37,7 +37,7 @@ struct TurnRecovery {
         used.insert(tag);
         if (tag != "canvas_apply" && tag != "canvas_dismiss" && tag != "canvas_layout" &&
             tag != "canvas_window" && tag != "canvas_web_apply" && tag != "system_object_apply" &&
-            tag != "system_settings_show") return;
+            tag != "system_settings_show" && tag != "terminal_style" && tag != "linux_app" && tag != "dock_card") return;
         if(!applies)firstApply=status;
         ++applies;
         lastApply = status;

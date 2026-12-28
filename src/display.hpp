@@ -5,16 +5,12 @@
 namespace canvas {
 
 struct Input {
-#ifdef AIOS_ORBIT
-    // The browser needs the physical key state, not a synthesized character.
     enum Type { Move, Down, Up, Wheel, Key, KeyUp, KeyRepeat, Cancel, RightDown, RightUp };
-#else
-    enum Type { Move, Down, Up, Wheel, Key, RightDown, RightUp };
-#endif
     Type type;
     int x;
     int y;
     int value;
+    int mods=0; // Snapshot from the system input seat, never from clients.
 };
 
 class Display {

@@ -12,12 +12,13 @@ class DockInput {
     DesktopSlot preferences{"dock"};
     Clock::time_point hide{};
     string pressed;
+    int startX=0,startY=0;
+    cp::Box origin{};
     bool right=false;
     bool shift=false;
     static void scroll(Dock& d,int step){
-        int size=int(d.rows.size());
-        d.page=std::clamp(d.page+step,0,std::max(0,(size-1)/d.pageSize));
-        d.selected=d.page*d.pageSize;
+        d.page=std::clamp(d.page+step,0,d.pages()-1);
+        d.selected=d.first();
     }
     void save(demo::UI& ui,vector<App> original,bool autoHide){
         auto& d=ui.dock;
@@ -45,7 +46,7 @@ public:
     void cancel(){pressed.clear();shift=false;hide={};}
     bool tick(demo::UI& ui){
         auto& d=ui.dock;
-        if(!d.open||!d.autoHide||d.showing()||d.keys||captured()||hide==Clock::time_point{}||Clock::now()<hide)
+        if(!d.open||!d.autoHide||ui.typing||ui.working||ui.reading||d.keys||captured()||hide==Clock::time_point{}||Clock::now()<hide)
             return false;
         d.fold();hide={};
         return true;
@@ -53,13 +54,9 @@ public:
     bool input(demo::UI& ui,const Input& e,string& command){
         auto& d=ui.dock;
         if(!d.enabled||ui.panel!=demo::Panel::None||ui.typing||ui.reading){
-            cancel();return false;
+            cancel();d.dragging=false;return false;
         }
-        const bool key=e.type==Input::Key
-#ifdef AIOS_ORBIT
-            ||e.type==Input::KeyRepeat||e.type==Input::KeyUp
-#endif
-            ;
+        const bool key=e.type==Input::Key||e.type==Input::KeyRepeat||e.type==Input::KeyUp;
         if(key){
             if(e.value==KEY_LEFTSHIFT||e.value==KEY_RIGHTSHIFT)shift=e.type==Input::Key;
             if(e.value==KEY_F7){
@@ -89,28 +86,53 @@ public:
                 else if(e.value==KEY_LEFT||e.value==KEY_UP)d.selected=(d.selected+n-1)%n;
                 else if(e.value==KEY_TAB||e.value==KEY_RIGHT||e.value==KEY_DOWN)
                     d.selected=(d.selected+(e.value==KEY_TAB&&shift?n-1:1))%n;
-                d.page=d.selected/d.pageSize;
+                d.follow();
             }
             return true;
         }
         const auto action=ui.hit(e.x,e.y).action;
         const bool over=action.rfind("dock/",0)==0;
         if(e.type==Input::Move){
-            if(!over&&d.open&&!d.showing()&&d.autoHide&&!d.keys){
+            if(!over&&d.open&&d.autoHide&&!d.keys){
                 if(hide==Clock::time_point{})hide=Clock::now()+std::chrono::milliseconds(900);
             }else hide={};
         }
         if(!over&&!captured()){
-            if(e.type==Input::Down||e.type==Input::RightDown)d.fold();
+            if(e.type==Input::Down||e.type==Input::RightDown){
+                if((action=="prompt"||action=="stop")&&d.showing()){d.keys=false;hide={};}
+                else if(d.showing()){
+                    // Dismiss the transient card without sending either half of
+                    // an accidental click into the application underneath.
+                    pressed="outside";right=e.type==Input::RightDown;
+                    d.keys=false;hide={};
+                    return true;
+                }else d.fold();
+            }
             return false;
         }
         ui.mx=e.x;ui.my=e.y;
+        if(d.dragging){
+            if(e.type==Input::Move||e.type==Input::Up){
+                d.moveTo(ui.model.runtime.discover().area,
+                         origin.x+int(std::lround((e.x-startX)/ui.unit)),
+                         origin.y+int(std::lround((e.y-startY)/ui.unit)));
+                if(e.type==Input::Up){pressed.clear();d.dragging=false;}
+            }
+            return true;
+        }
         if(e.type==Input::Wheel&&d.showing()){scroll(d,e.value<0?1:-1);return true;}
         if(e.type==Input::Down||e.type==Input::RightDown){
-            if(!captured()){pressed=action;right=e.type==Input::RightDown;}
+            if(!captured()){
+                pressed=action;right=e.type==Input::RightDown;
+                if(ui.hit(e.x,e.y).window.kind==Kind::Launcher)ui.windows.raise(d.key());
+                if(!right&&action=="dock/drag"){
+                    d.dragging=true;origin=d.box;startX=e.x;startY=e.y;
+                }
+            }
             d.keys=false;
         }else if((e.type==Input::Up||e.type==Input::RightUp)&&captured()&&right==(e.type==Input::RightUp)){
-            if(pressed==action&&over){
+            if(pressed=="outside")command="dismiss";
+            else if(pressed==action&&over){
                 const auto id=action.substr(5);
                 if(right&&id!="dismiss"){
                     if(auto b=d.lookup(id);b&&b->app!=App::None)d.show(Menu::Group,b->app);
@@ -136,13 +158,18 @@ public:
             return false;
         }
         if(id=="grid"){
-            if(!d.open)d.show(Menu::None);
-            else d.show(d.menu==Menu::Apps?Menu::None:Menu::Apps);
+            if(d.menu==Menu::Apps)d.fold();
+            else d.show(Menu::Apps);
+            return false;
+        }
+        if(id=="apps"||id=="windows"){
+            d.show(id=="apps"?Menu::Apps:Menu::Windows);
+            ui.windows.raise(d.key());
             return false;
         }
         if(id=="overview"){d.show(d.menu==Menu::Windows?Menu::None:Menu::Windows);return false;}
         if(id=="next"||id=="prev"){scroll(d,id=="next"?1:-1);return false;}
-        if(id=="library"||id=="inbox"||id=="preferences"){
+        if(id=="library"||id=="inbox"||id=="preferences"||id=="folders"){
             choice.id=id;
             d.fold();
             return true;

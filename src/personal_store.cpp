@@ -1,5 +1,6 @@
 #include "personal_store.hpp"
 #include "desktop_format.hpp"
+#include "folder_format.hpp"
 #include <charconv>
 #include "personal_data.hpp"
 #include "system_settings.hpp"
@@ -43,6 +44,15 @@ ALTER TABLE properties ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 1 CHECK(ordin
 UPDATE properties SET ordinal=rowid;
 )SQL";
 constexpr const char schema[]=R"SQL(
+CREATE TABLE IF NOT EXISTS download_preferences(
+ owner INTEGER PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision>0),
+ ask INTEGER NOT NULL CHECK(ask IN (0,1))
+) STRICT;
+CREATE TABLE IF NOT EXISTS folder_views(owner INTEGER PRIMARY KEY,content TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS folder_queries(
+ owner INTEGER NOT NULL, slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 7),
+ needle TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(owner,slot)
+) STRICT;
 CREATE TABLE IF NOT EXISTS dock_preferences(owner INTEGER PRIMARY KEY,content TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS desktop(
  owner INTEGER NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('native','web')),
@@ -420,7 +430,51 @@ void probeNetwork(settings::Snapshot& out){
 #endif
 }
 }
-// One compositor owns both slots. Stage only in memory, never expose a
+// A folder checkpoint is a single small message. Keep approved search terms
+// in a separate, local-only table. Its slot references are valid only inside
+// this generation, so replace both sets atomically, also on last-view close.
+static string folderDesktop(sqlite3* db,uid_t uid,bool write,std::string_view request){
+    using namespace personal::sql;
+    if(!write){
+        Statement get(db,"SELECT content FROM folder_views WHERE owner=?");
+        auto rc=get.put(1,uid).step();
+        if(rc==SQLITE_DONE)return "empty";
+        if(rc!=SQLITE_ROW)return "unavailable";
+        auto data=get.text(0);
+        if(data.size()>desktop::folderLimit)return "invalid";
+        auto doc=desktop::decode(data,false);
+        if(doc.is_null()||doc.at("items").size()>8)return "invalid";
+        int i=0;
+        for(auto& row:doc["items"]){
+            if(!row.is_object()||!row.contains("query")||!row.at("query").is_number_integer()||
+               row.at("query")!=i)return "invalid";
+            Statement text(db,"SELECT needle,tag FROM folder_queries WHERE owner=? AND slot=?");
+            if(text.put(1,uid).put(2,i++).step()!=SQLITE_ROW)return "invalid";
+            row["query"]=Json::array({text.text(0),text.text(1)});
+        }
+        if(!desktop::foldersValid(doc))return "invalid";
+        auto bytes=doc.dump(-1,' ',true);
+        return bytes.size()>desktop::folderLimit?"invalid":"done "+bytes;
+    }
+    auto doc=desktop::decode(request,false);
+    if(!desktop::foldersValid(doc))return "invalid";
+    Transaction tx(db);
+    Statement clear(db,"DELETE FROM folder_queries WHERE owner=?");
+    if(!tx.active||!clear.put(1,uid).done())return "unavailable";
+    int i=0;
+    for(auto& row:doc["items"]){
+        const auto& query=row.at("query");
+        Statement put(db,"INSERT INTO folder_queries(owner,slot,needle,tag) VALUES(?,?,?,?)");
+        if(!put.put(1,uid).put(2,i).put(3,query[0].get<string>()).put(4,query[1].get<string>()).done())
+            return "unavailable";
+        row["query"]=i++;
+    }
+    Statement save(db,"INSERT INTO folder_views(owner,content) VALUES(?,?) "
+                      "ON CONFLICT(owner) DO UPDATE SET content=excluded.content");
+    return save.put(1,uid).put(2,doc.dump()).done()&&tx.finish()?"saved":"unavailable";
+}
+
+// One compositor owns the desktop slots. Stage only in memory, never expose a
 // partial generation or leave a SQL transaction open across IPC requests.
 string PersonalStore::desktop(uid_t uid,std::string_view request){
     if(!db_||request.size()>maxRequest)return "unavailable";
@@ -441,6 +495,12 @@ string PersonalStore::desktop(uid_t uid,std::string_view request){
     string scope(word());
     size_t offset=0,total=0;
     if(!number(offset))return "invalid";
+    if(scope=="folders"){
+        if(offset)return "invalid";
+        if(op=="read"&&request.empty())return folderDesktop(db_,uid,false,{});
+        if(op!="write"||!number(total)||total!=request.size()||total>desktop::folderLimit)return "invalid";
+        return folderDesktop(db_,uid,true,request);
+    }
     if(scope=="dock"){
         if(offset)return "invalid";
         if(op=="read"&&request.empty()){
@@ -490,6 +550,34 @@ string PersonalStore::desktop(uid_t uid,std::string_view request){
 string PersonalStore::preferences(uid_t uid,std::string_view request){
     const auto args=parse(request);
     const auto op=field(args,"op");
+    // App-local setting. No history, destination, site or file name is persisted.
+    if(op=="downloads_get"||op=="downloads_set"){
+        if(!db_)return failure("storage");
+        const bool write=op=="downloads_set";
+        if(!args.is_object()||args.size()!=(write?3u:1u)||
+           (write&&(!args.contains("ask")||!args.at("ask").is_boolean()||
+                    !args.contains("rev")||!integer(args.at("rev"),0,INT64_MAX-1))))
+            return failure("invalid_arguments");
+        int64_t revision=0;
+        bool ask=false;
+        {
+            Statement read(db_,"SELECT revision,ask FROM download_preferences WHERE owner=?");
+            int rc=read.put(1,uid).step();
+            if(rc==SQLITE_ROW){revision=read.num(0);ask=read.num(1);}
+            else if(rc!=SQLITE_DONE)return failure("storage");
+        }
+        if(write){
+            if(!expected(args,revision))return failure("stale");
+            ask=args.at("ask").get<bool>();
+            Statement put(db_,revision?
+                "UPDATE download_preferences SET revision=?2+1,ask=?3 WHERE owner=?1 AND revision=?2":
+                "INSERT OR IGNORE INTO download_preferences(owner,revision,ask) VALUES(?1,?2+1,?3)");
+            if(!put.put(1,uid).put(2,revision).put(3,ask).done())return failure("storage");
+            if(sqlite3_changes(db_)!=1)return failure("stale");
+            ++revision;
+        }
+        return Json{{"ok",true},{"rev",revision},{"ask",ask}}.dump();
+    }
     if(op!="get"&&op!="set")return failure("invalid_operation");
     const auto id=settings::identify(field(args,"key"));
     const bool write=op=="set";

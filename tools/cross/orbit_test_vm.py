@@ -1,5 +1,5 @@
 """Run a disposable Orbit guest with QMP, a serial transcript and no credentials."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import socket
 import subprocess
@@ -56,7 +56,7 @@ class Serial:
 def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
           logs=None, resolution=vm.DEFAULT_RESOLUTION, accelerate=False, resources=None,
           host_cursor=False, staged=False, scratch=None, expand=False, linux_image=None,
-          linux_online=False):
+          linux_online=False, files=None, apps_online=False, terminal_fixture=None):
     # None runs the actual base image, without a WPE volume or app process.
     root = vm.verify(arch, orbit=mode is not None)
     tag = f"orbit-{arch}-{mode}" + ("-scene" if scene else "") if mode else f"base-{arch}"
@@ -70,6 +70,13 @@ def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
             raise TypeError("Expected a disposable test directory")
         disk = (Path(scratch.name) / f"{arch}-{mode}-test.img" if scratch is not None
                 else Path(tmp) / "objects.img")
+        if files is not None:
+            import file_disk
+            if scratch is None:
+                raise ValueError("File-card tests require a fresh temporary directory")
+            profile = ("linux-online" if linux_online else "linux" if linux_image is not None
+                       and not apps_online else mode or "base")
+            disk = file_disk.state_disk(Path(scratch.name), arch, profile)
         vm.provision(arch, disk, root=root)
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
@@ -79,14 +86,34 @@ def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
                           resolution=resolution, test_port=listener.getsockname()[1], root=root,
                           accelerate=accelerate, cpus=resources[0] if resources else None,
                           memory_mib=resources[1] if resources else None)
+        if terminal_fixture is not None:
+            # The mock endpoint uses ordinary WA NAT. Linux clients have
+            # no NIC. Only the optional fresh synthetic catalog is allowed.
+            if (mode != "WA" or initrd is None or files not in (None, "mock-apps") or scratch is None or linux_online
+                    or apps_online or linux_image is not None or "-chardev" in args or args.count("-netdev") != 1
+                    or args[args.index("-netdev")+1] != "user,id=nat,ipv6=off"):
+                raise ValueError("Expected isolated WA fixture with temporary home")
+            volume = str(terminal_fixture.resolve()).replace(",", ",,")
+            args[-2:-2] = ["-drive", "if=none,id=linux,format=raw,readonly=on,file=" + volume,
+                           "-device", "virtio-blk-pci,drive=linux"]
+        if apps_online and (linux_image is None or initrd is None or mode != "WA" or files != "public-apps"
+                            or scratch is None or "-chardev" in args or "-net" in args or "-nic" in args
+                            or args.count("-netdev") != 1 or args[args.index("-netdev")+1] != "user,id=nat,ipv6=off"):
+            raise ValueError("Use only keyless WA with an isolated temporary file volume for networked app tests")
         if linux_online:
             if linux_image is None or initrd is None or mode != "WA":
                 raise ValueError("Use a dedicated WA Linux initramfs for networked tests")
             from linux_guest import attach_online
             import wechat_profile
-            profile = disk.with_suffix(".test.qcow2")
-            wechat_profile.provision(profile)
-            attach_online(args, linux_image, profile)
+            home = disk.with_suffix(".test.qcow2")
+            wechat_profile.provision(home)
+            attach_online(args, linux_image, home)
+            if apps_online:
+                from linux_guest import attach_apps
+                attach_apps(args)
+        elif apps_online:
+            from linux_guest import attach_apps
+            attach_apps(args, linux_image)
         elif linux_image is not None:
             from linux_guest import attach
             if mode != "A" or initrd is None:
@@ -98,7 +125,39 @@ def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
             args[-1] += " aios.host_cursor=1"
         if initrd is not None:
             args[args.index("-initrd") + 1] = initrd
-        with path.open("wb") as log, subprocess.Popen(
+        # File-card tests stay disconnected. The separate, opt-in public
+        # download check may only attach a freshly paired temporary disk
+        # to a production WA guest without a key port or test-site overlay.
+        volumes = nullcontext()
+        if files is not None:
+            if files == "mock-apps":
+                if terminal_fixture is None or args.count("-netdev") != 1:
+                    raise ValueError("Expected a mock-only WA guest and offline Linux fixture")
+            elif files == "public-apps":
+                if not apps_online or args.count("-netdev") != (9 if linux_online else 8):
+                    raise ValueError("Expected a keyless WA application test")
+            elif files == "public-download":
+                if (mode != "WA" or "-chardev" in args or "-net" in args or "-nic" in args
+                        or args.count("-netdev") != (2 if linux_online else 1)
+                        or args[args.index("-netdev")+1] != "user,id=nat,ipv6=off"
+                        or (not linux_online and initrd is not None)):
+                    raise ValueError("Expected a keyless WA download test")
+            elif (files not in ("paired", "read-only", "absent", "replaced")
+                    or "-netdev" in args or "-chardev" in args or args[args.index("-nic")+1] != "none"):
+                raise ValueError("File tests require temporary storage and a disconnected guest")
+            if files == "replaced":
+                other = Path(scratch.name) / "substitute.img"
+                vm.provision(arch, other, root=root)
+                file_disk.create(other, arch, profile)
+                volumes = file_disk.attached(args, other, arch, profile)
+            elif files == "read-only":
+                volume, uuid = file_disk.verify(disk, arch, profile)
+                file_disk.append_drive(args, volume, uuid, read_only=True)
+                volumes = file_disk.lease(disk)
+            elif files != "absent":
+                file_disk.verify(disk, arch, profile)
+                volumes = file_disk.attached(args, disk, arch, profile)
+        with volumes, path.open("wb") as log, subprocess.Popen(
                 args, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, bufsize=0) as process:
             # The existing Canvas QMP/serial helpers share per-run output paths.
             old = canvas.LOGS, canvas.SERIAL

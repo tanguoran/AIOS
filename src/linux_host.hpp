@@ -1,5 +1,6 @@
 #pragma once
 #include "display.hpp"
+#include "native_event.hpp"
 #include "linux_wire.h"
 #include "window_manager.hpp"
 #include <memory>
@@ -20,11 +21,21 @@ public:
     bool captured() const;
     bool placing() const;
     bool takePlacementChange();
+    std::string inputFocus() const;
+    bool terminalFocused() const;
+    struct Appearance {int theme=0,points=13,cursor=0;};
+    bool terminalReady() const;
+    Appearance terminalStyle() const;
+    unsigned appearance(Appearance);
+    int styleReceipt(unsigned serial) const;
+    bool installed(unsigned slot,const std::string& label);
+    bool transfer(const canvas::native::Input&);
     bool input(demo::UI&,const Input&,bool& redraw);
     void collect(vector<Window>&,std::array<Status,unsigned(App::Count)>&) const override;
     void paint(demo::UI&,Key) override;
     bool launch(App) override;
     bool manage(demo::UI&,Key,Action) override;
+    bool withdrawn(Key) const override;
     void blur() override;
     void presented(bool) override;
     bool accepts(Key,int,int) const override;

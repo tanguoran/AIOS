@@ -23,6 +23,8 @@ int main(int argc,char** argv) {
         // Keep both weights for static labels and dynamic cards.
         for (NSString *source in @[@"src/protocol_scenes.hpp",@"src/protocol_scenes.cpp",@"src/protocol_ui.cpp",
                                     @"src/protocol_main.cpp",@"src/result_verification.hpp",
+                                    @"src/folder_view.hpp",@"src/folder_cards.cpp",@"src/folder_paint.hpp",
+                                    @"src/folder_jobs.cpp",@"src/window_manager.hpp",
                                     @"build/native-assets/han.txt"]) {
             NSString *s=[NSString stringWithContentsOfFile:source encoding:NSUTF8StringEncoding error:nullptr];
             if (!s) return 3;

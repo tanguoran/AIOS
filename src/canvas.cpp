@@ -1,6 +1,7 @@
 // Living Canvas. All interaction, layout and compositing run in the guest.
 #include "canvas_core.hpp"
 #include "display.hpp"
+#include "input_keys.hpp"
 #include "media.hpp"
 #include "raster.hpp"
 #include <array>
@@ -49,6 +50,7 @@ constexpr const char* tabs[]={"时钟","照片","清单","视频"};
 
 class Canvas : public Raster {
     Display display;
+    canvas::input::Keyboard keys;
     Media media;
     CoreClient core;
     std::vector<RGB> backdrop,output;
@@ -490,7 +492,11 @@ void Canvas::press(int action){
     }
 }
 void Canvas::input(Input e){
-    if(e.type==Input::Key){
+    if(e.type==Input::Cancel){keys.reset();grab=0;moving=false;return;}
+    if(e.type==Input::Key||e.type==Input::KeyUp||e.type==Input::KeyRepeat){
+        keys.update(e.value,e.type!=Input::KeyUp,e.type==Input::KeyRepeat);
+        if(e.type==Input::KeyUp||(keys.mods()&6))return;
+        if(e.type==Input::KeyRepeat&&e.value!=KEY_LEFT&&e.value!=KEY_RIGHT)return;
         if(e.value==KEY_ESC){press(Cancel);return;}
         if(panel!=None)return;
         if(e.value==KEY_SPACE&&focus!=Photo)press(Play);

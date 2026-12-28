@@ -48,7 +48,7 @@ struct Bridge {
     bool active=false, visible=true;
     uint64_t interaction=0, pending=0;
     uint64_t drawn=0, shown=0, pendingDocument=0;
-    bool online=false, planning=false, opening=false;
+    bool online=false, planning=false;
     bool prepared=false, controlsOnly=false;
     bool initialControls=false, requestWindow=false;
     bool scene=false;
@@ -72,7 +72,7 @@ struct Bridge {
         else attachment.attach(service);
         tab.authorize=[this](unsigned seq,const std::string& op){
             std::string request=op;
-            if(opening){
+            if(tab.opening){
                 if(op!="navigate"||!grant)return false;
                 request="open "+std::to_string(grant);
             }
@@ -93,7 +93,7 @@ McpView publicView(const Service& source){
     // Recheck the same frozen session for discovery and use. Never call
     // bindingContract here: discovery must not consume the user's plan.
     if(canvas::native::provider()!=&source||b.scene||(!b.prepared&&!b.controlsOnly)||
-       b.grant||b.opening||!currentWindow(b)||!bridgeDiscover())return {};
+       b.grant||b.tab.opening||!currentWindow(b)||!bridgeDiscover())return {};
     const auto viewport=layoutViewport();
     return {b.mode,b.layout,b.tab.browser.ready(),layoutPresented(),{viewport.w,viewport.h}};
 }
@@ -151,7 +151,7 @@ void bridgeVisibility(bool visible){
 bool bridgeInput(const Input& ev){
     auto& b=bridge();
     if(!b.active)return false;
-    if(ev.type==Input::Down||ev.type==Input::Wheel||ev.type==Input::KeyDown)++b.interaction;
+    if(ev.type==Input::Down||ev.type==Input::Wheel||ev.type==Input::KeyDown||ev.transfer())++b.interaction;
     if(b.tab.browser.ready())b.tab.dirty|=b.tab.browser.input(ev);
     return true;
 }
@@ -226,7 +226,7 @@ void discardOrbit(){
     b.intent={};
     b.prepared=false;
     b.planning=false;
-    b.opening=false;
+    b.tab.opening=false;
     b.controlsOnly=false;
 }
 char layoutMode(){
@@ -495,9 +495,9 @@ std::string installBinding(const std::string& json,bool& navigated,bool& canRepa
     // A navigation receipt is not a TLS commit or a displayed document.
     if(!plan.url.empty()){
         const auto previous=b.tab.action;
-        b.opening=true;
+        b.tab.opening=true;
         b.tab.browser.navigatePublic(plan.url);
-        b.opening=false;
+        b.tab.opening=false;
         if(b.tab.action<=previous)return "navigation_refused";
         navigated=true;
         b.grant=0;

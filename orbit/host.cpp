@@ -1,4 +1,5 @@
 #include "host.hpp"
+#include "downloads.hpp"
 #include "site.hpp"
 #include <cstdlib>
 #include "bridge.hpp"
@@ -262,7 +263,6 @@ void Host::cancel() {
     capture = Capture::None;
     requestFocus = false;
     focus(false);
-    heldMods = modifiers = 0;
 }
 bool Host::restart(){
     // The supervisor validates both this file's owner and our launch PID.
@@ -324,28 +324,11 @@ void Host::collapse(const demo::UI& ui,bool startup){
     placementChanged=true;
     requestFocus=true;
 }
-void Host::modifier(int key, bool down) {
-    unsigned bit;
-    switch (key) {
-    case KEY_LEFTSHIFT: bit = 1; break;
-    case KEY_RIGHTSHIFT: bit = 2; break;
-    case KEY_LEFTCTRL: bit = 4; break;
-    case KEY_RIGHTCTRL: bit = 8; break;
-    case KEY_LEFTALT: bit = 16; break;
-    case KEY_RIGHTALT: bit = 32; break;
-    default: return;
-    }
-    if (down) heldMods |= bit;
-    else heldMods &= ~bit;
-    modifiers = int(bool(heldMods & 3)) | (int(bool(heldMods & 12)) << 1) |
-                (int(bool(heldMods & 48)) << 2);
-}
-
 bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
     using Raw = canvas::Input;
     if (ev.type == Raw::Cancel) { cancel(); return true; }
     const bool key = ev.type == Raw::Key || ev.type == Raw::KeyUp || ev.type == Raw::KeyRepeat;
-    if (key) modifier(ev.value, ev.type != Raw::KeyUp);
+    const int modifiers=ev.mods;
     if (ui.panel != demo::Panel::None || ui.typing || ui.reading) return false;
     if(closing){
         // A stalled app must never capture the system toolbar or shortcuts.
@@ -368,7 +351,7 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
         if (ev.value == KEY_ESC && (modifiers & 2)) { cancel(); return true; }
         // The new default toolbar is bound before the first question. Keep
         // the board shortcut available until an editor or page owns input.
-        if (ui.cloud && ev.type==Raw::Key && ev.value==KEY_SLASH && !modifiers &&
+        if (ui.cloud && ev.type==Raw::Key && ev.value==KEY_SLASH && !(modifiers&7) &&
             capture==Capture::None && (launcher?launcher->idle():written.bridge&&bridgeIdleStart())) {
             cancel();
             return false;
@@ -512,7 +495,9 @@ void Host::draw(demo::UI& ui) {
     const auto host = l.bridge ? bridgeDomain() : client.frameLabel();
     const bool committed = online && (l.bridge ? bridgeReady() : client.ready()) && publicName(host);
     const auto notice = l.bridge ? bridgeHeaderNotice() : std::string{};
-    painter.caption(l.window,l.content,l.fit,"Orbit",notice,online&&!committed,[&](int columns) {
+    Rect transfers=l.fit;
+    if(ui.downloadsView)transfers.x-=transfers.w;
+    painter.caption(l.window,l.content,transfers,"Orbit",notice,online&&!committed,[&](int columns) {
         if (!committed) return std::string(online ? "Web   |   Temporary session" : "Local only   |   127.0.0.1:8777");
         const size_t limit = std::max(0,columns-10);
         return "HTTPS   |   " + (host.size()>limit ? "..."+host.substr(host.size()-limit) : host);
@@ -525,6 +510,10 @@ void Host::draw(demo::UI& ui) {
         }
     }
     painter.controls(l.window,l.fit,l.hide,l.close,l.grip,maximized);
+    if(ui.downloadsView){
+        painter.downloads(transfers,ui.downloadsView->active,ui.downloadsView->attention);
+        ui.hits.push_back({transfers,"download-menu"});
+    }
 }
 
 void Host::presented(bool success) {

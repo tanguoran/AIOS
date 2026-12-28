@@ -365,9 +365,14 @@ inline constexpr char markupRuntime[]=R"MARKUP(
     root.style.cssText='display:block;position:relative;contain:paint;isolation:isolate;padding:0;min-height:100%';
     const shadow=root.attachShadow({mode:'closed'});
     const base=new CSSStyleSheet();
+    // Paint a narrow scrollbar as part of the editor. The first native
+    // overlay scrollbar can stall WPE on software-rendered guests while
+    // its graphics pipeline compiles, delaying keys and autosave.
     base.replaceSync('*{box-sizing:border-box;min-width:0} :where(html,body){display:block;margin:0;overflow-wrap:anywhere} '+
       'input,button,textarea{font:inherit} button,input[type=checkbox],summary{cursor:pointer} '+
-      'button:disabled{opacity:.55;cursor:default} svg{max-width:100%} textarea{resize:none}');
+      'button:disabled{opacity:.55;cursor:default} svg{max-width:100%} textarea{resize:none} '+
+      'textarea::-webkit-scrollbar{width:6px;height:6px;background:transparent} '+
+      'textarea::-webkit-scrollbar-thumb{border-radius:3px;background:rgba(108,122,146,.55)}');
     const footer=document.createElement('div'),button=document.createElement('button');
     footer.id='commit';footer.hidden=true;footer.append(button);document.body.append(footer);
     button.spec={bind:'progress.save'};
