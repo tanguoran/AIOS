@@ -39,7 +39,7 @@ h1{font-size:clamp(24px,2.25vw,32px);letter-spacing:-.045em;line-height:1.24;fon
 html[lang=zh-CN] h1{letter-spacing:-.55px}
 .tagbar{white-space:nowrap;font-size:13px;font-weight:600;background:#e8eeff;color:#204ad3;border-radius:7px;padding:5px 11px}
 .options{gap:6px;margin-left:10px}
-.art{position:relative;isolation:isolate;aspect-ratio:16/9;overflow:hidden;background:#f0f4fb;border-radius:18px;box-shadow:0 14px 36px -21px #18315842,0 1px 1px #13274816}
+.art{position:relative;isolation:isolate;aspect-ratio:1648/1016;overflow:hidden;background:#f0f4fb;border-radius:18px;box-shadow:0 14px 36px -21px #18315842,0 1px 1px #13274816}
 .art:after{content:'';pointer-events:none;position:absolute;inset:0;border-radius:inherit;border:1px solid #1e305412}
 .art img{display:block;width:100%;height:100%;object-fit:contain}
 .controls{gap:14px;min-height:72px;padding:16px 0 0;flex-wrap:wrap}
@@ -63,7 +63,7 @@ html[lang=zh-CN] h1{letter-spacing:-.55px}
 .entry{position:relative;display:flex;gap:13px;align-items:center;background:transparent;text-align:left;padding:9px 10px;border-radius:13px;width:100%;border:1px solid transparent;min-height:88px;flex-shrink:0}
 .entry:hover{background:#eaf0f9}
 .entry[aria-current=true]{background:#edf2ff;border-color:#adc1ff;color:#123ecd}
-.entry img{display:block;width:40%;max-width:126px;border-radius:8px;aspect-ratio:16/9;flex-shrink:0;box-shadow:0 3px 9px #14285318}
+.entry img{display:block;width:40%;max-width:126px;border-radius:8px;aspect-ratio:1648/1016;flex-shrink:0;box-shadow:0 3px 9px #14285318}
 .words{flex:1;min-width:0}
 .words b{font-weight:650;font-size:15px;line-height:1.3;display:block;text-wrap:balance;letter-spacing:-.25px}
 .numline{gap:8px;margin-top:7px;font-size:12.5px;line-height:1.25;color:var(--mute)}
@@ -74,6 +74,10 @@ html[lang=zh-CN] h1{letter-spacing:-.55px}
 .notes{border-top:1px solid var(--line);padding:12px 0 0;min-width:0}
 .labelLine{margin-bottom:6px;gap:10px}
 .labelLine h3{font-size:16px;font-weight:650}
+#turns{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+#turns:empty{display:none}
+#turns button{border-radius:8px;background:#eaf0fa;font-weight:600;font-size:13px;color:var(--mute);padding:6px 12px}
+#turns button[aria-pressed=true]{background:var(--blue);color:white}
 .notes p{line-height:1.72;color:#3d526d;overflow-wrap:anywhere}
 .labelLine button{font-weight:600;color:var(--blue);font-size:13px;padding:6px 7px}
 .labelLine svg{width:16px;height:16px}
@@ -140,7 +144,7 @@ footer a{white-space:nowrap;display:inline-flex;align-items:center;gap:5px;color
     <span class="count" aria-hidden="true" id="position"></span>
     <button id="forward" class="pill"><svg aria-hidden="true"><use href="#next"/></svg></button></div>
   </div>
-  <div class="art" id="art"><img id="player" width="1152" height="648" alt=""></div>
+  <div class="art" id="art"><img id="player" width="1648" height="1016" alt=""></div>
   <div class="controls">
    <div class="group">
     <button class="pill" id="replay"><svg aria-hidden="true"><use href="#redo"/></svg><span></span></button>
@@ -156,7 +160,7 @@ footer a{white-space:nowrap;display:inline-flex;align-items:center;gap:5px;color
    <div class="run" id="playlist"></div>
  </section>
  <section class="info">
-   <div class="notes"><div class="labelLine"><h3 id="idea"></h3><button class="quiet" id="promptCopy"><svg aria-hidden="true"><use href="#copy"/></svg><span></span></button></div><p id="prompt"></p></div>
+   <div class="notes"><div class="labelLine"><h3 id="idea"></h3><button class="quiet" id="promptCopy"><svg aria-hidden="true"><use href="#copy"/></svg><span></span></button></div><p id="prompt" lang="en"></p><div id="turns" role="group"></div></div>
    <div class="notes"><div class="labelLine"><h3 id="share"></h3><button class="quiet" id="shareCopy"><svg aria-hidden="true"><use href="#copy"/></svg><span></span></button></div><p id="post"></p></div>
  </section>
 </main>
@@ -165,7 +169,330 @@ footer a{white-space:nowrap;display:inline-flex;align-items:center;gap:5px;color
 <noscript><a href="README.md">浏览中英文 GIF 清单 / Browse all GIFs</a></noscript>
 <script>
 'use strict'
-const clips=[{"stem":"00-living-canvas","t":10.9,"bytes":[1285828,1350706],"words":["三段看懂 AIOS","AIOS at a glance","三段合辑","Highlights","把京都明信片、乒乓球记分牌和专注计时器放在一起，看写字、记分和换色。","A writable Kyoto postcard, a table tennis scoreboard and a focus timer, edited together from three sessions.","让 AI 在 Linux 白板上做个工具。往明信片写两行，点到 13 比 11，再给正在走的计时器换个颜色。你会先做哪一个？","What would you build on a Linux whiteboard? A postcard you can type on, a scoreboard for the deciding point, or a timer you can redesign while it runs?"]},{"stem":"01-offline-math","t":10.65,"bytes":[713858,699918],"words":["断开 AI 还能算","An offline calculator","本地按键","Local input","做一台深蓝色的按键计算器，运算键用橙色。","Build a navy calculator with orange operator keys.","让 AI 画了一台计算器，然后断开云端。7 × 6 = 42，再加 8 等于 50。每一下按键都由 AIOS 在本机处理。","Ask AI for a calculator. Disconnect the model. Tap 7 × 6, then add 8. You still get 50. AIOS handles each key locally."]},{"stem":"02-live-redesign","t":11,"bytes":[1876146,1892344],"words":["换色不停表","Redesign a running timer","连续编辑","Live editing","先做一个薄荷绿的 15 分钟专注钟。再把底色改成靛蓝，计时环换成金色，保留剩余时间。","Start a mint-green 15-minute focus timer. Then switch to an indigo background and a gold ring without resetting it.","给正在倒计时的专注钟换一套配色，表盘从薄荷绿变成靛蓝和金色。刚才用掉的时间，一秒也没还给我。","I asked AIOS to change my focus timer from mint to indigo and gold. The countdown kept running. I didn’t get a single second back."]},{"stem":"03-cook-along","t":10.95,"bytes":[1099330,1105747],"words":["会记进度的回锅肉菜谱","A recipe that remembers","勾选与恢复","Check & reopen","把回锅肉做法写成中文四步清单，配一根进度条。","Make a four-step recipe in Chinese for twice-cooked pork, with a checklist and progress bar.","边做回锅肉边勾步骤。四步做完，关掉卡片再按 F3，进度仍是 4/4。要是灶台也有撤销键就好了。","Check off the recipe as you cook. Close the card, press F3 and all four checks are still there. Now if only the stove had an Undo button."]},{"stem":"04-match-point","t":9.25,"bytes":[664852,654599],"words":["9 平开打，13 比 11","From 9–9 to 13–11","现场记分","Scorekeeping","做一块街机风乒乓球记分牌，两边分别加减分，从 9 比 9 开始。","Make an arcade-style table tennis scoreboard with separate plus and minus keys for each side. Start at 9–9.","9 平，10 平，11 平。谁来记分？我让 AIOS 画了一块记分牌，最后两球自己点。","Nine all. Ten all. Eleven all. Who’s keeping score? I asked AIOS for a scoreboard and tapped in the last two points myself."]},{"stem":"05-two-orbits","t":9.4,"bytes":[3504721,3488623],"words":["日、地、月怎么转","Two orbits, one diagram","动态讲解","Illustration","把太阳、地球和月亮的运动画成会动的示意图。","Draw an animated diagram of the Sun, Earth and Moon in motion.","给孩子讲月亮绕谁转，先让 AIOS 画出来。跟着蓝色的地球看一遍，再跟着白色的月亮看一遍。示意图未按比例。","How do you explain an orbit inside an orbit? First follow Earth, then follow the Moon. A moving diagram on the AIOS whiteboard, not to scale."]},{"stem":"06-two-cities","t":6.35,"bytes":[1436467,1453989],"words":["东京与伦敦的此刻","Tokyo and London, live","双城时钟","World clocks","东京和伦敦各放一张实时钟。东京用深蓝，伦敦用暖黄，数字要完整显示。","Make separate live clocks for Tokyo and London. Use navy and warm yellow, with large digits that fit.","伦敦刚过午饭时间，东京已是晚上九点多。两座城市，两张钟。关掉云端，秒数仍然一起跳。","Lunch in London, late evening in Tokyo. Two clocks on the same board, ticking in sync with the model disconnected."]},{"stem":"07-kyoto-postcard","t":11.45,"bytes":[747143,744907],"words":["京都日落明信片","A writable Kyoto postcard","可编辑备忘","Editable memo","画一张京都日落明信片。上面画鸟居，下面留出可以输入的横线纸。","Draw a Kyoto sunset postcard with a torii gate above lined paper I can type on.","把备忘录画成一张京都明信片。写下“六点见，记得带胶卷”，关掉再打开，约定还在。","I asked AIOS for a Kyoto postcard I could write on. “Meet at six. Bring film.” I closed it, reopened it and the plan was still there."]},{"stem":"08-lap-timer","t":11.25,"bytes":[672670,661305],"words":["赛车秒表，哪圈更快","Which lap was faster?","分圈计时","Lap timing","做一个黑黄赛车风秒表，大数字显示时间，记录最近两圈，能暂停和清零。","Build a black-and-yellow racing stopwatch with large digits, the last two laps, pause and reset.","4.443 秒，5.468 秒。第一圈快了 1.025 秒。刚才还只是一个想法，现在桌面上已经有了一块能计圈的秒表。","4.443 seconds, then 5.468. Lap one wins by 1.025 seconds. This working stopwatch started as a sentence on the AIOS desktop."]},{"stem":"09-lights-out","t":10.4,"bytes":[1381335,1364439],"words":["只要一个深色开关","Just the dark mode switch","系统设置","System setting","我只想要一个深色模式开关，放到白板上，让我自己切换。","Put just the dark mode switch on my whiteboard. I’ll toggle it myself.","想切换深色模式？我让 AIOS 把那一个开关拿出来。点下去，顶栏和白板一起变暗。打开完整设置，状态也对得上。","I asked AIOS for just the dark mode switch. One click changes the board and system bar. The full Settings panel shows the same state."]},{"stem":"10-app-dock","t":9.3,"bytes":[1623692,1659599],"words":["让程序坞排成两列","A dock in two columns","应用启动","App launcher","把我的程序坞改成紧凑的紫色双列列表，显示在白板上。","Show my app launcher in two compact columns with purple accents.","把程序坞改成紫色双列。点开系统设置，再从同一个程序坞启动 Orbit。AI 排的每个图标都连着系统入口。","I asked for a purple, two-column launcher. Then I opened Settings and launched Orbit from it. The layout comes from AI. The launch buttons come from AIOS."]},{"stem":"11-orbit","t":10.6,"bytes":[2058781,2031369],"words":["给 Orbit 换个阅读布局","A slimmer Orbit toolbar","浏览器控件","Browser controls","把 Orbit 切换到阅读布局，保留当前页面。","Switch Orbit to its reading layout and keep the current page.","对 Orbit 说“换成阅读布局”。工具栏变薄，地址栏照样能输入。关掉浏览器，它又收成一个小地址框。","Ask for a reading layout in Orbit. The toolbar gets slimmer, the address field still works, and closing the browser leaves just a small blank bar."]},{"stem":"12-starry-breath","t":6,"bytes":[3167359,3157538],"words":["六秒一轮的星空呼吸球","A six-second breathing orb","原速循环","Real-time loop","画一颗缓慢变大、变小的青色光球，六秒一轮。再加金色细环和星星。","Make a turquoise orb that expands and shrinks every six seconds. Add fine gold rings and a starry sky.","今天的桌面只想留一颗星球。它用三秒变大，再用三秒变小。AIOS 白板原速实录，刚好一个循环。","Today I wanted one quiet thing on my desktop. Three seconds to grow, three to shrink. One real-time loop on the AIOS whiteboard."]},{"stem":"13-pour-over","t":11.5,"bytes":[1631728,1624019],"words":["一杯手冲，两张卡","One pour-over, two tools","同屏协作","Two cards","我要手冲咖啡。给我一张润纸、闷蒸、注水的清单，再并排放一个三分钟计时器。","I’m making pour-over coffee. Put a three-step checklist for rinsing, blooming and pouring next to a running three-minute timer.","手冲咖啡要一张清单和一只计时器。AIOS 一次做了两张卡。把清单拖走，再说“只关掉刚才拖的那张”，计时器还在走。","I asked AIOS for a pour-over checklist and a three-minute timer. I moved the checklist and said, “Close only the one I moved.” The timer kept ticking."]},{"stem":"14-live-folders","t":10.3,"bytes":[409445,411625],"words":["一次收藏，两个视图","One favorite, two views","离线文件操作","Offline files","在左侧文件夹选中「人像调色.md」，点击收藏，观察右侧收藏夹。取消后再点一次。","Select the portrait notes in the folder on the left. Click Favorite, remove it, then add it again. Watch the view on the right.","摄影项目开了两张卡。左边看文件，右边只看收藏。点一下，右边从 3 项变成 4 项。取消收藏，原文件仍在。全程离线。","One photo project, two views. Star a file on the left and Favorites on the right goes from three items to four. Unstar it and the file stays put. Entirely offline."]}]
+const clips=[
+ {
+  "stem": "00-living-canvas",
+  "t": 21.3,
+  "bytes": [
+   1467374,
+   1475859
+  ],
+  "words": [
+   "京都行前白板",
+   "Packing for Kyoto",
+   "四轮对话",
+   "Four prompts",
+   "画一张能写字的京都日落明信片。旁边加上行李清单，再放一个带金色月亮的京都时钟。",
+   "Draw a Kyoto sunset postcard I can write on. Add a packing list and a Kyoto clock with a golden moon.",
+   "我让 AIOS 画了张京都明信片，又加了行李清单和时钟。月亮挡住时间了？再说一句“把数字往下移”。相机和胶卷依然勾着，时间也没停。",
+   "I asked AIOS for a Kyoto postcard, a packing list and a clock. The moon got in the way, so I asked it to move the digits down. The clock kept ticking and the camera and film stayed checked."
+  ],
+  "inputs": [
+   "make a writable kyoto postcard. a red torii against a mountain sunset on top and lined paper for my note below.",
+   "next to my postcard add a packing checklist for camera, film, passport and tickets. large type, cream paper and vermilion checks. align the top edges.",
+   "add a matching live kyoto clock with seconds to the right. same height as the list, very large ivory digits and a golden moon over dark indigo mountains.",
+   "move the time on my clock down a little so the moon is above the digits. keep the rest as it is."
+  ]
+ },
+ {
+  "stem": "01-offline-math",
+  "t": 13.3,
+  "bytes": [
+   592929,
+   598006
+  ],
+  "words": [
+   "断开云端也能算",
+   "An offline calculator",
+   "本地按键",
+   "Local input",
+   "做一台深蓝色的按键计算器，运算键用橙色。",
+   "Build a navy calculator with orange operator keys.",
+   "让 AI 画了一台计算器，然后断开云端。7 × 6 = 42，再加 8 等于 50。每一下按键都由 AIOS 在本机处理。",
+   "Ask AI for a calculator. Disconnect the model. Tap 7 × 6, then add 8. You still get 50. AIOS handles each key locally."
+  ],
+  "inputs": [
+   "give me a button type of calculator with a midnight navy body and bright tangerine operator keys and a generous display"
+  ]
+ },
+ {
+  "stem": "02-live-redesign",
+  "t": 16.2,
+  "bytes": [
+   1722880,
+   1680307
+  ],
+  "words": [
+   "换色不停表",
+   "Redesign a running timer",
+   "连续编辑",
+   "Live editing",
+   "先做一个薄荷绿的 15 分钟专注钟。再把底色改成靛蓝，计时环换成金色，保留剩余时间。",
+   "Start a mint-green 15-minute focus timer. Then switch to an indigo background and a gold ring without resetting it.",
+   "给正在倒计时的专注钟换一套配色，表盘从薄荷绿变成靛蓝和金色。刚才用掉的时间，一秒也没还给我。",
+   "I asked AIOS to change my focus timer from mint to indigo and gold. The countdown kept running. I didn’t get a single second back."
+  ],
+  "inputs": [
+   "make a beautiful running fifteen minute focus timer with a luminous mint countdown ring and a large time readout on a very dark green card. add pause and reset buttons",
+   "make this timer indigo with a glowing golden yellow ring. keep the same layout and keep counting without restarting"
+  ]
+ },
+ {
+  "stem": "03-cook-along",
+  "t": 13.5,
+  "bytes": [
+   775095,
+   784175
+  ],
+  "words": [
+   "会记进度的回锅肉菜谱",
+   "A recipe that remembers",
+   "勾选与恢复",
+   "Check & reopen",
+   "把回锅肉做法写成中文四步清单，配一根进度条。",
+   "Make a four-step recipe in Chinese for twice-cooked pork, with a checklist and progress bar.",
+   "边做回锅肉边勾步骤。四步做完，关掉卡片再按 F3，进度仍是 4/4。要是灶台也有撤销键就好了。",
+   "Check off the recipe as you cook. Close the card, press F3 and all four checks are still there. Now if only the stove had an Undo button."
+  ],
+  "inputs": [
+   "show me a four step huiguorou recipe in chinese with checkboxes and a progress bar. red on ivory"
+  ]
+ },
+ {
+  "stem": "04-match-point",
+  "t": 12.3,
+  "bytes": [
+   717747,
+   710993
+  ],
+  "words": [
+   "9 平开打，13 比 11",
+   "From 9–9 to 13–11",
+   "现场记分",
+   "Scorekeeping",
+   "做一块街机风乒乓球记分牌，两边分别加减分，从 9 比 9 开始。",
+   "Make an arcade-style table tennis scoreboard with separate plus and minus keys for each side. Start at 9–9.",
+   "9 平，10 平，11 平。谁来记分？我让 AIOS 画了一块记分牌，最后两球自己点。",
+   "Nine all. Ten all. Eleven all. Who’s keeping score? I asked AIOS for a scoreboard and tapped in the last two points myself."
+  ],
+  "inputs": [
+   "make a bold arcade scoreboard for a ping pong match. mint versus coral. two giant independent counters starting at nine each with real plus and minus buttons. dark card"
+  ]
+ },
+ {
+  "stem": "05-two-orbits",
+  "t": 12.5,
+  "bytes": [
+   2222246,
+   2189120
+  ],
+  "words": [
+   "日、地、月怎么转",
+   "Two orbits, one diagram",
+   "动态讲解",
+   "Illustration",
+   "把太阳、地球和月亮的运动画成会动的示意图。",
+   "Draw an animated diagram of the Sun, Earth and Moon in motion.",
+   "给孩子讲月亮绕谁转，先让 AIOS 画出来。跟着蓝色的地球看一遍，再跟着白色的月亮看一遍。示意图未按比例。",
+   "How do you explain one orbit inside another? Follow Earth first, then the Moon. This AIOS animation simplifies distances and speeds."
+  ],
+  "inputs": [
+   "just animate the earth and the moon in orbit around a golden sun on a night sky card. simple circles and css motion"
+  ]
+ },
+ {
+  "stem": "06-two-cities",
+  "t": 14.55,
+  "bytes": [
+   773967,
+   775398
+  ],
+  "words": [
+   "东京与伦敦的此刻",
+   "Tokyo and London, live",
+   "双城时钟",
+   "World clocks",
+   "显示东京和伦敦的时间，精确到秒。把数字调小一点，让时分秒都放在一行。",
+   "Show live clocks for Tokyo and London. Make the digits small enough to fit each time on one line.",
+   "第一版时钟把秒数挤到了下一行。我让 AIOS 调小数字，两地时间都能一眼看全。断开云端，秒数还在同步跳动。",
+   "The seconds wrapped onto a second line. I asked AIOS to shrink the digits. Now both clocks fit, and they keep ticking together offline."
+  ],
+  "inputs": [
+   "two simple live digital clocks with seconds. tokyo and london. blue night and warm yellow cards",
+   "reduce the time digits to forty eight pixels on both clocks so all eight characters fit on one line. keep the cards in place"
+  ]
+ },
+ {
+  "stem": "07-kyoto-postcard",
+  "t": 13.75,
+  "bytes": [
+   709902,
+   715756
+  ],
+  "words": [
+   "京都日落明信片",
+   "A writable Kyoto postcard",
+   "可编辑备忘",
+   "Editable memo",
+   "画一张京都日落明信片。上面画鸟居，下面留出可以输入的横线纸。",
+   "Draw a Kyoto sunset postcard with a torii gate above lined paper I can type on.",
+   "把备忘录画成一张京都明信片。写下“六点见，记得带胶卷”，关掉再打开，约定还在。",
+   "I asked AIOS for a Kyoto postcard I could write on. “Meet at six. Bring film.” I closed it, reopened it and the plan was still there."
+  ],
+  "inputs": [
+   "draw an editable memo that feels like an analog instant photo from kyoto. a small illustration of a torii gate at sunset above a big empty space for my typed note. use coral and plum"
+  ]
+ },
+ {
+  "stem": "08-lap-timer",
+  "t": 15,
+  "bytes": [
+   705683,
+   702262
+  ],
+  "words": [
+   "赛车秒表，哪圈更快",
+   "Which lap was faster?",
+   "分圈计时",
+   "Lap timing",
+   "做一个黑黄赛车风秒表，大数字显示时间，记录最近两圈，能暂停和清零。",
+   "Build a black-and-yellow racing stopwatch with large digits, the last two laps, pause and reset.",
+   "4.443 秒，5.468 秒。第一圈快了 1.025 秒。刚才还只是一个想法，现在桌面上已经有了一块能计圈的秒表。",
+   "4.443 seconds, then 5.468. Lap one wins by 1.025 seconds. This working stopwatch started as a sentence on the AIOS desktop."
+  ],
+  "inputs": [
+   "draw a racing stopwatch in electric yellow and black with a huge running time and distinct start lap pause and reset buttons. show the latest two lap times. make it bold and sporty."
+  ]
+ },
+ {
+  "stem": "09-lights-out",
+  "t": 11.45,
+  "bytes": [
+   742144,
+   747178
+  ],
+  "words": [
+   "只要一个深色开关",
+   "Just the dark mode switch",
+   "系统设置",
+   "System setting",
+   "我只想要一个深色模式开关，放到白板上，让我自己切换。",
+   "Put just the dark mode switch on my whiteboard. I’ll toggle it myself.",
+   "想切换深色模式？我让 AIOS 把那一个开关拿出来。点下去，顶栏和白板一起变暗。打开完整设置，状态也对得上。",
+   "I asked AIOS for just the dark mode switch. One click changes the board and system bar. The full Settings panel shows the same state."
+  ],
+  "inputs": [
+   "show me just the dark mode switch on my whiteboard so i can control the system theme."
+  ]
+ },
+ {
+  "stem": "10-app-dock",
+  "t": 13.05,
+  "bytes": [
+   855750,
+   846647
+  ],
+  "words": [
+   "让程序坞排成两列",
+   "A dock in two columns",
+   "应用启动",
+   "App launcher",
+   "把我的程序坞改成紧凑的紫色双列列表，显示在白板上。",
+   "Show my app launcher in two compact columns with purple accents.",
+   "把程序坞改成紫色双列。点开系统设置，再从同一个程序坞启动 Orbit。AI 排的每个图标都连着系统入口。",
+   "I asked for a purple, two-column launcher. Then I opened Settings and launched Orbit from it. The layout comes from AI. The launch buttons come from AIOS."
+  ],
+  "inputs": [
+   "show my apps dock on the whiteboard as a compact list with two columns and a purple accent. keep it open."
+  ]
+ },
+ {
+  "stem": "11-orbit",
+  "t": 12.8,
+  "bytes": [
+   459309,
+   466804
+  ],
+  "words": [
+   "给 Orbit 换个阅读布局",
+   "A slimmer Orbit toolbar",
+   "浏览器控件",
+   "Browser controls",
+   "让 Orbit 切换到阅读布局，保留当前页。",
+   "Switch Orbit to its reading layout and keep the current page.",
+   "请 AIOS 给 Orbit 换成阅读布局。起始页还开着，工具栏变薄了。试着输入地址，直接关窗，左上角又只剩一个空地址框。",
+   "I asked AIOS for a slimmer reading layout in Orbit. The start page stayed open. I typed in the address field and closed the window. A small empty bar was ready for the next trip."
+  ],
+  "inputs": [
+   "please switch orbit to its reading preset. keep my page."
+  ]
+ },
+ {
+  "stem": "12-starry-breath",
+  "t": 14.7,
+  "bytes": [
+   2171103,
+   2134086
+  ],
+  "words": [
+   "六秒一轮的星空呼吸球",
+   "A six-second breathing orb",
+   "六秒原速",
+   "Six seconds at 1×",
+   "画一颗缓慢变大、变小的青色光球，六秒一轮。再加金色细环和星星。",
+   "Make a turquoise orb that expands and shrinks every six seconds. Add fine gold rings and a starry sky.",
+   "先要一颗六秒起伏一次的光球，再请 AIOS 添上金色细环和星光。最后六秒按原速播放，可以跟着呼吸一轮。",
+   "First I asked AIOS for a breathing orb. Then I added gold rings and stars. Take one slow breath with the final six seconds, shown in real time."
+  ],
+  "inputs": [
+   "draw me a simple turquoise breathing circle that slowly grows and shrinks every six seconds over navy. add no text or buttons.",
+   "keep this breathing animation and surround the orb with delicate concentric gold rings and a sprinkling of tiny stars like a night sky. no text."
+  ]
+ },
+ {
+  "stem": "13-pour-over",
+  "t": 16.75,
+  "bytes": [
+   767627,
+   764987
+  ],
+  "words": [
+   "一杯手冲，两张卡",
+   "One pour-over, two tools",
+   "同屏协作",
+   "Two cards",
+   "给手冲咖啡做一份清单，旁边放个三分钟计时器。等我把清单挪走，再帮我只关那张清单。",
+   "Make a pour-over checklist and a three-minute timer. After I move the list, close just that card.",
+   "手冲咖啡要一张清单和一只计时器。AIOS 一次做了两张卡。把清单拖走，再说“只关掉刚才拖的那张”，计时器还在走。",
+   "I asked AIOS for a pour-over checklist and a three-minute timer. I moved the checklist and said, “Close only the one I moved.” The timer kept ticking."
+  ],
+  "inputs": [
+   "i am brewing pour over coffee. make two small separate cards side by side. a cream and brown checklist for the three steps rinse, bloom and pour. and a live three minute timer in espresso brown with a large orange ring. start now.",
+   "close only the coffee checklist i moved. leave the brew timer running."
+  ]
+ },
+ {
+  "stem": "14-live-folders",
+  "t": 14.35,
+  "bytes": [
+   679826,
+   682405
+  ],
+  "words": [
+   "五分钟选片",
+   "Five minutes to pick favorites",
+   "计时与文件",
+   "Timer and files",
+   "给我一个五分钟的蓝色选片计时器，放在这两个文件夹下方，别遮住它们。",
+   "Start a five-minute photo review timer below the two folder views. Keep both visible.",
+   "先让 AIOS 在文件夹下方加个五分钟计时器，然后断开云端。左边收藏一份调色笔记，右边就从三项变成四项。取消收藏，文件还在。",
+   "I asked AIOS for a five-minute timer under two views of my photo project. Then I disconnected the model. Starring a file on the left took Favorites from three to four on the right. Removing the star kept the file."
+  ],
+  "inputs": [
+   "start a small five minute photo review timer below the folder windows. a single blue horizontal bar with white digits. keep both windows visible."
+  ]
+ }
+]
 const library=null
 const direct=!library&&location.protocol==='file:'
 const blobs=new Map()
@@ -182,10 +509,10 @@ function resource(path,unique=false){
 }
 let playing=null
 const el=id=>document.getElementById(id),num=i=>String(i).padStart(2,'0')
-const order=[13,0,4,7,2,5,1,3,6,8,9,10,11,12,14]
+const order=[0,13,2,4,3,7,1,5,6,8,9,10,11,12,14]
 const repo='https://github.com/tanguoran/AIOS'
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
-let selected=13,lang=0,still=reduced.matches,lastLang=-1,serial=0,noticeTimeout
+let selected=0,lang=0,still=reduced.matches,lastLang=-1,serial=0,noticeTimeout
 const abbr=()=>lang?'en':'zh'
 const pick=(zh,en)=>lang?en:zh
 const url=(i,poster=false)=>{
@@ -214,7 +541,7 @@ function list(){
     const info=document.createElement('span')
     info.className='numline'
     const number=document.createElement('strong')
-    number.textContent=i===0?pick('精选','REEL'):num(i)
+    number.textContent=num(i)
     info.append(number,document.createElement('span'),document.createTextNode(clip.t+pick(' 秒',' s')))
     name.append(title,info)
     b.append(image,name)
@@ -254,9 +581,9 @@ function render(writeHash=true){
    document.documentElement.lang=lang?'en':'zh-CN'
    el('zh').setAttribute('aria-pressed',lang===0);el('en').setAttribute('aria-pressed',lang===1)
    msg('heading','演示集','Showcase')
-   msg('total','14 个用例和 1 条合辑','14 demos + 1 reel')
+   msg('total','15 条桌面实录','15 desktop recordings')
    msg('share','分享文案','Share copy')
-   msg('source','AIOS 在 QEMU 中录制。01 至 13 使用真实 DeepSeek，14 使用离线示例文件，合辑由三段实录剪成。等待过程已剪短，呼吸球按原速播放。中英文标题、提示和点击标记为后期添加，系统画面保留录制时的语言。','Recorded in AIOS on QEMU. Demos 01–13 used DeepSeek. Demo 14 uses offline sample files. The reel combines three recordings. Waits are shortened. The breathing orb runs at 1×. Captions and pointers were added in editing. The recorded UI retains its original language.')
+   msg('source','在 QEMU 中运行 AIOS，向 DeepSeek 实际提交了画面里的英文请求。剪掉了长等待和部分尝试，部分操作有加速。01 至 13 根据操作记录补上鼠标指针。14 使用样例文件，收藏操作由用户完成。','Recorded in AIOS on QEMU with DeepSeek. The English prompts are the ones shown on screen. Long waits and some attempts were cut. Some actions are sped up. Clips 01–13 restore the pointer from recorded actions. In 14 the user marks sample files as favorites.')
    if(library){
      label('notes','下载双语文案','Save bilingual copy')
      el('notes').href=resource('POSTS.md');el('notes').download='AIOS-POSTS.md'
@@ -275,9 +602,24 @@ function render(writeHash=true){
    list()
  }
  msg('title',w[0],w[1]);msg('tag',w[2],w[3])
- msg('prompt',w[4],w[5]);msg('post',w[6],w[7])
- msg('idea',selected===14?'试试这个操作':selected===0?'合辑内容':'可以这样说',selected===14?'Try this action':selected===0?'In this reel':'Try this prompt')
- msg('facts',clip.t+' 秒  ·  1152 × 648',clip.t+' s  ·  1152 × 648')
+ msg('post',w[6],w[7])
+ const turns=el('turns')
+ turns.replaceChildren()
+ turns.setAttribute('aria-label',pick('切换原句','Select a prompt'))
+ function showInput(j){
+   el('prompt').textContent=clip.inputs[j]
+   msg('idea','录屏原句','Recorded prompt')
+   Array.from(turns.children).forEach((b,index)=>b.setAttribute('aria-pressed',String(j===index)))
+ }
+ if(clip.inputs.length>1)clip.inputs.forEach((_,j)=>{
+   const b=document.createElement('button')
+   b.textContent=pick('第 '+(j+1)+' 句','Turn '+(j+1))
+   b.onclick=()=>showInput(j)
+   turns.append(b)
+ })
+ showInput(0)
+
+ msg('facts',clip.t+' 秒  ·  1648 × 1016',clip.t+' s  ·  1648 × 1016')
  document.title=w[lang]+' · AIOS Living Canvas'
  el('position').innerHTML='<strong>'+num(order.indexOf(selected)+1)+'</strong> / '+order.length
  for(const i of order)el('demo-'+i).setAttribute('aria-current',String(i===selected))

@@ -17,13 +17,11 @@
   <a href="CONTRIBUTING.md">参与开发</a>
 </p>
 
-[![AIOS 白板上的京都明信片、决胜局记分牌和倒计时](docs/showcase/zh/00-living-canvas-zh.gif)](docs/showcase/zh/00-living-canvas-zh.gif)
+[![四次输入做出京都明信片、行李清单和时钟，勾选相机和胶卷，再把时钟数字往下挪](docs/showcase/zh/00-living-canvas-zh.gif)](docs/showcase/zh/00-living-canvas-zh.gif)
 
-> **“我要做手冲咖啡，给我一张步骤清单，再放个计时器。”**
->
-> 做完三步，逐项打勾。把清单拖到旁边，再说“关掉我刚挪过的那张卡”。清单收起来了，计时器还在走。
+**四次输入，搭出一张京都行前白板。** 从一张能写字的明信片开始，旁边放上行李清单和时钟。月亮挡住了数字？再说一句“把时间往下挪一点”。相机和胶卷还勾着，时钟继续走。
 
-AI 决定界面长什么样，AIOS 负责保存数据、核对权限、响应每一次点击。 [看全部 14 个演示 ↓](#14-个实录用例)
+[看四句输入原文](docs/showcase/README.md#00-京都行前白板-packing-for-kyoto) · [看另外 14 个用例 ↓](#14-个实录用例)
 
 ## 启动虚拟机
 
@@ -74,72 +72,99 @@ AI 决定界面长什么样，AIOS 负责保存数据、核对权限、响应每
 
 ## 14 个实录用例
 
-这些动图录自 QEMU 中的 AIOS，经过剪辑，部分片段适当加速。有些任务经过了追问和调整。点任意动图可看原尺寸。
+实录保留了完整的 AIOS 桌面。你可以看到输入英文请求、发送给 DeepSeek 和实际使用工具的过程。字幕概括了请求，长等待已剪短，部分操作有加速。点动图看原尺寸，双语对照页可展开输入原文。
+
+本页展示新版实录。下方的 GIF 合集、MP4 和离线演示页保留了发布时的剪辑。
 
 [双语对照](docs/showcase/README.md) · [下载 GIF 合集](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-GIFs-ZH-EN.zip) · [MP4 合集](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-MP4-ZH-EN.zip) · [离线演示页](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-Gallery.html)
 
-### 从手冲咖啡到回锅肉
+[手冲咖啡](#一杯手冲咖啡和两张卡) · [专注钟](#换色不停表) · [食谱](#会记进度的回锅肉菜谱) · [明信片](#一张能写字的京都明信片) · [文件夹](#给选片留五分钟)<br>
+[记分牌](#从九平打到决胜分) · [计算器](#断开云端也能算) · [秒表](#哪一圈更快) · [双城时钟](#让两座城市的时间都显示完整) · [轨道](#月亮绕着谁转) · [呼吸球](#六秒一轮的星空呼吸球)<br>
+[深色模式](#只要一个深色开关) · [程序坞](#把程序坞排成两列) · [浏览器](#给-orbit-换个阅读布局)
 
-<p align="center">
-  <a href="docs/showcase/zh/13-pour-over-zh.gif"><img src="docs/showcase/zh/13-pour-over-zh.gif" width="372" alt="拖动并关闭手冲咖啡清单，旁边的三分钟计时器继续走"></a>
-  <a href="docs/showcase/zh/03-cook-along-zh.gif"><img src="docs/showcase/zh/03-cook-along-zh.gif" width="372" alt="关掉回锅肉菜谱，按 F3 重新打开，四步仍然全部勾选"></a>
-</p>
+### 一杯手冲咖啡和两张卡
 
-拖走咖啡清单，再让 AI 只关掉刚才挪过的那张，计时器继续走。回锅肉菜谱关掉再按 **F3**，勾过的四步都还在。
+“给我一张手冲清单，再放个三分钟计时器。” 勾完三步，把清单往下拖。再说“只关掉我刚拖过的清单”。
 
-### 算一道题，打一局球
+[![拖动并关闭手冲咖啡清单，旁边的三分钟计时器继续走](docs/showcase/zh/13-pour-over-zh.gif)](docs/showcase/zh/13-pour-over-zh.gif)
 
-<p align="center">
-  <a href="docs/showcase/zh/01-offline-math-zh.gif"><img src="docs/showcase/zh/01-offline-math-zh.gif" width="372" alt="断开云端后，计算器算出 7 × 6，再加 8 得到 50"></a>
-  <a href="docs/showcase/zh/04-match-point-zh.gif"><img src="docs/showcase/zh/04-match-point-zh.gif" width="372" alt="点按乒乓球记分牌，从 9 平打到 13 比 11"></a>
-</p>
+### 换色不停表
 
-断开云端，接着算完 7 × 6 + 8。再用记分牌从 9 平打到 13 比 11。每次按键和加分都在本机完成。
+“底色换成靛蓝，圆环用金色，继续计时。” 看看换完颜色还剩几分钟，刚才的等待也算在内。
 
-### 换色不停表，计圈见分晓
+[![给专注钟换上靛蓝和金色，倒计时没有重置](docs/showcase/zh/02-live-redesign-zh.gif)](docs/showcase/zh/02-live-redesign-zh.gif)
 
-<p align="center">
-  <a href="docs/showcase/zh/02-live-redesign-zh.gif"><img src="docs/showcase/zh/02-live-redesign-zh.gif" width="372" alt="给专注钟换上靛蓝和金色，倒计时没有重置"></a>
-  <a href="docs/showcase/zh/08-lap-timer-zh.gif"><img src="docs/showcase/zh/08-lap-timer-zh.gif" width="372" alt="用秒表记录两圈，比较 4.443 秒和 5.468 秒"></a>
-</p>
+### 会记进度的回锅肉菜谱
 
-倒计时进行到一半，给它换套配色。再做一块计圈秒表，看看哪一圈快了 1.025 秒。
+“把回锅肉写成中文四步清单，配上进度条。” 逐项打勾，关窗后按 **F3**，四步都还记着。
 
-### 两座城市，两条轨道
+[![关掉回锅肉菜谱，按 F3 重新打开，四步仍然全部勾选](docs/showcase/zh/03-cook-along-zh.gif)](docs/showcase/zh/03-cook-along-zh.gif)
 
-<p align="center">
-  <a href="docs/showcase/zh/06-two-cities-zh.gif"><img src="docs/showcase/zh/06-two-cities-zh.gif" width="372" alt="断开云端后，东京和伦敦的时钟继续同步走时"></a>
-  <a href="docs/showcase/zh/05-two-orbits-zh.gif"><img src="docs/showcase/zh/05-two-orbits-zh.gif" width="372" alt="地球绕太阳运行，月球同时绕地球运行"></a>
-</p>
+### 一张能写字的京都明信片
 
-并排对照东京和伦敦的时间。再看一张会动的示意图，跟着月球绕地球，跟着地球绕太阳。
+“上面画京都的日落，下面留给我写字。” 写下六点见和带胶卷的提醒，关掉再按 **F3**。
 
-### 写张明信片，整理一组照片
+[![把备忘录变成京都明信片，写下约定，重新打开后文字还在](docs/showcase/zh/07-kyoto-postcard-zh.gif)](docs/showcase/zh/07-kyoto-postcard-zh.gif)
 
-<p align="center">
-  <a href="docs/showcase/zh/07-kyoto-postcard-zh.gif"><img src="docs/showcase/zh/07-kyoto-postcard-zh.gif" width="372" alt="把备忘录变成京都明信片，写下约定，重新打开后文字还在"></a>
-  <a href="docs/showcase/zh/14-live-folders-zh.gif"><img src="docs/showcase/zh/14-live-folders-zh.gif" width="372" alt="在左边收藏一张照片，右边的收藏视图从三项变成四项"></a>
-</p>
+### 给选片留五分钟
 
-在京都日落上写下约定。打开同一目录的两张卡片，左边收藏一张照片，右边的收藏列表立即更新，全程离线。
+“在这两个文件夹下方放一个五分钟计时器。” 断开云端，手动收藏左侧的调色笔记，右侧收藏夹从三项变成四项。
 
-### 给网页多留一点空间
+[![AI 在两个文件夹下方添加五分钟计时器，手动收藏调色笔记后右侧从三项变成四项](docs/showcase/zh/14-live-folders-zh.gif)](docs/showcase/zh/14-live-folders-zh.gif)
 
-<p align="center">
-  <a href="docs/showcase/zh/11-orbit-zh.gif"><img src="docs/showcase/zh/11-orbit-zh.gif" width="372" alt="Orbit 的工具栏变薄，当前网页保持打开"></a>
-  <a href="docs/showcase/zh/10-app-dock-zh.gif"><img src="docs/showcase/zh/10-app-dock-zh.gif" width="372" alt="用紫色双列程序坞打开设置和 Orbit"></a>
-</p>
+### 从九平打到决胜分
 
-把 Orbit 工具栏改成阅读布局，保留当前网页。再把程序坞排成两列，点图标就能启动应用。
+“做个乒乓球记分牌，从九平开始。” 薄荷绿对珊瑚红。打到 11 平，绿方连拿两分。
 
-### 一个开关，或六秒钟的呼吸
+[![点按乒乓球记分牌，从 9 平打到 13 比 11](docs/showcase/zh/04-match-point-zh.gif)](docs/showcase/zh/04-match-point-zh.gif)
 
-<p align="center">
-  <a href="docs/showcase/zh/09-lights-out-zh.gif"><img src="docs/showcase/zh/09-lights-out-zh.gif" width="372" alt="单独放在白板上的深色开关与完整设置面板保持同步"></a>
-  <a href="docs/showcase/zh/12-starry-breath-zh.gif"><img src="docs/showcase/zh/12-starry-breath-zh.gif" width="372" alt="白板上的呼吸球用三秒放大、三秒收回"></a>
-</p>
+### 断开云端也能算
 
-把深色模式开关单独放到白板上。也可以只留一个呼吸球，三秒放大，三秒收回。
+“做一台深蓝色计算器，运算键用橙色。” 断开云端，按 **7 × 6 =**，再按 **+ 8 =**。
+
+[![断开云端后，计算器算出 7 × 6，再加 8 得到 50](docs/showcase/zh/01-offline-math-zh.gif)](docs/showcase/zh/01-offline-math-zh.gif)
+
+### 哪一圈更快
+
+“做个黑黄赛车秒表，能记最近两圈。” 按下计圈键，比较 **4.443 秒** 和 **5.468 秒**，然后清零。
+
+[![用秒表记录两圈，比较 4.443 秒和 5.468 秒](docs/showcase/zh/08-lap-timer-zh.gif)](docs/showcase/zh/08-lap-timer-zh.gif)
+
+### 让两座城市的时间都显示完整
+
+“东京和伦敦各放一张时钟。” 秒数挤到下一行了，再说一句“把数字调小”。断开云端，两张钟继续走。
+
+[![请 AI 缩小换行的数字，东京和伦敦的时钟断开云端后继续走时](docs/showcase/zh/06-two-cities-zh.gif)](docs/showcase/zh/06-two-cities-zh.gif)
+
+### 月亮绕着谁转
+
+“把太阳、地球和月亮的运动画出来。” 先盯住蓝色的地球，再看白色的月球。距离和速度为示意。
+
+[![地球绕太阳运行，月球同时绕地球运行](docs/showcase/zh/05-two-orbits-zh.gif)](docs/showcase/zh/05-two-orbits-zh.gif)
+
+### 六秒一轮的星空呼吸球
+
+“画一颗缓慢起伏的青色光球。” 再加上金色细环和星光。最后六秒按原速播放，跟着它呼吸一轮。
+
+[![白板上的呼吸球用三秒放大、三秒收回](docs/showcase/zh/12-starry-breath-zh.gif)](docs/showcase/zh/12-starry-breath-zh.gif)
+
+### 只要一个深色开关
+
+“我只要深色模式那一个开关。” 点几次，再按 **F6** 看完整设置，两处状态一致。
+
+[![单独放在白板上的深色开关与完整设置面板保持同步](docs/showcase/zh/09-lights-out-zh.gif)](docs/showcase/zh/09-lights-out-zh.gif)
+
+### 把程序坞排成两列
+
+“程序坞排成两列，点缀一点紫色。” 先点开系统设置，再从同一个程序坞启动 Orbit。
+
+[![用紫色双列程序坞打开设置和 Orbit](docs/showcase/zh/10-app-dock-zh.gif)](docs/showcase/zh/10-app-dock-zh.gif)
+
+### 给 Orbit 换个阅读布局
+
+“把 Orbit 切换到阅读布局。” 起始页还在。试着输入地址，先不提交，关掉会话后只留下一个空地址框。
+
+[![Orbit 起始页换上阅读工具栏，输入地址后关窗，留下一个空地址框](docs/showcase/zh/11-orbit-zh.gif)](docs/showcase/zh/11-orbit-zh.gif)
 
 [启动虚拟机](#启动虚拟机) · [自己构建](#自己构建)
 

@@ -1,15 +1,15 @@
 # AIOS · 分享文案 / Social copy
 
-每条都配有中文和英文文案。可在帖尾附上项目链接 [github.com/tanguoran/AIOS](https://github.com/tanguoran/AIOS)。<br>
-Each number matches a file in the pack. Add the [AIOS repository](https://github.com/tanguoran/AIOS) to your post to invite contributors.
+每段文案对应[双语实录](README.md)中的同号动图。发布时可以附上 [AIOS 项目链接](https://github.com/tanguoran/AIOS)。<br>
+Match the number to a GIF in the [bilingual gallery](README.md). Add the [AIOS repository](https://github.com/tanguoran/AIOS) to invite contributors.
 
-## 00 · 三段看懂 AIOS / AIOS at a glance
+## 00 · 京都行前白板 / Packing for Kyoto
 
-让 AI 在 Linux 白板上做个工具。往明信片写两行，点到 13 比 11，再给正在走的计时器换个颜色。你会先做哪一个？
+我让 AIOS 画了张京都明信片，又加了行李清单和时钟。月亮挡住时间了？再说一句“把数字往下移”。相机和胶卷依然勾着，时间也没停。
 
-What would you build on a Linux whiteboard? A postcard you can type on, a scoreboard for the deciding point, or a timer you can redesign while it runs?
+I asked AIOS for a Kyoto postcard, a packing list and a clock. The moon got in the way, so I asked it to move the digits down. The clock kept ticking and the camera and film stayed checked.
 
-## 01 · 断开 AI 还能算 / An offline calculator
+## 01 · 断开云端也能算 / An offline calculator
 
 让 AI 画了一台计算器，然后断开云端。7 × 6 = 42，再加 8 等于 50。每一下按键都由 AIOS 在本机处理。
 
@@ -37,13 +37,13 @@ Nine all. Ten all. Eleven all. Who’s keeping score? I asked AIOS for a scorebo
 
 给孩子讲月亮绕谁转，先让 AIOS 画出来。跟着蓝色的地球看一遍，再跟着白色的月亮看一遍。示意图未按比例。
 
-How do you explain an orbit inside an orbit? First follow Earth, then follow the Moon. A moving diagram on the AIOS whiteboard, not to scale.
+How do you explain one orbit inside another? Follow Earth first, then the Moon. This AIOS animation simplifies distances and speeds.
 
 ## 06 · 东京与伦敦的此刻 / Tokyo and London, live
 
-伦敦刚过午饭时间，东京已是晚上九点多。两座城市，两张钟。关掉云端，秒数仍然一起跳。
+第一版时钟把秒数挤到了下一行。我让 AIOS 调小数字，两地时间都能一眼看全。断开云端，秒数还在同步跳动。
 
-Lunch in London, late evening in Tokyo. Two clocks on the same board, ticking in sync with the model disconnected.
+The seconds wrapped onto a second line. I asked AIOS to shrink the digits. Now both clocks fit, and they keep ticking together offline.
 
 ## 07 · 京都日落明信片 / A writable Kyoto postcard
 
@@ -71,15 +71,15 @@ I asked for a purple, two-column launcher. Then I opened Settings and launched O
 
 ## 11 · 给 Orbit 换个阅读布局 / A slimmer Orbit toolbar
 
-对 Orbit 说“换成阅读布局”。工具栏变薄，地址栏照样能输入。关掉浏览器，它又收成一个小地址框。
+请 AIOS 给 Orbit 换成阅读布局。起始页还开着，工具栏变薄了。试着输入地址，直接关窗，左上角又只剩一个空地址框。
 
-Ask for a reading layout in Orbit. The toolbar gets slimmer, the address field still works, and closing the browser leaves just a small blank bar.
+I asked AIOS for a slimmer reading layout in Orbit. The start page stayed open. I typed in the address field and closed the window. A small empty bar was ready for the next trip.
 
 ## 12 · 六秒一轮的星空呼吸球 / A six-second breathing orb
 
-今天的桌面只想留一颗星球。它用三秒变大，再用三秒变小。AIOS 白板原速实录，刚好一个循环。
+先要一颗六秒起伏一次的光球，再请 AIOS 添上金色细环和星光。最后六秒按原速播放，可以跟着呼吸一轮。
 
-Today I wanted one quiet thing on my desktop. Three seconds to grow, three to shrink. One real-time loop on the AIOS whiteboard.
+First I asked AIOS for a breathing orb. Then I added gold rings and stars. Take one slow breath with the final six seconds, shown in real time.
 
 ## 13 · 一杯手冲，两张卡 / One pour-over, two tools
 
@@ -87,8 +87,8 @@ Today I wanted one quiet thing on my desktop. Three seconds to grow, three to sh
 
 I asked AIOS for a pour-over checklist and a three-minute timer. I moved the checklist and said, “Close only the one I moved.” The timer kept ticking.
 
-## 14 · 一次收藏，两个视图 / One favorite, two views
+## 14 · 五分钟选片 / Five minutes to pick favorites
 
-摄影项目开了两张卡。左边看文件，右边只看收藏。点一下，右边从 3 项变成 4 项。取消收藏，原文件仍在。全程离线。
+先让 AIOS 在文件夹下方加个五分钟计时器，然后断开云端。左边收藏一份调色笔记，右边就从三项变成四项。取消收藏，文件还在。
 
-One photo project, two views. Star a file on the left and Favorites on the right goes from three items to four. Unstar it and the file stays put. Entirely offline.
+I asked AIOS for a five-minute timer under two views of my photo project. Then I disconnected the model. Starring a file on the left took Favorites from three to four on the right. Removing the star kept the file.

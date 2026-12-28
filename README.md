@@ -17,13 +17,11 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-[![A Kyoto postcard, a match-point scoreboard and a live timer on the AIOS whiteboard](docs/showcase/en/00-living-canvas-en.gif)](docs/showcase/en/00-living-canvas-en.gif)
+[![Four prompts build a Kyoto postcard, a packing list and a clock. Camera and film stay checked when the digits move below the moon.](docs/showcase/en/00-living-canvas-en.gif)](docs/showcase/en/00-living-canvas-en.gif)
 
-> **“I’m making pour-over coffee. Give me a checklist and a timer.”**
->
-> Tick off three steps. Drag the checklist away. Ask AIOS to close just the card you moved. The timer keeps running.
+**Four prompts, one trip to Kyoto.** Start with a postcard you can write on. Add a packing list and a clock. The moon gets in the way, so ask AIOS to move the digits down a little. The clock keeps ticking. Camera and film stay checked.
 
-The model designs the interface. AIOS owns the data, checks each requested action and handles the clicks. [Watch all 14 demos ↓](#14-live-demos)
+[Read all four prompts](docs/showcase/README.md#00-京都行前白板-packing-for-kyoto) · [Watch 14 more demos ↓](#14-live-demos)
 
 ## Boot the desktop
 
@@ -74,72 +72,99 @@ Press **K** to review sharing. A request can include your prompt, recent convers
 
 ## 14 live demos
 
-Recorded in AIOS on QEMU. Clips are trimmed and sped up where helpful. Some tasks took follow-up prompts. Select any GIF to see it at full size.
+Watch a request being typed, sent to DeepSeek and put to use on the full AIOS desktop. Captions summarize the prompts. Long waits are cut and some actions are sped up. Select a GIF for full size or open the bilingual gallery for the original prompts.
+
+The recordings on this page are new. The GIF, MP4 and offline gallery downloads below keep the original release edits.
 
 [Bilingual gallery](docs/showcase/README.md) · [Download GIFs](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-GIFs-ZH-EN.zip) · [MP4s](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-MP4-ZH-EN.zip) · [Offline gallery](https://github.com/tanguoran/AIOS/releases/download/v0.0.7-preview.1/AIOS-Gallery.html)
 
-### Brew coffee, cook dinner
+[Coffee](#one-pour-over-and-two-tools) · [Focus timer](#redesign-a-running-timer) · [Recipe](#a-recipe-that-remembers) · [Postcard](#write-on-a-kyoto-postcard) · [Folders](#five-minutes-to-pick-favorites)<br>
+[Scoreboard](#play-the-deciding-point) · [Calculator](#do-the-math-offline) · [Stopwatch](#which-lap-was-faster) · [World clocks](#make-room-for-the-seconds) · [Orbits](#an-orbit-inside-an-orbit) · [Breathing orb](#six-seconds-under-the-stars)<br>
+[Dark mode](#just-the-dark-mode-switch) · [Dock](#a-dock-in-two-columns) · [Orbit](#a-slimmer-toolbar-for-orbit)
 
-<p align="center">
-  <a href="docs/showcase/en/13-pour-over-en.gif"><img src="docs/showcase/en/13-pour-over-en.gif" width="372" alt="A coffee checklist moves and closes while the three-minute timer keeps running"></a>
-  <a href="docs/showcase/en/03-cook-along-en.gif"><img src="docs/showcase/en/03-cook-along-en.gif" width="372" alt="All four cooking steps stay checked when the recipe reopens"></a>
-</p>
+### One pour-over and two tools
 
-Move the coffee checklist and close it. The timer keeps running. Reopen the recipe with **F3** and all four steps are still checked.
+“Give me a pour-over checklist and a three-minute timer.” Check off three steps and drag the list down. Then ask, “Close only the list I moved.”
 
-### Tap a key, score a point
+[![A coffee checklist moves and closes while the three-minute timer keeps running](docs/showcase/en/13-pour-over-en.gif)](docs/showcase/en/13-pour-over-en.gif)
 
-<p align="center">
-  <a href="docs/showcase/en/01-offline-math-en.gif"><img src="docs/showcase/en/01-offline-math-en.gif" width="372" alt="The calculator works offline and adds 8 to the result of 7 × 6"></a>
-  <a href="docs/showcase/en/04-match-point-en.gif"><img src="docs/showcase/en/04-match-point-en.gif" width="372" alt="A table tennis scoreboard goes from 9–9 to 13–11"></a>
-</p>
+### Redesign a running timer
 
-Disconnect the model and finish the calculation. Then take a table tennis match from 9–9 to 13–11. AIOS handles each tap locally.
+“Make the ring gold on indigo. Keep counting.” The timer even counts the time spent waiting for the redesign.
 
-### Redesign a timer mid-countdown
+[![A running focus timer changes from mint to indigo and gold without restarting](docs/showcase/en/02-live-redesign-en.gif)](docs/showcase/en/02-live-redesign-en.gif)
 
-<p align="center">
-  <a href="docs/showcase/en/02-live-redesign-en.gif"><img src="docs/showcase/en/02-live-redesign-en.gif" width="372" alt="A running focus timer changes from mint to indigo and gold without restarting"></a>
-  <a href="docs/showcase/en/08-lap-timer-en.gif"><img src="docs/showcase/en/08-lap-timer-en.gif" width="372" alt="A stopwatch compares laps of 4.443 and 5.468 seconds"></a>
-</p>
+### A recipe that remembers
 
-Change the colors of a running timer. Build a lap timer and see which lap was faster by 1.025 seconds.
+“Give me a four-step recipe for twice-cooked pork in Chinese.” Tick every box, close the card and press **F3**. All four checks are still there.
 
-### Two cities, two orbits
+[![All four cooking steps stay checked when the recipe reopens](docs/showcase/en/03-cook-along-en.gif)](docs/showcase/en/03-cook-along-en.gif)
 
-<p align="center">
-  <a href="docs/showcase/en/06-two-cities-en.gif"><img src="docs/showcase/en/06-two-cities-en.gif" width="372" alt="Clocks in Tokyo and London tick together after the model disconnects"></a>
-  <a href="docs/showcase/en/05-two-orbits-en.gif"><img src="docs/showcase/en/05-two-orbits-en.gif" width="372" alt="The Moon orbits Earth as Earth moves around the Sun"></a>
-</p>
+### Write on a Kyoto postcard
 
-Compare Tokyo and London clocks side by side. Follow the Moon around Earth as the pair travel around the Sun.
+“Draw a Kyoto sunset with room for a note.” Type a meeting time and a reminder to bring film. Close the postcard and press **F3**.
 
-### A postcard and a photo collection
+[![A note becomes a writable Kyoto postcard and keeps its message when reopened](docs/showcase/en/07-kyoto-postcard-en.gif)](docs/showcase/en/07-kyoto-postcard-en.gif)
 
-<p align="center">
-  <a href="docs/showcase/en/07-kyoto-postcard-en.gif"><img src="docs/showcase/en/07-kyoto-postcard-en.gif" width="372" alt="A note becomes a writable Kyoto postcard and keeps its message when reopened"></a>
-  <a href="docs/showcase/en/14-live-folders-en.gif"><img src="docs/showcase/en/14-live-folders-en.gif" width="372" alt="Starring one file updates the Favorites view from three items to four"></a>
-</p>
+### Five minutes to pick favorites
 
-Write a note on a Kyoto sunset. Open two views of the same folder and star a photo. Favorites updates immediately, even offline.
+“Put a five-minute timer below these two folder views.” Disconnect the model. Star the portrait notes on the left and watch Favorites go from three files to four.
 
-### Give Orbit more room
+[![A five-minute timer appears under two folder views. Starring the portrait notes changes the count from three to four.](docs/showcase/en/14-live-folders-en.gif)](docs/showcase/en/14-live-folders-en.gif)
 
-<p align="center">
-  <a href="docs/showcase/en/11-orbit-en.gif"><img src="docs/showcase/en/11-orbit-en.gif" width="372" alt="Orbit keeps its page open while the toolbar changes to a reading layout"></a>
-  <a href="docs/showcase/en/10-app-dock-en.gif"><img src="docs/showcase/en/10-app-dock-en.gif" width="372" alt="The two-column purple dock launches Settings and Orbit"></a>
-</p>
+### Play the deciding point
 
-Make Orbit’s toolbar slimmer without leaving the page. Arrange the dock in two columns and launch an app from it.
+“Make a ping-pong scoreboard starting at 9–9.” Mint and Coral trade points to 11–11. Two taps settle the match.
 
-### A single switch or a quiet moment
+[![A table tennis scoreboard goes from 9–9 to 13–11](docs/showcase/en/04-match-point-en.gif)](docs/showcase/en/04-match-point-en.gif)
 
-<p align="center">
-  <a href="docs/showcase/en/09-lights-out-en.gif"><img src="docs/showcase/en/09-lights-out-en.gif" width="372" alt="One switch changes the same dark mode setting shown in the full system panel"></a>
-  <a href="docs/showcase/en/12-starry-breath-en.gif"><img src="docs/showcase/en/12-starry-breath-en.gif" width="372" alt="A breathing orb expands for three seconds and contracts for three seconds"></a>
-</p>
+### Do the math offline
 
-Pull just the dark mode switch out of Settings. Or make a breathing guide that grows for three seconds and shrinks for three.
+“Make a navy calculator with orange keys.” Disconnect the model, tap **7 × 6 =**, then **+ 8 =**.
+
+[![The calculator works offline and adds 8 to the result of 7 × 6](docs/showcase/en/01-offline-math-en.gif)](docs/showcase/en/01-offline-math-en.gif)
+
+### Which lap was faster
+
+“Build a black-and-yellow stopwatch that remembers two laps.” Compare **4.443 s** with **5.468 s**, then reset it.
+
+[![A stopwatch compares laps of 4.443 and 5.468 seconds](docs/showcase/en/08-lap-timer-en.gif)](docs/showcase/en/08-lap-timer-en.gif)
+
+### Make room for the seconds
+
+“Show Tokyo and London with live seconds.” The seconds wrap. Ask for smaller digits, then watch both clocks tick offline.
+
+[![A second prompt fits the digits on a single line. Tokyo and London keep ticking offline.](docs/showcase/en/06-two-cities-en.gif)](docs/showcase/en/06-two-cities-en.gif)
+
+### An orbit inside an orbit
+
+“Show me how the Sun, Earth and Moon move.” Follow the blue Earth, then the white Moon. The animation simplifies distance and speed.
+
+[![The Moon orbits Earth as Earth moves around the Sun](docs/showcase/en/05-two-orbits-en.gif)](docs/showcase/en/05-two-orbits-en.gif)
+
+### Six seconds under the stars
+
+“Draw a turquoise breathing orb.” Add fine gold rings and a few stars. Breathe along for the last six seconds, shown at real speed.
+
+[![A breathing orb expands for three seconds and contracts for three seconds](docs/showcase/en/12-starry-breath-en.gif)](docs/showcase/en/12-starry-breath-en.gif)
+
+### Just the dark mode switch
+
+“Give me just the dark mode switch.” Try it, then press **F6**. The full Settings panel shows the same state.
+
+[![One switch changes the same dark mode setting shown in the full system panel](docs/showcase/en/09-lights-out-en.gif)](docs/showcase/en/09-lights-out-en.gif)
+
+### A dock in two columns
+
+“Put my apps in two columns with purple accents.” Open Settings, then launch Orbit from the same dock.
+
+[![The two-column purple dock launches Settings and Orbit](docs/showcase/en/10-app-dock-en.gif)](docs/showcase/en/10-app-dock-en.gif)
+
+### A slimmer toolbar for Orbit
+
+“Switch Orbit to its reading layout.” The start page stays open. Type an address, then close without navigating. A blank address bar remains.
+
+[![Orbit switches to a slim toolbar on its start page. Closing the window clears the unsubmitted address.](docs/showcase/en/11-orbit-en.gif)](docs/showcase/en/11-orbit-en.gif)
 
 [Start AIOS](#boot-the-desktop) · [Build it yourself](#build-it-yourself)
 
