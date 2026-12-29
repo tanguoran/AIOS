@@ -43,7 +43,7 @@ struct Workbench {
     bool dismissed=false;
     Id turn=1, next=1;
     string notice;
-    explicit Workbench(cp::Box area={0,0,160,100});
+    explicit Workbench(cp::Box area={0,0,160,100},bool gridFrames=false);
     Sample forecast() const;
     string summary() const;
     string explanation() const;

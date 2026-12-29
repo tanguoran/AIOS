@@ -5,6 +5,7 @@ from pathlib import Path
 import time
 
 from orbit_test_vm import frame, guest
+from grid import Grid
 from smoke import inspect_canvas
 import vm
 
@@ -15,8 +16,9 @@ def check(arch):
         def inspect():
             return inspect_canvas(serial.command)
 
-        orbit = (2, 12, 117, 72)
-        tile = (122, 24, 33, 30)
+        grid = Grid.of(m)
+        orbit = (3, 12, 117, 72)
+        tile = (123, 24, 33, 30)
         if inspect()["browser"]["bounds"] != list(orbit):
             raise RuntimeError("Unexpected initial window position")
         # The restore control changes during minimize. Sample only the brand.
@@ -31,7 +33,7 @@ def check(arch):
             x, y, w, h = box
             axis = [i/40 for i in range(3, 39)]
             coords = [(p, .1) for p in axis] + [(.1, p) for p in axis]
-            offsets = [3*(1280*round(8*(y+v*h)) + round(8*(x+u*w))) for u, v in coords]
+            offsets = [3*(1280*j + i) for u, v in coords for i, j in [grid.point(x+u*w, y+v*h)]]
             samples = []
             start = time.monotonic()
             while time.monotonic() - start < .85:
@@ -82,7 +84,7 @@ def check(arch):
         shown = inspect()
         if len(shown["ai_nodes"]) != 1:
             raise RuntimeError("Card missing after entrance")
-        m.move(round(8*(x+w-2.3)), round(8*(y+2.3)))
+        m.move(*grid.point(x+w-2.3, y+2.3))
         m.button(True)
         m.execute("input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": False}}])
         verify("card exit", trace(tile), blank, False)

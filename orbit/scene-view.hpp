@@ -2,6 +2,7 @@
 
 #include "controls.hpp"
 #include "protocol.hpp"
+#include "workspace.hpp"
 #include "surface.hpp"
 #include <cmath>
 
@@ -24,8 +25,10 @@ struct SceneView {
         candidate.frame = {r.x,r.y,r.w,r.h};
         auto projectBox=[&](cp::Box b){
             auto rect=cp::project(b,scale);
-            if(screen.width>0&&b.x+b.w==std::lround(screen.width/scale))rect.w=screen.width-rect.x;
-            if(screen.height>0&&b.y+b.h==std::lround(screen.height/scale))rect.h=screen.height-rect.y;
+            if(screen.width>0&&screen.height>0){
+                const auto board=canvas::workspace::pixels(screen.width,screen.height);
+                rect.x+=board.x;rect.y+=board.y;
+            }
             return rect;
         };
         const auto outer = projectBox(candidate.frame);

@@ -137,13 +137,13 @@ void launcher(){
     d.design=layout;
     d.show(Dock::Menu::Apps);
     auto k=d.key();
-    const cp::Box area{0,0,160,100};
+    const cp::Box area=canvas::workspace::extent(1280,800);
     d.place(area);
-    assert(d.box.x==37&&d.box.y==34&&d.box.w==86&&d.box.h==53);
+    assert(d.box.x==36&&d.box.y==33&&d.box.w==87&&d.box.h==54);
     d.moveTo(area,25,13);
-    assert(d.box.x==26&&d.box.y==12);
+    assert(d.box.x==24&&d.box.y==12);
     d.moveTo(area,-7,94);
-    assert(d.box.x==0&&d.box.y==37);
+    assert(d.box.x==0&&d.box.y==33);
     d.list(wm,{win(k)});
     assert(d.pages()==3&&d.visible()==2&&d.entries()==14);
     assert(d.rows[0].app==App::Terminal&&d.rows[1].id=="preferences");
@@ -155,7 +155,7 @@ void launcher(){
     d.fold();
     d.show(Dock::Menu::Apps);
     d.place(area);
-    assert(!(d.key()==k)&&d.box.x==0&&d.box.y==37);
+    assert(!(d.key()==k)&&d.box.x==0&&d.box.y==33);
     wm.status[unsigned(App::Terminal)]=Status::Absent;
     d.list(wm,{});
     assert(d.design.slots.empty()&&!d.lookup("app/terminal")&&d.page==0);
@@ -183,7 +183,32 @@ void controls(){
     assert(!underControls({83,87,77,13},160,100));
     const auto spot=place(18,12,usable({0,0,160,100}),{{0,6,160,78},{0,84,50,16}});
     assert(spot.w&&!underControls(spot,160,100));
-    assert(place(160,94,usable({0,0,160,100}),{}).h==94);
+    const auto area=usable(extent(1280,800));
+    auto entire=place(area.w,area.h,area,{});
+    assert(entire.h==93&&entire.w==159&&entire.x==0&&entire.y==6);
+    assert(!place(area.w+1,area.h,area,{}).w);
+}
+void gridFrames(){
+    namespace ws=canvas::workspace;
+    for(int w:{800,1024,1153,1280,1366,1920,2048,2560,3440,3840,4096}){
+        for(int h:{600,719,720,768,800,900,1080,1440,2160,2303}){
+            const int unit=ws::scale(w,h), pitch=3*unit;
+            const auto pixels=ws::pixels(w,h),board=ws::extent(w,h),area=ws::usable(board);
+            assert(ws::aligned(area)&&area.y==6&&area.w>=159&&area.h>=93);
+            assert(pixels.w==board.w*unit&&pixels.h==board.h*unit);
+            assert(w-pixels.w>=0&&w-pixels.w<pitch&&h-pixels.h>=0&&h-pixels.h<pitch);
+            assert(pixels.x==(w-pixels.w)/2&&pixels.y==(h-pixels.h)/2);
+            for(int size:{1,2,3,5,17,39,41,71,92,area.w-1,area.w,area.w+7}){
+                for(int pos=-5;pos<=std::max(board.w,board.h)+4;++pos){
+                    auto box=ws::frame({pos,pos,size,size},area);
+                    assert(ws::aligned(box)&&box.w>=std::min(size,area.w)&&box.h>=std::min(size,area.h));
+                    assert(box.x>=0&&box.y>=6&&box.x+box.w<=board.w&&box.y+box.h<=board.h);
+                    auto second=ws::frame(box,area);
+                    assert(second.x==box.x&&second.y==box.y&&second.w==box.w&&second.h==box.h);
+                }
+            }
+        }
+    }
 }
 void preferences(){
     using namespace aios::desktop;
@@ -196,9 +221,24 @@ void preferences(){
     assert(!okay({"/usr/bin/wechat"})&&!okay({"orbit",true}));
     assert(!dockValid(decode(R"({"v":1,"items":[{"pins":[],"auto":false,"cmd":"x"}]})",false)));
     assert(!dockValid(decode(R"({"v":2,"items":[{"pins":[],"auto":false}]})",false)));
+    Json item={{"x",41},{"y",27},{"w",78},{"h",60},{"auto",true}};
+    auto valid=[](Json value){
+        Json doc={{"v",1},{"items",Json::array({value})}};
+        return answerValid(decode(doc.dump(),false));
+    };
+    assert(valid(item));
+    const Json invalid={{"auto",0},{"x",-1},{"y",5},{"w",47},{"h",33},
+                             {"question","private"},{"xBad",1e20},{"reply","no"}};
+    for(auto& [key,value]:invalid.items()){
+        auto changed=item;
+        changed[key]=value;
+        assert(!valid(changed));
+    }
+    item["w"]=UINT64_MAX;
+    assert(!valid(item));
 }
 }
 int main(){
-    stacking();hierarchy();catalog();launcher();exitStates();controls();preferences();
+    stacking();hierarchy();catalog();launcher();exitStates();controls();gridFrames();preferences();
     std::puts("PASS stacking, presentation, generations, popup and modal ownership, dock, preferences");
 }

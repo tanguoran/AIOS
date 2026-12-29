@@ -30,12 +30,16 @@ public:
     static Pose pose(const Item& item,double unit,double progress) {
         const auto& b=item.box;
         const auto& r=item.rect;
-        const auto grid=[&](int n,int origin){
+        // Compute a delta from the actual painted corner so that even a
+        // legacy unaligned view retains the centred screen's pixel origin.
+        const auto delta=[&](int n,int origin){
+            if(n%workspace::gridStep==0)return 0;
             const int step=workspace::gridStep;
             const int i=std::max(0,int(std::floor((n-origin)/double(step)+.5)));
-            return int(std::lround((origin+i*step)*unit));
+            return int(std::lround((origin+i*step-n)*unit));
         };
-        const int x=grid(b.x,workspace::gridX),y=grid(b.y,workspace::top);
+        const int x=r.x+delta(b.x,workspace::gridX);
+        const int y=r.y+delta(b.y,workspace::top);
         const double f=spring(progress);
         const int seed=std::max(2,int(std::round(.3*unit)));
         const auto at=[&](int a,int z){return int(std::lround(a+(z-a)*f));};

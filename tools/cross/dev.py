@@ -92,7 +92,7 @@ def main():
         projection_test.arguments(projection)
         args = parser.parse_args()
         return projection_test.run(args.arch, args.fault)
-    for action in ("build", "test", "test-mcp", "test-cards", "test-input", "test-shared", "release", "check-debug", "debug",
+    for action in ("build", "test", "test-arrange", "test-grid", "test-media", "test-mcp", "test-cards", "test-input", "test-shared", "release", "check-debug", "debug",
                    "orbit-build", "orbit-test", "orbit-test-web", "orbit-test-media", "orbit-release",
                    "linux-build", "linux-test", "linux-test-online", "test-drag", "test-dock",
                    "portable-build", "portable-test", "portable-export"):
@@ -132,7 +132,7 @@ def main():
     commands.add_parser("setup", help="Install tools in the project cache")
     args = parser.parse_args()
     if args.action in ("test-capabilities", "build", "orbit-build", "release", "orbit-release",
-                       "test-mcp", "test-services", "test-objects", "linux-build", "portable-build", "portable-test", "portable-export", "test-files", "test-folders", "test-home", "run-folders", "files-init", "test-downloads", "test-apps"):
+                       "test-arrange", "test-grid", "test-media", "test-mcp", "test-services", "test-objects", "linux-build", "portable-build", "portable-test", "portable-export", "test-files", "test-folders", "test-home", "run-folders", "files-init", "test-downloads", "test-apps"):
         check = subprocess.call([sys.executable, "-B", "-X", "utf8", "tools/check-capabilities.py", "--check"])
         if check:
             return check
@@ -160,6 +160,11 @@ def main():
             print("Offline demo, temporary disk. F1/F2 show/hide Orbit, F3 reopens a closed card.",
                   flush=True)
             return subprocess.call(launch, env=vm.guest_environment(launch))
+    if args.action in ("test-grid", "test-media", "test-arrange"):
+        # Throwaway WA disks and the test-only HTTPS provider.
+        suite = {"test-grid":"grid_test", "test-media":"media_test", "test-arrange":"arrange_test"}[args.action]
+        return subprocess.call([sys.executable, "-B", "-X", "utf8",
+                                "tools/cross/" + suite + ".py", args.arch])
     if args.action in ("test-mcp", "test-objects", "test-services"):
         if args.action == "test-objects":
             cases = [("personal_test.py", []), ("legacy_objects_test.py", [])]
@@ -169,6 +174,7 @@ def main():
                      ("service_cards_test.py", ["--mode", args.mode, "--reboot"]),
                      ("service_ports_test.py", ["--mode", args.mode, "--reboot"]),
                      ("keypad_test.py", ["--mode", args.mode, "--reboot"]),
+                     ("drawing_test.py", ["--mode", args.mode]),
                      ("settings_test.py", ["--mode", args.mode, "--reboot"])]
         else:
             cases = [("capability_probe.py", []), ("desktop_test.py", [])]

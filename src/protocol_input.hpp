@@ -111,7 +111,12 @@ bool Session::textInput(Input& e,bool& redraw){
     const bool down=e.type==Input::Down;
     const bool up=e.type==Input::Up;
     if(down||up||e.type==Input::Move||e.type==Input::RightDown||e.type==Input::Wheel){
-        auto hit=ui.hit(e.x,e.y).action;
+        const auto target=ui.hit(e.x,e.y);
+        const auto& hit=target.action;
+        // Release reading focus before routing the original press. The
+        // recipient is still the topmost hit of the last written frame.
+        if((down||e.type==Input::RightDown)&&ui.panel==Panel::None&&ui.transcript.open&&
+           !hasCapture()&&target.window!=ui.transcript.key())ui.blurAnswers();
         if(!selecting.empty()){
             ui.mx=e.x;ui.my=e.y;
             if(auto field=localEditor();field&&selecting==inputFocus())
@@ -156,7 +161,7 @@ bool Session::textInput(Input& e,bool& redraw){
             repeatKey=-1;
             // Release the prompt before routing the down event. A single
             // click can now focus an app without losing the prompt draft.
-            if(down&&ui.panel==Panel::None&&ui.typing&&hit!="send"&&hit!="edit"&&hit!="close-chat")
+            if(down&&ui.panel==Panel::None&&ui.typing&&hit!="send"&&hit!="edit"&&hit!="close-chat"&&hit!="silence"&&hit!="detach"&&hit!="pick-file")
                 ui.typing=false;
             if(down&&!hasCapture()&&(hit=="edit"||hit=="lib-edit"||hit=="dl/edit")){
                 ui.focus.clear();
@@ -199,7 +204,7 @@ bool Session::textInput(Input& e,bool& redraw){
         if(!repeat)ui.ime.cycle();
         keys.take(code);return true;
     }
-    if((mods&6)==4&&code==KEY_TAB&&ui.panel==Panel::None&&!ui.reading&&
+    if((mods&6)==4&&code==KEY_TAB&&ui.panel==Panel::None&&
        !ui.typing&&!ui.dock.showing()&&!ui.dock.keys){
         ui.ime.reset();
         if(!repeat)cycleWindow(mods&1);
@@ -209,7 +214,7 @@ bool Session::textInput(Input& e,bool& redraw){
     bool terminal=false;
 #ifdef AIOS_ORBIT
     terminal=linuxApps.terminalFocused()&&!owner.empty()&&owner==linuxApps.inputFocus();
-    if(mods==6&&code==KEY_T&&ui.panel==Panel::None&&!ui.typing&&!ui.reading&&
+    if(mods==6&&code==KEY_T&&ui.panel==Panel::None&&!ui.typing&&
        ui.windows.status[unsigned(canvas::wm::App::Terminal)]!=canvas::wm::Status::Absent){
         keys.take(code);
         if(!repeat){ui.ime.reset();dockAction("keyboard/terminal",canvas::wm::App::Terminal);}
@@ -226,8 +231,7 @@ bool Session::textInput(Input& e,bool& redraw){
             if(!paste)transfer({cut?TextEvent::Cut:TextEvent::Copy,0,0,board.request()});
             else if(!board.deferPaste(owner)&&!board.text.empty())transfer({TextEvent::Paste,0,0,0,0,board.text});
         }else if(!repeat&&copy&&ui.reading&&ui.panel==Panel::None){
-            if(board.deliver(board.request(),ui.answer))s.notice="已复制回答";
-            else s.notice="未复制，请检查内容长度";
+            copyAnswer(ui.transcript.selected(ui.answer));
         }
         return true;
     }

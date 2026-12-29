@@ -2,7 +2,7 @@
 
 **v0.0.7 开发版，基础镜像与 Orbit 共用。** 备忘录、清单项、计时器和计数器由来宾的 `aios-core` 管理。没有模型、WebKit 或任何打开的卡片时，也能创建记录、修改计时状态并在重启后找回。Orbit 镜像额外提供[可编辑的 WebView](html-cards.md)。删除本机记录始终需要在系统界面单独确认。见[无界面与有界面两条路径的实测](learning/46-personal-core.md)。
 
-本文以最早接入的四种字段说明生命周期。现在同一对象库已接入 12 种字段。日程与重复规则、提醒、闹钟、秒表、通讯录、手记、文稿和计算器的动作及 UI 端口见[本机服务](local-services.md)。`F4` 查看通知，`F5` 在本机查找、查看、重开或申请删除对象。
+本文以最早接入的四种字段说明生命周期。现在同一对象库已接入 13 种字段，包括[可擦写白板](capabilities.md#可擦写白板)。日程与重复规则、提醒、闹钟、秒表、通讯录、手记、文稿和计算器的动作及 UI 端口见[本机服务](local-services.md)。`F4` 查看通知，`F5` 在本机查找、查看、重开或申请删除对象。
 
 ## 在 Windows 上试用
 
@@ -162,7 +162,17 @@ Core 在创建事务内生成对象键。模型只得到短期引用。视图修
 
 在 Windows 依次运行 `.\AIOS.cmd build all` 和 `.\AIOS.cmd orbit-build all`。用 `.\AIOS.cmd test-objects all` 在两种架构的临时机验证基础版、旧存档和 WA/WB 的界面操作。只需本机 x86-64 和 WA 时使用 `.\AIOS.cmd test-objects x86_64 --mode WA`。都无需真实密钥。
 
-[构建脚本](../tools/sqlite_source.py)固定 [SQLite 官方 amalgamation](https://www.sqlite.org/download.html) 3.55.0 并校验 SHA3-256。依照 [SQLite 编译说明](https://www.sqlite.org/howtocompile.html)把 `sqlite3.c` 静态链接到基础和 Orbit 的来宾 Core。Windows 使用 [Zig](../tools/cross/sqlite_guest.py)，Lima 基础版使用 [Buildroot 包](../package/aios-core/aios-core.mk)，Orbit 使用 [Build.mk](../orbit/Build.mk)。数据库表由 `PRAGMA user_version` 管理，v2 在同一事务内按旧库的插入顺序补齐 `ordinal`，按对象建立唯一索引。使用外键、严格类型和[事务](https://www.sqlite.org/lang_transaction.html)。 [v3](../src/service_schema.hpp) 追加类型表和通知队列，按原截止时间导入运行中的计时器。
+[构建脚本](../tools/sqlite_source.py)固定 [SQLite 官方 amalgamation](https://www.sqlite.org/download.html) 3.55.0 并校验 SHA3-256。依照 [SQLite 编译说明](https://www.sqlite.org/howtocompile.html)把 `sqlite3.c` 静态链接到基础和 Orbit 的来宾 Core。Windows 使用 [Zig](../tools/cross/sqlite_guest.py)，Lima 基础版使用 [Buildroot 包](../package/aios-core/aios-core.mk)，Orbit 使用 [Build.mk](../orbit/Build.mk)。数据库表由 `PRAGMA user_version` 管理，v2 在同一事务内按旧库的插入顺序补齐 `ordinal`，按对象建立唯一索引。使用外键、严格类型和[事务](https://www.sqlite.org/lang_transaction.html)。 [v3](../src/service_schema.hpp) 追加类型表和通知队列，按原截止时间导入运行中的计时器。v4 调整旧视图的外框高度。v5 增加画板及其笔迹表，事务内刷新字段索引视图。已升级数据盘请使用支持 v5 的镜像，旧版只识别 v4 及以下。
+
+### 手绘白板的所有权与恢复
+
+`drawing` 只能以空字符串创建。模型布置纸张和工具栏，可引用已授权对象重新设计界面。`drawing.surface` 是受控的画板编辑器。它将鼠标位置换算成纸面坐标，先在卡片内显示连续笔迹，松手后才提交一条 `drawing.stroke`。撤销、重做、清空都通过本机手势提交。一次动作对应一次对象修订。处于历史位置时重新落笔，只替换该画板之后的重做分支。
+
+`drawings` 保存当前游标、末尾和分支序号。`drawing_steps` 保存每笔路径、工具、线宽和纸面范围。橡皮按走过的区域去掉墨迹，背景由卡片 CSS 单独绘制。清空记录一个新的可见起点，撤销可回到清空前。卡片缩放时用同一比例映射两个方向，不改写坐标。
+
+常规对象读取只返回画板的游标和范围。重开时由当前版本的受信视图按需分页读取已提交笔迹。撤销隐藏的内容和重做分支均不可由页面读取。模型只收到字段 ID 和可用手势。桌面恢复保存对象引用，业务内容只在来宾本机数据库内。`F3` 重开最近关闭的视图，`F5` 在资料库的「画板」分类里找到画作。
+
+排查落笔问题时，先看 `canvas_web_inspect` 的源码是否有绑定的画布和对应按钮。再看[输入路由](../orbit/cards-host.hpp)是否把纸内按下交给编辑器，越过卡片边缘释放时是否结束笔画。[WidgetSDK](../orbit/widget-drawing.hpp)在同一张 Canvas 2D 画布上做增量预览，松手后只重画受影响区域。它请求适合 CPU 的缓冲，避免 ARM64 软件仿真下跨画布复制引发首笔卡顿。若笔迹在松手后消失，核对[提交与回执](../orbit/card_services.cpp)及[画板事务](../src/service_drawing.hpp)的修订。`Esc` 取消不会增加修订，完成的一笔应恰好增加一次。
 
 第一串口可执行 `ai canvas cards` 查看视图修订、对象修订、计时余量和确认状态。`ai canvas cards list` 只供本机调试，`ai canvas cards open KEY` 打开，`ai canvas cards delete KEY` 仍需系统确认。`ai canvas cards revoke` 撤销端口与投影，`ai canvas cards enable` 重新读取。不要把稳定键、数据库文件、手输正文或运行时凭据写入测试记录。
 

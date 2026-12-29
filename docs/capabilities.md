@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | 哪些操作跨进程进入 Core | [Core 注册表](#core-注册表) | 21 个 IPC 入口，部分只在相应构建中存在 |
 | 哪里可以操作文件 | [本机文件服务](#本机文件服务) | 24 个本机操作，其中变更计划支持 11 种动作 |
-| 模型能申请什么 | [模型工具](#模型工具) | 8 个进程内 MCP 提供方，合计 25 个函数 |
-| 日历、计算器等能做什么 | [本机系统应用](#本机系统应用) | 12 类持久字段，29 个字段与通知动作，另有 4 个对象管理动作 |
+| 模型能申请什么 | [模型工具](#模型工具) | 8 个进程内 MCP 提供方，合计 27 个函数 |
+| 日历、计算器等能做什么 | [本机系统应用](#本机系统应用) | 13 类持久字段，29 个可授权的字段与通知动作、4 个仅本机画板动作和 4 个对象管理动作 |
 | 点一下会改动什么 | [设置](#设置)、[交互卡片](#交互卡片) | 3 个用户开关、2 个状态项，另有本机专用的密钥输入面板。卡片的字段、事件和键值单独绑定 |
 | AI 能画到多细 | [画布和浏览器](#画布和浏览器) | 分清原生场景、WebView 表达、App 布局和浏览业务 |
 | 程序坞怎样启动桌面软件 | [程序坞和原生 Linux 窗口](#程序坞和原生-linux-窗口) | `linux_app` 打开或关闭微信、GTK 示例、终端和已安装应用。`dock_card` 编排真实入口。[终端外观](#文件打开安装和终端)可单独调整 |
@@ -37,7 +37,7 @@
 | `system.objects` | guest_runtime | 结构化业务、视图持久化、日程、通知、设备和计算，见下表 |
 | `system.settings` | guest_runtime | `get` 读偏好与当前设备状态，`set` 按所有者和预期修订改一个开关。受信 UI 提交。独立的 `downloads_get` 和 `downloads_set` 管理 Orbit 保存位置询问偏好 |
 | `system.files` | guest_runtime | 基础版和 Orbit 共用的[本机文件服务](#本机文件服务)。仅当前受信运行时可向独立文件进程请求目录、版本、读写流、变更和回收。需要已配对的专用文件卷 |
-| `system.desktop` | guest_runtime | 基础版和 Orbit 版。按 UID 读写本机内容卡片快照和程序坞偏好。仅受信 Canvas 运行时调用，不对模型、Shell 或 WebView 开放 |
+| `system.desktop` | guest_runtime | 基础版和 Orbit 版。按 UID 读写本机内容卡片快照、程序坞和回答卡偏好。仅受信 Canvas 运行时调用，不对模型、Shell 或 WebView 开放 |
 | `widget.progress` | guest_runtime | Web 卡片构建。`bind`、`list`、`load`、`save`、`revoke` 管理旧版进度绑定和存取 |
 | `web.access` | guest_runtime | Orbit 构建。`discover`、`bind`、`relayout`、`reserve`、`revoke` 管理浏览权限。`open`、`navigate`、`back`、`forward`、`reload`、`stop` 依会话和动作授权执行 |
 
@@ -49,12 +49,13 @@
 | --- | --- | --- |
 | `native` | 每片最多 40 KiB，整份最多 4 MiB | 原生 Canvas 的声明和局部交互状态 |
 | `web` | 每片最多 40 KiB，整份最多 4 MiB | WebView 的纯展示定义、层次、位置和已有对象的本机引用。业务值重新从 `system.objects` 读取 |
+| `answer` | 偏移 0，最多 512 字节 | [回答卡](#回答卡)的 `answer_preferences` 表。版本 1 的 `items` 仅一项，整数 VU `x,y,w,h` 和布尔值 `auto`。仅受信 Canvas 读写。拒绝附加字段，不保存会话内容和打开状态 |
 | `dock` | 偏移 0，最多 512 字节 | 程序坞的 `dock_preferences` 表。版本 1 的 `items` 恰好一项，`pins` 是有序、不重复的已知入口 ID，`auto` 指示离开后是否收起。拒绝未知 ID、额外字段和程序路径。偏好不启动应用 |
 | `folders` | 偏移 0，最多 32 KiB 与 8 张卡片 | [文件夹卡片](#文件夹卡片)的 `folder_views` 和 `folder_queries` 按用户一起提交。用卷根、目录和锚点重新查 `system.files`。不保存目录结果或未提交输入 |
 
 ### system.objects 的所有子操作
 
-[PersonalStore](../src/personal_store.cpp)从客户端取所有者，检查对象、修订、动作、字段和大小。下表 27 项是本地 IPC 请求中的 `op`，模型没有通用 IPC 透传工具。
+[PersonalStore](../src/personal_store.cpp)从客户端取所有者，检查对象、修订、动作、字段和大小。下表 28 项是本地 IPC 请求中的 `op`，模型没有通用 IPC 透传工具。
 
 | 范围 | 子操作 | 数据与结果 |
 | --- | --- | --- |
@@ -62,6 +63,7 @@
 | 日程 | `agenda`、`notifications`、`inbox` | 查询投影、通知统计、本地到期列表和日历面板。最后一项可包含仅在本机展示的标签 |
 | 索引 | `list`、`search`、`resume`、`recent` | 列出对象、在本机搜正文、枚举应恢复的视图、找最近收起的视图 |
 | 单个对象 | `read`、`summary`、`inspect`、`load` | 本地状态、带标题的摘要、受限视图投影、附定义和几何的恢复数据。可外发字段还需经过上下文过滤 |
+| 手绘回放 | `drawing.page` | 当前绑定画板的已提交笔迹，按修订和起始位置分页。仅供本机编辑器读取 |
 | 业务写入 | `create`、`add`、`action` | 新建对象、追加字段、按白名单修改字段或通知。重复和过期引用受检 |
 | 批量视图 | `begin`、`stage`、`hide`、`finish`、`discard` | 开始批次、暂存视图、暂存隐藏、同一事务提交或丢弃。最多 10 项，同一目标不能重复 |
 | 窗口状态 | `geometry`、`close` | 更新视图位置、尺寸、最大化或关闭状态，保留业务对象 |
@@ -125,6 +127,28 @@
 - **恢复。** `system.desktop` 新增 `folders` 分区，沿用 `read`、`write`，每个用户最多 32 KiB。每项为 `root,dir,anchor,rect,max,min,icons,tree,sort,desc,type,when,size,fav,deep,query`。Core 分表保存已确认的名称和标签条件，目录和锚点按稳定 ID 解析。只恢复本地视图，未提交输入、历史栈、选中项、文件正文、操作句柄和模型授权均不保存。卷不匹配或原位置失效时保留位置，拒绝自动扩大范围。
 - **权限与验收。** 文件夹的白板摘要只有通用标题、角色、几何和窗口状态。没有文件 MCP、正文外发或应用共享。运行 `.\AIOS.cmd test-folders all`，另加 `--orbit` 或 `--linux` 复测对应入口。测试使用临时配对盘和真实来宾界面，详见[文件夹卡片](learning/53-folder-cards.md)。
 
+### 回答卡
+
+- **界面和授权。** 基础白板、Orbit、Linux 兼容入口共用 [L6 原生回答卡](../src/answer_paint.hpp)。点输入球旁的回答预览或打开 **上下文 K → 查看对话**。等待时点预览会在本轮完成后展开，再点一次取消展开。查看、滚动、复制、移动和缩放在本机处理，不调用模型，不新增 MCP 工具。已授权的白板布局摘要用 `floating_controls_vu.answer` 仅提供当前可见矩形，自动放置优先避开它。
+- **交互。** 拖动顶部可移动，右下角可缩放，最小 48 × 34 VU。默认开启自动隐藏，点外部时收起，关闭开关后可与其他窗口并用。× 或 Esc 收起。滚轮、拖动、方向键、Page Up / Down、Home / End 可回看，点每条回答旁的复制只写入来宾剪贴板。继续提问回到输入球，提交前不会发出请求。
+- **生命周期。** [本机记录](../src/answer_card.hpp)展示本次会话提交的问题、最终答复和公开操作回执，按 16 MiB 本地预算整轮淘汰。云端可重发的普通问答另行筛选。清空对话、撤销共享、关闭云端、切换模型或接收方、重启都会移除记录。仅在用户拖放结束或切换自动隐藏时写入 `system.desktop` 的 `answer` 分区，按当前屏幕修正越界位置。
+- **验收。** `AIOS.cmd test-shared all` 检查布局、滚动、写帧、存储白名单。`tools/cross/mcp_test.py all --mode WA --case answers` 使用临时对象盘、本机测试服务和真实来宾鼠标键盘检查历史与重启。
+
+## 会话上下文与容量
+
+白板输入球和串口 `ask` 共用 [ContextEngine](../src/context_engine.hpp)。普通对话在当前工作区、模型和接收方的内存中保存，取消了 3 轮和 30 分钟的淘汰规则。追问时从最近一轮向前取能容纳的完整问答。每次都先保留本次问题、当前白板、工具定义和本轮调用链。具体规则见[会话历史](context-engine.md#会话历史)。
+
+| 入口 | 当前容量与范围 |
+| --- | --- |
+| 输入球、串口 | 输入球 16 KiB。串口受 Linux 行规程约束，`ask ` 后最多 4090 个 UTF-8 字节。两者均需用户主动提交 |
+| 模型请求 | [推理后端](../src/inference.cpp)按完整 JSON 计量，单个请求和内存中已编码的问答分别限 16 MiB。模型的上下文窗口另计。回答最多 256 KiB，可滚动阅读。每个请求默认 180 秒，整题 600 秒，可随时取消 |
+| 上下文投影 | 白板单独 32 KiB，其他任务摘要 4 KiB。最多 64 个活动任务记录，每任务最近 64 个事件和可复用问题按 30 分钟过期。一次共享衍生的回答、工具参数、回执和内部推理不进入普通历史 |
+| 工具传输 | 每个参数对象 64 KiB，同一次响应的参数合计 128 KiB。每批仍最多 8 个调用。具体业务字段、单次授权和确认条件独立检查 |
+| 本机操作 | 顶栏 **上下文 K → 清空对话** 或 `ai forget` 清空会话并保留云端连接。`ai context revoke` 同时停发白板、停用画布工具。关闭云端、变更模型或凭据、重启也会清除会话。不会删除已保存的卡片和业务数据 |
+| 本机核对 | `ai status` 的 `turns` 是按模型上下文规则保留的问答对数，`history_sent` 是最后一次请求携带的对数。`prompt_bytes` 含系统消息和工具，`prompt_tokens` 来自服务端计数，0 表示未提供。`history_retries` 记录本题因请求过大而缩短历史后重试的次数 |
+
+在 Windows 用 `AIOS.cmd test-shared all` 和 `AIOS.cmd test-mcp all` 复测。只验证长会话可运行 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/mcp_test.py all --mode WA --case dialogue`。将命令末尾的 `dialogue` 改成 `capacity`，可额外验证接近 16 MiB 的实际请求和整轮淘汰。此项会在两台临时机各提交 34 轮合成文本，只向本机模拟服务发送数据。
+
 ## 模型工具
 
 [进程内 MCP 目录](../src/conversation_mcp.cpp)在每轮按构建、当前帧、目标、权限和执行阶段组装。模型收到的是当轮的函数名、说明和 JSON Schema。调用按工具回执继续，修复时可收窄到原范围。`capability.list`、MCP 工具列表和卡片可点击事件是三个不同的检查点。
@@ -136,7 +160,8 @@
 | `app.terminal` | `terminal_style` | 仅在来宾终端服务就绪、当前白板完整且有上下文授权时提供。单独调用，至少给一个字段。`theme` 从 `midnight`、`paper`、`forest`、`solar` 中选，`font_size` 为 10 至 28 的整数磅值，`cursor` 从 `block`、`beam`、`underline` 中选。省略项沿用原值。终端宿主确认本次开机外观后回执，适用于已开窗口及下次打开。不能启动、注入输入、指定路径、读输出或安装应用 |
 | `system.runtime` | `system_time` | 当前日本标准时间，不创建时钟 |
 | `system.runtime` | `system_status` | 获准时读取一次 Core 存储可用性 |
-| `system.runtime` | `aios_retrieve` | 检索当前获准的本地能力说明，按查询提供相关片段 |
+| `system.runtime` | `web_search` | 仅云端开启、使用 deepseek-flash、上下文未撤权且用户允许联网搜索时提供。`query` 必填，只接受公开检索词，最多 512 UTF-8 字节，每题最多 4 个不同检索词，每次最多 5 条结果。无写权限。先搜索后修改，模型按来源序号引用，回答卡显示服务实际返回的标题与链接。搜索失败只回传状态，不生成模拟结果 |
+| `system.runtime` | `aios_retrieve` | 必填 `query`，1 至 512 个 UTF-8 字节，每题最多 4 次不同检索。仅检索获准的本地能力说明、公开窗口结构和已共享的任务记录，每次最多 10 条、结果集共 8 KiB。撤权后不可用 |
 | `system.local` | `system_clock` | 指定 `zone`、可选 `at`、夏令时歧义选择及至多 32 个 `zones`，返回当地日期、时间和月历信息 |
 | `system.local` | `system_agenda` | `calendar` 查 1 至 42 天的安排，`busy` 合并事件占用，`due` 查到期，`month` 查逐日数量。支持时区、分页和有效的近期日期引用 |
 | `system.local` | `system_calculate` | 一次性计算 `expression`，换算同时给 `from`、`to`。不建立可编辑的计算器对象 |
@@ -150,6 +175,7 @@
 | `system.canvas` | `canvas_apply` | 检查后按核准范围提交原生场景事务，验证实际帧和命中 |
 | `system.canvas` | `canvas_dismiss` | 按本帧可关闭的 `targets` 选择性或批量移除视图，保留数据。应用外框另有动作 |
 | `system.canvas` | `canvas_window` | 使用应用外框或启动器的当帧引用与已开放动作。关闭 Orbit 直接结束临时会话 |
+| `system.canvas` | `canvas_arrange` | [按需整理白板与撤销](#按需整理白板与撤销)。可选 `action`、`style`、`focus`、`side`、`share`、`resize`。仅操作显示中的窗口外框 |
 | `system.canvas` | `canvas_layout` | 组合应用表面、内部控件和绑定。重排不重复导航 |
 | `system.canvas` | `canvas_web_inspect` | WebView 可用时检查卡片定义、可编辑范围和布局，手输值不随之导出 |
 | `system.canvas` | `canvas_web_apply` | WebView 可用时批量创建、改定义、重排或关闭卡片。权限、绑定、可见性、实际帧均要通过 |
@@ -157,7 +183,7 @@
 | `app.orbit` | `orbit_controls` | 查 A 的可绑定端口、B 的预绑定组件及可用布局资料，以模式和当轮描述为准 |
 | `app.orbit` | `orbit_open` | WA/WB 公开浏览模式获准后打开本轮目标。改布局不产生打开授权 |
 
-[完整的 25 份函数说明和 JSON Schema](capabilities.tools.json)由[双架构来宾实测](../tools/cross/capability_probe.py)导出。文件按函数名排序，可按 `function.name` 查找。测试用临时盘、模拟模型、空白 Orbit、合成 WebView、真实终端和离线微信，合并不同阶段的函数描述，把临时窗口引用替换为 `<browser>` 和 `<web_card>`。另在不挂载 Linux 运行环境的来宾核对 23 个工具，确认不提供 `linux_app` 和 `terminal_style`。它是开发时的参考文件，运行时仍按当轮上下文重新签发可用的引用与约束。
+[完整的 27 份函数说明和 JSON Schema](capabilities.tools.json)由[双架构来宾实测](../tools/cross/capability_probe.py)导出。文件按函数名排序，可按 `function.name` 查找。测试用临时盘、模拟模型、空白 Orbit、合成 WebView、真实终端和离线微信，合并不同阶段的函数描述，把临时窗口引用替换为 `<browser>` 和 `<web_card>`。另在不挂载 Linux 运行环境的来宾核对 24 个工具，确认不提供 `linux_app` 和 `terminal_style`。它是开发时的参考文件，运行时仍按当轮上下文重新签发可用的引用与约束。
 
 | 什么情况下查看 | 观察到的差异 |
 | --- | --- |
@@ -187,7 +213,10 @@
 | 日记 | `journal` | `journal.set`、`journal.append` | 按日期记录，替换或追加正文 |
 | 文稿 | `document` | `document.set`、`document.append` | 本机纯文稿正文，不提供任意文件访问 |
 | 计算器 | `calculator` | `calculator.set`、`calculator.press` | 替换表达式或按一个键。Core 计算结果、错误和按等号后的输入状态 |
+| 手绘白板 | `drawing` | `drawing.stroke`、`drawing.undo`、`drawing.redo`、`drawing.clear` | 仅本机画板编辑器可写。Core 保存矢量笔迹、局部擦除、可撤销的清空和历史游标 |
 | 到期通知 | 由事件、提醒、闹钟等生成 | `notice.dismiss`、`notice.snooze` | 按原 `fire_ms` 处置一次通知，保留重复规则 |
+
+当 WA/WB 已授权新记录随 `canvas_web_apply` 一起创建，模型需在每个 `create` 中单列非空 `data` 数组。每行仅含 `id`、`kind`、`value`，仅清单 `check` 可加布尔 `checked`。首次提交被拒且没有写入时，Core 依照 `op_index`、`field_index` 指明可修正的行。多张新视图缺少数据时，`data_required` 会列出各自的 `op_index` 和已验证的 `binding_ids`（类型、字段 ID）。修正可以补齐这些声明、修复单条记录缺少的数组外层或去掉出错行的多余键。其他记录、合法值、顺序和目标继续锁定。普通展示卡不能借机新增写入。验证用 `.\AIOS.cmd test-grid all` 和 `.\AIOS.cmd test-cards all`。
 
 `system_object_apply` 的另外四个管理动作是 `create` 新建、`add` 增加字段、`request_delete` 请求删除、`open` 重新打开已有视图。最后一项需要有可用视图宿主。要为已有记录新建不同外观，可用 `canvas_web_apply` 绑定当前 `object_ref`。关掉卡片、删除对象、删除预制件是独立操作。
 
@@ -207,6 +236,7 @@
 | `stopwatch` | 是否开始计时的布尔值 | 启停、分圈和复位无值 |
 | `contact` | `name`、`phone`、`email`、`organization`、`address`、`birthday` 的受检组合 | 局部修改。邮箱等用户输入经当轮受控文本引用处理 |
 | `journal` | `date` 和 `body` | 传需要替换或追加的正文，保留日期 |
+| `drawing` | 仅空字符串 `""` | 可创建空画板，也可用已有对象引用恢复视图。模型不能提供手绘路径、改写或清空笔迹 |
 | `calculator` | 字符串，空串或最多 256 字节的表达式 | `calculator.set` 给表达式，`calculator.press` 给单个规范键字符串。如 `"7"`，不能交付任意脚本 |
 | 通知 | 服务按发生时刻产生 | 处置通知传对应的 `fire_ms`，稍后提醒为 9 分钟，保留提醒本身的完成状态 |
 
@@ -226,6 +256,8 @@
 | `dark_mode` | 深色模式开关 | 白板、系统浮层、适配的原生控件和使用主题变量的卡片。固定配色、网页与媒体保留原色 |
 | `show_grid` | 显示网格点开关 | 只改变网格点显示，保持原有 VU 坐标和拖拽吸附 |
 | `reduce_motion` | 减弱动态效果开关 | 减少系统的白板出现与消失过渡，保留内容刷新和计时 |
+| `web_search` | 允许联网搜索，默认开 | 只有用户能切换。关闭后不再向模型提供搜索工具，也不从 Orbit 获取网页 |
+| `read_aloud` | 自动朗读回答，默认开 | 用户可随时停止当次朗读。仅将最终模型回答交给虚拟机内的 Ekho 或 eSpeak NG，不朗读思考、工具参数和来源网址 |
 | `wifi` | 无线设备是否存在，只读 | 探测来宾无线网卡。未检测到时显示“未检测到无线网卡”，不模拟开关或可用网络 |
 | `network` | 网络连接，只读 | 以来宾接口、链路和可用地址判断，不能据此断言外网或具体服务可达 |
 
@@ -272,7 +304,27 @@
 
 这是绑定片段，创建对象还要提供 `data` 或授权的对象引用。模型无需逐键参与。按键、别名、可换算单位和可用标签详见索引。[计算与按键实现](../src/calculator.hpp)与[来宾验证](learning/48-settings-keypad.md)可用于排查。
 
+### 可擦写白板
+
+启用了 `AIOS_WEB_CARDS` 和本机对象服务的开发镜像支持独立画板，WA、WB 均可。新建时由 `canvas_web_apply` 交付 `resizable=true`、`data=[{"id":"pad","kind":"drawing","value":""}]` 和 HTML。改样式保留字段，重新挂载用 `object_ref`。模型可布置纸面、网格、工具和配色。只有受信 WidgetSDK 处理实际手势，脚本、远程资源、内联事件和模型提供的绘图命令均不可注入。
+
+```html
+<button data-action="drawing.pen" data-target="pad">画笔</button>
+<button data-action="drawing.eraser" data-target="pad">橡皮</button>
+<button data-action="drawing.undo" data-target="pad">撤销</button>
+<button data-action="drawing.redo" data-target="pad">重做</button>
+<canvas id="pad" data-bind="drawing.surface"></canvas>
+```
+
+- `canvas` 为空，`id` 或 `data-target` 对应唯一字段，每卡最多四个绘图区。纸面尺寸由 CSS 决定。`drawing.color` 取 `data-value="#2155d9"` 并切换到笔，`drawing.width` 取 `1..64` CSS 像素，改变当前工具的宽度。空的颜色按钮按实际笔色显示，配合 `aria-label` 标注。工具选择只存在本次视图。选中按钮由编辑器设置 `aria-pressed=true`。
+- 画纸聚焦且绑定对应按钮后，英文输入下按 `E` 选橡皮，`P` 选画笔，`Ctrl+Z` 撤销，`Ctrl+Y` 或 `Ctrl+Shift+Z` 重做。按 `Esc` 中止正在画的一笔。`F3` 重开最近关闭的卡片，`F5` 在本机资料库的「画板」分类找回已保存的画作。
+- 按下至松开是一笔。`drawing.stroke` 只由已授权的绘图区提交，`value` 包含 `tool` 取 `pen` 或 `eraser`、`color` 取六位十六进制颜色、整数 `width`、逻辑页大小 `w,h` 和成对整数坐标 `xy`。每笔最多 2048 个采样点，长笔画自动简化。擦除只去掉经过的笔迹，保留纸张。`drawing.undo`、`drawing.redo`、`drawing.clear` 不带值。清空可撤销，撤销后落笔将替换重做分支。
+- `system.objects` 在同一事务核对所有者、对象、字段和修订。`drawing.page` 接受 `key,field,rev,from`，从已显示范围取后续最多 128 笔、32 KiB。每个清空区间最多 8192 笔或 4 MiB。普通摘要只有字段标识，白板上下文、模型工具、视图源码、桌面快照与日志均不传笔迹。关闭视图保留画作，删除对象须本人确认。
+- 用 `.\AIOS.cmd test-services all` 在[临时来宾](../tools/cross/drawing_test.py)里画线、局部擦除、撤销重做、改布局、关窗和重启，核对真实像素和对象修订。另用 `.\.cache\win\python\python.exe -B -X utf8 tools/cross/drawing_test.py all --desktop` 检查 2560×1440、宿主指针、两张画板的独立性、落笔后立即关窗和最大化恢复。存储和权限测试见[服务](../tools/test-services.hpp)与[卡片绑定](../tools/test-web-card.cpp)。
+
 ## 画布和浏览器
+
+**卡片边界**由 L6 统一换算。每个分辨率使用整数像素的正方形 VU，整屏只容纳完整的 3 × 3 VU 网格，余数对称留白。顶栏占两行网格，背景铺到屏幕两边。网点可隐藏，吸附始终生效。原生 Canvas 和 WebView 根卡片的 x、y、w、h 都为 3 的倍数。尺寸向上取整，坐标取最近格点，靠屏幕边缘时向内收回。先验证输入范围，再按真实外框检查相邻卡片、占地和可用空间。卡内文字、图元、笔迹、网页和控件仍保留细粒度坐标。拖动、调整大小、最大化、换屏恢复和系统视图共用 [网格](../src/workspace.hpp)，无需新授权或额外业务写入。模型通过 canvas_discover 的 frame_grid_vu 和白板摘要的 grid_vu 获知约束，以最终回执为准。
 
 | 层 | 最小可组合单位 | 谁负责什么 |
 | --- | --- | --- |
@@ -304,7 +356,7 @@
 - **本地入口。** [底部程序坞](dock.md)在基础版与 Orbit 的白板上可用。单击四格直接打开 Canvas 应用卡片，拖动卡片顶部可移动，F7 展开快捷栏，方向键选项，Enter 激活，右键或 Shift+F10 管理固定顺序，Esc 返回。Orbit 的 `orbit` 项由内置浏览器提供。窗口总览直接列出内容卡片。我的文件、设置、提醒、资料库复用现有服务。
 - **原生窗口控件。** [系统把手](learning/56-launcher.md#原生窗口的顶部)与程序坞共用 L6 窗口管理器。图标和短线可拖动，绿、黄、红依次对应最大化、最小化和正常关闭，悬停显示符号。固定尺寸省略最大化，弹出菜单沿用所属窗口。控件只操作外框，应用内的确认由用户处理。
 - **授权与目标。** 表中的受信入口来自[镜像安装目录](../src/linux_catalog.h)。允许本机选择，或在明确的用户请求下经 `linux_app` 按当前目录和窗口身份启动、恢复或正常关闭。启动参数固定。系统通过内置通道传递应用编号、当前窗口引用、区域和输入。Linux 应用不需要 AIOS SDK。模型目录没有任意启动命令，也没有微信业务、截图、读取输入或代发消息的能力。
-- **可用视图。** `show` 打开或编辑程序坞卡片。`view` 可选 `apps`（默认应用页）和 `windows`（实时窗口总览，仅系统绑定，不接受预制件或自选槽位）。可选 `position` 包含白板绝对整数 VU 的 `x`、`y`。86 × 53 VU 外框须完全位于顶栏下、底部 10 VU 快捷区上方，和鼠标拖动一样吸附格点或边缘。`hide` 收起，`reset` 恢复默认布局和位置。`open` 打开或恢复原生程序，`close` 仅请求关闭目标窗口。
+- **可用视图。** `show` 打开或编辑程序坞卡片。`view` 可选 `apps`（默认应用页）和 `windows`（实时窗口总览，仅系统绑定，不接受预制件或自选槽位）。可选 `position` 包含白板绝对整数 VU 的 `x`、`y`。87 × 54 VU 外框须完全位于顶栏下、底部 12 VU 快捷区上方，和鼠标拖动一样吸附格点或边缘。`hide` 收起，`reset` 恢复默认布局和位置。`open` 打开或恢复原生程序，`close` 仅请求关闭目标窗口。
 - **视图与绑定。** [应用卡片](../src/desktop_tools.hpp)用 `board.dock.keys` 提供当次有效入口。布局来自 `grid`、`compact` 或一组定制槽位。每个槽位指定唯一 `key` 和局部整数 VU 的 `x`、`y`、`w`、`h`，可选 `style`（`tile` 至少 12 × 13，`row` 至少 19 × 7）与 `tone`。1–14 个槽位在 80 × 36 内不得重叠，其他入口自动分页。`tone` 和 `accent` 可取 `blue`、`mint`、`violet`、`amber`、`rose`、`slate`。按钮身份、名称、状态和动作由系统提供。打开卡片或改布局不会启动应用。固定顺序与自动收起仍由用户直接设置并保存。
 - **动作回执。** `linux_app` 按本轮目录与最新稳定帧核验。窗口位置、可见性、应用公开名称与应用标识可进入上下文，原生窗口内部、客户端标题、对话框文字和终端输入不共享。确认新窗口或恢复时检查已写帧和输入区域，关闭时检查原窗口及命中均消失，背景进程另记。状态不确定时不重发。用 `tools/cross/capability_probe.py all` 验证受检目录、错误目标、程序坞布局、真实窗口和撤权。追加 `--standalone` 验证不带 Linux 卷时没有应用清单、`linux_app` 或 `terminal_style`。用 `AIOS.cmd test-apps all --launcher` 验证本机确认安装的 NetSurf、实际点击和 GTK 对话框。追加 `--chrome` 可用事先放在本机缓存、通过版本摘要校验的 Chrome 替代 NetSurf。两种测试都使用断网的 Linux 客户端和独立文件卷。手动操作无需云端模型。
 - **窗口管理。** L6 对已写帧的窗口执行聚焦、拖动、最小化、恢复和请求关闭。有尺寸协商能力的窗口还可缩放和最大化。按窗口代次处理操作，菜单归属其父窗口。关闭须核对该窗口的 `GUI_GONE`、新帧和点击区，连接中断不能确认。`window_closed` 只说明指定窗口已撤下。`app_state` 单列进程状态，含 `starting`、`running`、`background`、`idle`、`exited`、`failed`。应请求撤下末窗并以非零应用码退出时显示 `exited`，不推断程序内业务是否成功。启动失败、信号异常或断线保留 `failed`。输入焦点、像素、标题和账号数据不会写入程序坞配置。
@@ -356,11 +408,40 @@
 
 - **输入源和快捷键**。每次开机从 `English` 开始，Ctrl+Space 或顶栏语言按钮依次切到 `Chinese` 全拼与常用词简拼、`Japanese` 罗马字，再回到英文。候选用 1 到 5、方向键、空格、回车或鼠标选取，PageUp 和 PageDown 翻页，Esc 退回或取消。Ctrl+A 全选，Ctrl+Z 撤销，Ctrl+Shift+Z 或 Ctrl+Y 重做，Shift+方向键扩选。应用内部快捷键按控件支持处理。Alt+Tab 和 Alt+Shift+Tab 在可见窗口间切换，须由宿主把按键传到来宾。
 - **Shift 符号与宿主**。本机键盘按美式主键区映射。左右 Shift 各自保持按下状态，配合数字行或标点键输入符号。拼音和日语模式转换部分全角标点。Windows 的 [QEMU 启动器](../tools/cross/vm.py) 只给该次图形进程加载已校验的 [GTK 键盘模块](../tools/cross/gtk_guest_keyboard.c)，解除虚拟机窗口的 Windows 输入法关联。基础版、Orbit 各模式与 Linux 应用实验版共用。模块不接收按键内容，不修改 Windows 语言设置，不开放模型工具。串口、无窗口测试和 Mac UTM 不加载它。
-- **边界**。剪贴板由当前图形会话在内存中保留一份，UTF-8 纯文本上限 4096 字节。应用选区只经受检的 `Selection` 或 `GUI_SELECTION` 回复一次，不能查询系统剪贴板。无宿主桥接、历史记录或自动上传。输入球有独立的 256 字节提问限制，资料库查询最多 96 字节。手工粘贴到问题并发送、粘贴到网页、写入备忘录分别沿用提问、网页和系统对象的边界。
+- **边界**。剪贴板由当前图形会话在内存中保留一份，UTF-8 纯文本上限 16 KiB。应用选区只经受检的 `Selection` 或 `GUI_SELECTION` 回复一次，不能查询系统剪贴板。无宿主桥接、历史记录或自动上传。输入球最多 16 KiB，资料库查询最多 96 字节。手工粘贴到问题并发送、粘贴到网页、写入备忘录分别沿用提问、网页和系统对象的边界。复制整条回答超出剪贴板容量时保留原剪贴板。
 - **通道**。原生编辑器与输入球直接处理。独立 App Surface 只在已展示的配置中传输文本。每张 WebView 卡片隔离内部选区，失焦后已发起的复制仍按来源、请求号、配置与时限校验。Linux 镜像按活动窗口路由 `GUI_TEXT`、`GUI_COPY`、`GUI_CUT` 和 `GUI_PASTE`。低权限合成器优先用 Wayland text-input-v3 提交选词。显式粘贴与未启用该接口时的选词都通过一次短期文本数据源传递，失焦即撤回。程序坞固定、应用启动、网络与登录权限不变。
-- **Linux 排队与失焦**。切回白板即停止接收旧窗口的新键盘事件，撤回粘贴数据源。已经提交的按键和选词在原窗口按顺序处理，窗口销毁即丢弃。仅在选区请求被先前编辑阻塞时，[合成器](../linuxgui/input.h) 可向 [LinuxHost](../src/linux_host.cpp) 发一条内部 `GUI_COPY_WAIT`。参数为窗口 `id`、当前复制或剪切请求号 `value`、队列剩余等待毫秒数 `code`（1 到 4000）。仅匹配原来源且尚未过期的请求能延长一次。没有正文、没有新增剪贴板读取权。应用收到快捷键后仍须在 1.5 秒内回传。
+- **Linux 排队与失焦**。[Wayland 合成器](../linuxgui/input.h)分段写入纯文本，管道可写时仅为原窗口续传。切回白板或 1.6 秒到期就撤回临时粘贴数据源，停止续传。切回白板也会停止接收旧窗口的新键盘事件。已经提交的按键和选词在原窗口按顺序处理，窗口销毁即丢弃。仅在选区请求被先前编辑阻塞时，[合成器](../linuxgui/input.h) 可向 [LinuxHost](../src/linux_host.cpp) 发一条内部 `GUI_COPY_WAIT`。参数为窗口 `id`、当前复制或剪切请求号 `value`、队列剩余等待毫秒数 `code`（1 到 4000）。仅匹配原来源且尚未过期的请求能延长一次。没有正文、没有新增剪贴板读取权。应用收到快捷键后仍须在 1.5 秒内回传。
 - **WebView 回执**。离线卡片的受信页面在收到物理 `keydown` 后给本卡片的 [WPE 进程](../orbit/cards-runtime.cpp) 发出无参数 `key-ready`。它只用于在同一焦点内保持按键、输入法上屏和剪贴板命令的顺序，不授予业务权限。等待中的输入最多暂存 128 个事件，处理有进展时重新计时，焦点失效后不重放。多行编辑框的滚动条由[卡片基础样式](../orbit/widget-markup.hpp)绘制，页面内容和已保存对象的所有权不变。离线卡片运行时在输入法提交、剪切或粘贴之后调用镜像内置的 [`WidgetSDK.edited()`](../orbit/widget-sdk.hpp)。它没有业务参数，只在当前绑定有效时通知 `input_done`，携带当前版本和 `device=keyboard`。这条回执只表示编辑命令处理完毕，空操作也会返回，不能代替 Core 写入成功的确认。生成的卡片没有调用脚本的权限。
 - **验证**。在 Windows 构建基础版、Orbit 版后执行 `AIOS.cmd test-input all`。测试会在本机模拟服务核对混合文字、显式提交次数和回答复制。另在来宾内核对 Memo 的 21 个 Shift 符号、中日标点的顺序和 Core 修订次数。按[输入诊断](learning/52-input.md#在-windows-检查-shift)核对实体键盘。[GTK 窗口检查](../tools/cross/test_gtk_keyboard.py)单独验证输入法的隔离范围。已构建 Linux 版可加 `--linux` 检查 GTK 与微信离线代理设置的输入框，不登录或保存代理。另有 `AIOS.cmd test-shared all` 和 `AIOS.cmd test-cards all`，分别核对离线转换、原生编辑与窗口传输。Mac 主机用 `make test-input` 验证词典和编辑逻辑，UTM 图形交互另验。
+
+## 语音与所选附件
+
+以下是 [IInferenceBackend::service](../src/inference.hpp) 的四个内部操作，统一经过当前配置的 HTTPS 端点和凭据。只在开启云端、使用 `deepseek-flash` 的自适应会话中可用。支持兼容端点时，请先确认它接受这些 API。网页、WebView、Linux App 和外部 MCP 都拿不到设备、附件或凭据。只有搜索额外注册为模型工具。
+
+| 操作 | 触发、参数与返回 | 边界 |
+| --- | --- | --- |
+| `Search` | L5 调用 `web_search(query)`。Core 按当前设置和授权核验，通过 `POST /v1/tools/search` 取得标题、URL 和摘要，按调用 ID 回传 `role=tool` | 先完成查询再写入。禁止重复查询，回答卡按 URL 去重并单列本轮搜索来源。点击来源行只将完整链接复制到来宾内部剪贴板，不自动打开网页。显示为来源不代表已经核实页面内容 |
+| `Transcribe` | 用户在空闲态长按输入球 480 ms，L6 停止朗读并开始监听，松开后仍可继续说。检测到结束后一次性向 `POST /v1/tools/asr` 发送 16 kHz 单声道 WAV，识别后的文本按普通问题自动提交 | 最长录音约 110 秒，约 1 秒安静自动停，约 8 秒未检测到声音则放弃。点按或 Esc 可取消，不自动重发。只有文字进入会话，音频不写入对象盘 |
+| `Prepare` | 点输入框左侧的 + 打开“我的文件”，或直接选择文件后点“问 AI”。此时只记录选择。用户输入问题并发送后，文件服务在读取前后检查文件和内容修订。单题限一份 | 图片 ≤ 16 MiB，验证文件签名后内联 `image_url`。其他文档 ≤ 32 MiB，以通用文件名上传 `POST /files`，凭本次返回的 `file_id` 解析。内容作为不受信资料。附件、文件名、句柄和该题回答不自动进入后续普通对话 |
+| `Erase` | 问题结束或取消时，后端只对本题已上传文档的编号发起 `DELETE /files/{id}`。核对编号及 `deleted=true` | 不删除本地原件，不列出账户其他文件。取消前已完成上传时，短暂等待回执以清理。断网、意外断电或无法取得编号时无法保证云端清理。收不到确认时本机给出提示 |
+
+[格式目录](../src/cloud_media.hpp)由本机选择器和推理后端共用，扩展名忽略大小写。最终可解析性还取决于远端的格式、页数和上下文限制。
+
+- 内联图片支持 `png`、`jpeg`、`jpg`、`webp`、`gif`。
+- 版面解析使用 `rich_layout_recognition`，支持 `pdf`、`doc`、`docx`、`ppt`、`pptx`。
+- 其他文件使用 `user_data`，支持 `txt`、`md`、`csv`、`json`、`xlsx`、`xls`、`epub`、`py`、`cpp`、`c`、`h`、`js`、`ts`、`html`、`css`、`xml`、`log`。不执行代码。
+
+每个成功的模型回答默认在来宾内朗读。普通话使用 [Ekho](https://www.eguidedog.net/ekho.php)，英语、日语使用 [eSpeak NG](https://github.com/espeak-ng/espeak-ng)。只传纯文本，不接受模型指定的命令、SSML 或外部音频。朗读器仅读取本轮最终可见正文，跳过网址和系统附加的来源列表。按“停止朗读”或空闲态 Esc 可停。朗读无模型工具、无远端合成、无音频留存。F6 的 `web_search` 和 `read_aloud` 开关由 Core 的 SQLite 存储，与原设置共用修订检查。
+
+验证用 `AIOS.cmd test-media all` 和 `AIOS.cmd test-grid all`。前者向临时机的虚拟声卡注入合成测试音，检查非零输出样本、静音、取消、工具结果、来源、开关、文件清理和不重放。可用 `tools/cross/media_test.py all --base` 检查不带 Orbit 的基础镜像，或用 `tools/cross/media_test.py all --linux` 在挂载只读 Linux 运行环境、应用断网的 WA 临时机中重复。后者分别检查模型看到的坐标、来宾实际像素、拖动、缩放、最大化和恢复。见[网格与多模态输入](learning/59-grid-and-media.md)。
+
+## 按需整理白板与撤销
+
+- **入口和所有者**　[Living Canvas 管理桌面](learning/60-arrange.md)，L4 通过 `system.canvas` 登记 `canvas_arrange`。日常白板顶栏点「整理」或按 F8 一次均衡排列，点右侧下拉箭头或按 Ctrl+F8 选择样式，Shift+F8 撤销。样式菜单的「自适应大小」每次打开时默认开启，关闭后本次仅移动卡片。离线也能手动使用。新建、关闭、拖动、刷新与开机恢复都不会自动启动整理。
+- **授权**　仅默认直接 MCP 会话在 Canvas 授权有效、当前帧稳定、白板投影完整且无待确认方案时提供。用户明确要求时单独调用。受限会话、存储专用授权、撤销共享、旧分阶段策略和测试探针不开放此项。每个可排窗口获得当前轮的 `arrange_ref`，可伸缩窗口还带 `arrange_min_vu`。不参与整理的窗口省略 `arrange_ref`，其他工具的编辑、移动或关闭权限仍按各自授权判断。`board.arrangement` 声明 `gap_vu`、`movable` 和 `can_undo`。不靠标题、坐标或应用句柄猜目标，不增加业务内容读取权。
+- **参数**　`action` 默认 `arrange`。`style` 可选 `balanced`（默认）、`columns`、`rows`、`focus`。最后一种可带 `focus`（本轮 `arrange_ref`，省略选面积最大的可排项）、`side`（`left` 默认、`right`、`top`、`bottom`）、`share`（目标主轴占比，整数 35–75，默认 60，受尺寸与格点约束）。`resize` 默认 `true`，传 `false` 仅移动。`{"action":"undo"}` 须单独使用。只留最近一次真实变化的内存快照，窗口成员、身份、约束或几何已变化时整批拒绝。
+- **边界**　四边落在 3 VU 网格上，相邻外框至少空一格。原生 Canvas 和固定尺寸 WebView 只移动。可伸缩 WebView、展开的 Orbit、文件夹、非固定 Linux 窗口可缩放。设置只能移动。固定位置、常驻对话和小地址栏作为障碍，最小化窗口保持收起。程序坞及临时浮层不参与。尺寸不足、快照失效、弹窗或输入捕获时保留原布局。仅在新帧核对通过后返回 `committed`，重复同一结果返回 `ok` 且 `changed=false`。提交前发现样式、方向、比例或缩放参数有误，只重开原工具，限改单个错误参数。空间不足、目标过期或提交未核实都不自动重试。不重新导航、启动、关闭、发送输入或修改业务记录。
+- **验证**　`tools/test-arrange.cpp` 检查网格、求解、固定项、拥挤场景和整批提交。`.\AIOS.cmd test-arrange all`（`tools/cross/arrange_test.py all`）通过独立临时盘检查系统按钮、快捷键、模型参数、移动、撤销、两种分辨率下的应用窗口、实际网页点击和固定大小的离线微信窗口。`tools/cross/capability_probe.py all` 核对实际参数。
 
 ## 更新流程
 
@@ -381,10 +462,14 @@
 | Core IPC | 21 | `system.objects @ guest_runtime` `system.settings @ guest_runtime` `system.desktop @ guest_runtime` `system.files @ guest_runtime` `widget.progress @ guest_runtime` `web.access @ guest_runtime` `system.status @ user` `capability.list @ user` `event.subscribe @ user` `event.unsubscribe @ user` `object.put @ user` `object.get @ user` `object.list @ user` `admin.stats @ admin` `system.reboot @ guest` `system.poweroff @ guest` `clock.alarm.get @ runtime` `clock.alarm.set @ runtime` `session.check_shell @ guest_runtime` `canvas.prefab.save @ guest_runtime` `canvas.prefab.load @ guest_runtime` |
 | system.files 操作 | 24 | `change.apply` `change.plan` `changes.resume` `folder.ancestors` `folder.list` `folder.resolve` `node.stat` `operation.cancel` `operation.status` `query.search` `read.block` `read.close` `read.open` `read.range` `root.get` `trash.list` `trash.purge` `version.list` `volume.status` `write.abort` `write.begin` `write.block` `write.chunk` `write.commit` |
 | 文件变更动作 | 11 | `mkdir` `create_text` `save_text` `rename` `move` `copy` `tag` `favorite` `trash` `restore` `restore_version` |
-| 设置可切换项 | 3 | `dark_mode` `show_grid` `reduce_motion` |
+| 推理后端服务 | 4 | `Search` `Transcribe` `Prepare` `Erase` |
+| 所选附件 · 图片 | 5 | `png` `jpeg` `jpg` `webp` `gif` |
+| 所选附件 · 版面文档 | 5 | `pdf` `doc` `docx` `ppt` `pptx` |
+| 所选附件 · 其他文档 | 17 | `txt` `md` `csv` `json` `xlsx` `xls` `epub` `py` `cpp` `c` `h` `js` `ts` `html` `css` `xml` `log` |
+| 设置可切换项 | 5 | `dark_mode` `show_grid` `reduce_motion` `web_search` `read_aloud` |
 | 设置只读项 | 2 | `wifi` `network` |
 | system.desktop 操作 | 2 | `read` `write` |
-| system.desktop 分区 | 4 | `dock` `folders` `native` `web` |
+| system.desktop 分区 | 5 | `answer` `dock` `folders` `native` `web` |
 | Linux 兼容入口 | 9 | `wechat @ /usr/bin/wechat @ 1010` `gtk @ /usr/bin/gtk3-widget-factory @ 1011` `terminal @ /usr/bin/aios-terminal @ 1012` `app0 @ /app/.entry @ 1013` `app1 @ /app/.entry @ 1014` `app2 @ /app/.entry @ 1015` `app3 @ /app/.entry @ 1016` `app4 @ /app/.entry @ 1017` `app5 @ /app/.entry @ 1018` |
 | 程序坞视图动作 | 3 | `show` `hide` `reset` |
 | Linux 应用动作 | 2 | `open` `close` |
@@ -393,18 +478,19 @@
 | 程序坞槽位样式 | 2 | `tile` `row` |
 | 程序坞配色 | 6 | `blue` `mint` `violet` `amber` `rose` `slate` |
 | system.settings 操作 | 4 | `downloads_get` `downloads_set` `get` `set` |
-| system.objects 操作 | 27 | `action` `add` `agenda` `begin` `calculate` `cancel_delete` `clock` `close` `confirm_delete` `create` `device` `discard` `finish` `geometry` `hide` `inbox` `inspect` `list` `load` `notifications` `read` `recent` `request_delete` `resume` `search` `stage` `summary` |
+| system.objects 操作 | 28 | `action` `add` `agenda` `begin` `calculate` `cancel_delete` `clock` `close` `confirm_delete` `create` `device` `discard` `drawing.page` `finish` `geometry` `hide` `inbox` `inspect` `list` `load` `notifications` `read` `recent` `request_delete` `resume` `search` `stage` `summary` |
 | widget.progress 操作 | 5 | `bind` `list` `load` `revoke` `save` |
 | web.access 操作 | 11 | `back` `bind` `discover` `forward` `navigate` `open` `relayout` `reload` `reserve` `revoke` `stop` |
 | MCP 提供方 | 8 | `app.orbit` `app.terminal` `system.canvas` `system.launcher` `system.local` `system.personal` `system.runtime` `system.settings` |
-| MCP 函数 | 25 | `aios_retrieve` `canvas_apply` `canvas_discover` `canvas_dismiss` `canvas_inspect` `canvas_layout` `canvas_web_apply` `canvas_web_inspect` `canvas_window` `dock_card` `linux_app` `orbit_controls` `orbit_open` `orbit_status` `system_agenda` `system_calculate` `system_clock` `system_device` `system_object_apply` `system_objects_list` `system_settings_read` `system_settings_show` `system_status` `system_time` `terminal_style` |
+| MCP 函数 | 27 | `aios_retrieve` `canvas_apply` `canvas_arrange` `canvas_discover` `canvas_dismiss` `canvas_inspect` `canvas_layout` `canvas_web_apply` `canvas_web_inspect` `canvas_window` `dock_card` `linux_app` `orbit_controls` `orbit_open` `orbit_status` `system_agenda` `system_calculate` `system_clock` `system_device` `system_object_apply` `system_objects_list` `system_settings_read` `system_settings_show` `system_status` `system_time` `terminal_style` `web_search` |
 | 系统输入源 | 3 | `English` `Chinese` `Japanese` |
 | 本机文本事件 | 4 | `Text` `Paste` `Copy` `Cut` |
 | 本机应用安装消息 | 9 | `Probe` `Confirm` `Cancel` `Catalog` `Preview` `Done` `Failed` `Progress` `Existing` |
 | 终端外观私有消息 | 2 | `GUI_STYLE_SAVED` `GUI_TERMINAL_STYLE` |
 | Linux 文本事件 | 5 | `GUI_SELECTION` `GUI_TEXT` `GUI_PASTE` `GUI_COPY` `GUI_CUT` |
-| 业务字段类型 | 12 | `memo` `check` `timer` `counter` `event` `reminder` `alarm` `stopwatch` `contact` `journal` `document` `calculator` |
+| 业务字段类型 | 13 | `memo` `check` `timer` `counter` `event` `reminder` `alarm` `stopwatch` `contact` `journal` `document` `calculator` `drawing` |
 | 字段与通知动作 | 29 | `memo.set` `memo.append` `check.set` `check.rename` `timer.set` `timer.start` `timer.pause` `timer.reset` `counter.increment` `counter.decrement` `counter.reset` `event.update` `reminder.update` `reminder.set` `alarm.update` `alarm.set` `stopwatch.start` `stopwatch.pause` `stopwatch.reset` `stopwatch.lap` `contact.update` `journal.set` `journal.append` `document.set` `document.append` `calculator.set` `calculator.press` `notice.dismiss` `notice.snooze` |
+| 仅本机画板动作 | 4 | `drawing.stroke` `drawing.undo` `drawing.redo` `drawing.clear` |
 | 对象管理动作 | 4 | `create` `add` `request_delete` `open` |
 | 按键值 | 31 | `0` `1` `2` `3` `4` `5` `6` `7` `8` `9` `.` `+` `-` `*` `/` `^` `%` `(` `)` `=` `clear` `backspace` `sign` `sqrt` `square` `pi` `sin` `cos` `tan` `ln` `log` |
 | 计算常数与函数 | 13 | `pi` `e` `sin` `cos` `tan` `sqrt` `abs` `ln` `log` `exp` `floor` `ceil` `round` |
@@ -422,17 +508,17 @@
 | 换算 · energy | 5 | `J` `kJ` `kcal` `Wh` `kWh` |
 | 换算 · pressure | 4 | `Pa` `kPa` `bar` `atm` |
 | 换算 · angle | 2 | `rad` `deg` |
-| 记录属性 | 41 | `event.label` `event.start` `event.end` `event.zone` `event.repeat` `event.all_day` `event.lead_minutes` `event.until` `reminder.label` `reminder.at` `reminder.zone` `reminder.done` `reminder.overdue` `reminder.repeat` `reminder.until` `reminder.all_day` `reminder.completed_through` `alarm.label` `alarm.at` `alarm.zone` `alarm.repeat` `alarm.enabled` `alarm.until` `stopwatch.elapsed_ms` `stopwatch.running` `stopwatch.state` `stopwatch.lap_count` `stopwatch.laps_ms` `stopwatch.lap_durations_ms` `contact.name` `contact.phone` `contact.email` `contact.organization` `contact.address` `contact.birthday` `journal.date` `journal.body` `document.body` `calculator.expression` `calculator.result` `calculator.error` |
+| 记录属性 | 42 | `event.label` `event.start` `event.end` `event.zone` `event.repeat` `event.all_day` `event.lead_minutes` `event.until` `reminder.label` `reminder.at` `reminder.zone` `reminder.done` `reminder.overdue` `reminder.repeat` `reminder.until` `reminder.all_day` `reminder.completed_through` `alarm.label` `alarm.at` `alarm.zone` `alarm.repeat` `alarm.enabled` `alarm.until` `stopwatch.elapsed_ms` `stopwatch.running` `stopwatch.state` `stopwatch.lap_count` `stopwatch.laps_ms` `stopwatch.lap_durations_ms` `contact.name` `contact.phone` `contact.email` `contact.organization` `contact.address` `contact.birthday` `journal.date` `journal.body` `document.body` `calculator.expression` `calculator.result` `calculator.error` `drawing.surface` |
 | 可编辑属性 → 卡片事件 | 13 | `event.label → event.label` `reminder.label → reminder.label` `reminder.done → reminder.set` `alarm.label → alarm.label` `alarm.enabled → alarm.set` `contact.name → contact.name` `contact.phone → contact.phone` `contact.email → contact.email` `contact.organization → contact.organization` `contact.address → contact.address` `journal.body → journal.set` `document.body → document.set` `calculator.expression → calculator.set` |
 | 设备属性 | 9 | `device.architecture` `device.cpus` `device.cpu_percent` `device.ram_mib` `device.available_mib` `device.data_mib` `device.data_free_mib` `device.uptime` `device.load_1m` |
-| 按钮动作 | 11 | `calculator.press` `timer.toggle` `timer.reset` `counter.increment` `counter.decrement` `counter.reset` `progress.save` `stopwatch.start` `stopwatch.pause` `stopwatch.lap` `stopwatch.reset` |
+| 按钮动作 | 18 | `calculator.press` `timer.toggle` `timer.reset` `counter.increment` `counter.decrement` `counter.reset` `progress.save` `stopwatch.start` `stopwatch.pause` `stopwatch.lap` `stopwatch.reset` `drawing.pen` `drawing.eraser` `drawing.undo` `drawing.redo` `drawing.clear` `drawing.color` `drawing.width` |
 | 基础读绑定 | 9 | `clock` `time.now` `date` `timer.remaining` `counter.value` `timer.progress` `checks.done` `checks.total` `checks.percent` |
 | 基础输入绑定 | 2 | `check.label` `memo.body` |
 | 基础输入事件 | 3 | `check.rename` `check.set` `memo.set` |
 | 本机密钥界面动作 | 10 | `connect-key` `key-cancel` `key-field-0` `key-field-1` `key-field-2` `key-forget` `key-lock` `key-remove` `key-submit` `prefs-key` |
 | 设置视图动作 | 3 | `show` `close` `move` |
 | 日程查询模式 | 4 | `calendar` `due` `busy` `month` |
-| HTML 元素 | 68 | `div` `span` `section` `article` `aside` `header` `footer` `main` `nav` `h1` `h2` `h3` `h4` `h5` `h6` `p` `hr` `br` `wbr` `b` `strong` `i` `em` `u` `s` `small` `mark` `sub` `sup` `abbr` `bdi` `time` `code` `kbd` `samp` `pre` `blockquote` `q` `cite` `del` `ins` `figure` `figcaption` `ol` `ul` `li` `dl` `dt` `dd` `table` `caption` `colgroup` `col` `thead` `tbody` `tfoot` `tr` `th` `td` `label` `input` `textarea` `button` `output` `progress` `meter` `details` `summary` |
+| HTML 元素 | 69 | `div` `span` `section` `article` `aside` `header` `footer` `main` `nav` `h1` `h2` `h3` `h4` `h5` `h6` `p` `hr` `br` `wbr` `b` `strong` `i` `em` `u` `s` `small` `mark` `sub` `sup` `abbr` `bdi` `time` `code` `kbd` `samp` `pre` `blockquote` `q` `cite` `del` `ins` `figure` `figcaption` `ol` `ul` `li` `dl` `dt` `dd` `table` `caption` `colgroup` `col` `thead` `tbody` `tfoot` `tr` `th` `td` `label` `input` `textarea` `button` `output` `progress` `meter` `details` `summary` `canvas` |
 | SVG 元素 | 18 | `svg` `g` `defs` `path` `rect` `circle` `ellipse` `line` `polyline` `polygon` `text` `tspan` `title` `desc` `linearGradient` `radialGradient` `stop` `clipPath` |
 | 绑定属性 | 11 | `data-action` `data-key` `data-bind` `data-target` `data-offset` `data-seconds` `data-value` `data-zone` `data-format` `data-true` `data-false` |
 | 主题变量 | 6 | `--aios-bg` `--aios-fg` `--aios-muted` `--aios-panel` `--aios-accent` `--aios-line` |

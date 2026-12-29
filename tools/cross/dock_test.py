@@ -9,6 +9,7 @@ import time
 
 from orbit_test_vm import frame, guest
 from cloud_fixture import require
+from grid import Grid
 
 
 def until(predicate, why, timeout=20):
@@ -28,6 +29,22 @@ def sample(rgb, width, x, y):
 
 def region(rgb, width, x, y, w, h):
     return b"".join(rgb[(r*width+x)*3:(r*width+x+w)*3] for r in range(y, y+h))
+
+
+def gtk_bounds(m):
+    """Find the focused GTK frame after its natural size settles at 8 px/VU."""
+    rgb = frame(m)
+    grid = Grid.of(m)
+    _, row = grid.point(0, 14)
+    border = [x for x in range(m.width) if sample(rgb, m.width, x, row) == (157, 186, 249)]
+    if len(border) < 2:
+        return None
+    left, stop = border[0], border[-1]+1
+    # The logical origin is inset when the pixel extent is not a whole
+    # number of cells. Check both edges against that same grid phase.
+    step = grid.unit * 3
+    if (left-grid.left) % step == (stop-grid.left) % step == 0 and stop-left >= 135*grid.unit:
+        return left, stop
 
 
 def tab_x(left, width, action, *, fixed=False):
@@ -55,9 +72,10 @@ class Desktop:
     def __init__(self, m, serial):
         self.m = m
         self.serial = serial
-        self.u = min(m.width / 160, m.height / 100)
-        self.x = round(m.width / self.u) // 2
-        self.y = round(m.height / self.u)-5
+        self.lattice = Grid.of(m)
+        self.u = self.lattice.unit
+        self.x = self.lattice.width // 2
+        self.y = self.lattice.height-5
         self.fixed = {}
 
     def presented(self, app, start=0, backend="wayland", *, timeout=120):
@@ -75,7 +93,7 @@ class Desktop:
         return int(line[1]), box
 
     def click(self, x, y, delay=.35):
-        self.m.click(round(self.u*x), round(self.u*y))
+        self.m.click(*self.lattice.point(x, y))
         time.sleep(delay)
 
     def button(self, steps):
@@ -86,8 +104,7 @@ class Desktop:
 
     def dock_visible(self):
         # The library icon is present with or without a browser.
-        x = round(self.u*(self.x+16))
-        y = round(self.u*self.y)
+        x, y = self.lattice.point(self.x+16, self.y)
         rgb = frame(self.m)
         r = round(2.75 * self.u)
         icon = region(rgb, self.m.width, x-r, y-r, 2*r, 2*r)
@@ -218,7 +235,7 @@ class Lab(Desktop):
         # Only a small subregion of the bottom action is sampled. No QR
         # image is written, and no proxy, credentials or network are used.
         x, y, w, h = box
-        x0, y0 = round((x + .22*w)*self.u), round((y + .83*h)*self.u)
+        x0, y0 = self.lattice.point(x + .22*w, y + .83*h)
         buf = region(frame(self.m), self.m.width, x0, y0, round(.56*w*self.u), round(.13*h*self.u))
         return sum(buf[i] < 20 and buf[i+1] > 150 and buf[i+2] < 155
                    for i in range(0, len(buf), 3)) > 1000
@@ -233,8 +250,7 @@ class Lab(Desktop):
         # to hover by itself and stop intercepting the old shoulder.
         from cards_test import drag
         x, y, w, _ = box
-        cx = round(tab_x(x, w, "close", fixed=True)*self.u)
-        cy = round((y+1.5)*self.u)
+        cx, cy = self.lattice.point(tab_x(x, w, "close", fixed=True), y+1.5)
         def red():
             return sample(frame(self.m), self.m.width, cx, cy) == (241, 108, 104)
         self.m.move(25, 30)
@@ -302,7 +318,7 @@ def mixed(arch, folder, boot, opts):
         drag(m, round(tab_x(x, w, "drag", fixed=True)*8), y*8+12, (122-x)*8, (18-y)*8)
         serial.wait("LINUX geometry app=wechat", timeout=10)
         box = (122, 18, w, h)
-        require(f"box=122,18,{w},{h}".encode() in desk.log(), "Window did not snap to the board")
+        require(f"box=123,18,{w},{h}".encode() in desk.log(), "Window did not snap to the board")
         until(lambda: desk.proxy_shown(box), "Lost frame after moving WeChat")
         desk.grid()
         desk.button(1)
@@ -415,15 +431,7 @@ def isolation(arch, folder, boot, opts):
         time.sleep(.8)
         # The GTK natural size can change after the first map (font metrics).
         # Anchor clicks and the resize grip to the actual settled frame.
-        def bounds():
-            rgb = frame(m)
-            border = [x for x in range(m.width) if sample(rgb, m.width, x, 112) == (157, 186, 249)]
-            if len(border) < 2:
-                return None
-            left, stop = border[0], border[-1]+1
-            if left % 8 == stop % 8 == 0 and stop-left >= 1080:
-                return left, stop
-        left, stop = until(bounds, "Missing GTK frame after closing the other window")
+        left, stop = until(lambda: gtk_bounds(m), "Missing GTK frame after closing the other window")
         m.click(left+50, 139)
         time.sleep(.45)
         def entry():
@@ -469,22 +477,24 @@ def isolation(arch, folder, boot, opts):
         key(m, "f6")
         time.sleep(.6)
         # Resize, maximize and restore the unmodified client via AIOS chrome.
-        left, stop = until(bounds, "Missing GTK frame after settings")
+        left, stop = until(lambda: gtk_bounds(m), "Missing GTK frame after settings")
         rgb = frame(m)
         bottom = next((y+1 for y in range(m.height-1, 590, -1)
                        if sample(rgb, m.width, left+65, y) == (157, 186, 249)), 0)
-        require(bottom and bottom%8==0, "Missing settled lower edge of the GTK frame")
-        drag(m, stop-11, bottom-11, 135*8-(stop-left), (6+78)*8-bottom)
-        serial.wait(f"LINUX geometry app=gtk view=1 box={left//8},6,135,78", timeout=10)
+        grid = desk.lattice
+        require(bottom and (bottom-grid.top) % (3*grid.unit) == 0, "Missing settled lower edge of the GTK frame")
+        origin = (left-grid.left)//grid.unit
+        drag(m, stop-11, bottom-11, 135*grid.unit-(stop-left), grid.point(0, 6+78)[1]-bottom)
+        serial.wait(f"LINUX geometry app=gtk view=1 box={origin},6,135,78", timeout=10)
         time.sleep(.8)
         def top_right():
             return region(frame(m), m.width, 1210, 58, 50, 25)
         desktop = top_right()
-        desk.click(tab_x(left/8, 135, "maximize"), 7.5)
+        desk.click(tab_x(origin, 135, "maximize"), 7.5)
         until(lambda: top_right() != desktop, "GTK maximize did not fill workspace")
-        desk.click(160-12.5, 7.5)
+        desk.click(grid.width-12.5, 7.5)
         until(lambda: top_right() == desktop, "GTK restore lost prior size")
-        desk.click(tab_x(left/8, 135, "close"), 7.5)
+        desk.click(tab_x(origin, 135, "close"), 7.5)
         serial.wait("LINUX unmapped app=gtk view=1 ", timeout=20)
         desk.quiet()
     print("PASS", arch, "GTK resumed, keyboard, popup, chooser, settings, resize, maximize, restore, graceful close", flush=True)

@@ -109,9 +109,10 @@ class Guest:
         self.config = self.path / "config.plist"
         extra = " aios.scene=1" if scene else ""
         self.args = [f'-append "{utm.args} aios.net=1 aios.orbit={mode}{extra}"']
-        if media:
-            self.args += ["-audiodev coreaudio,id=orbitout", "-device intel-hda",
-                          "-device hda-output,audiodev=orbitout"]
+        self.output_only = self.args + ["-audiodev coreaudio,id=orbitout", "-device intel-hda",
+                                       "-device hda-output,audiodev=orbitout"]
+        if media and not self.daily:
+            self.args = self.output_only
 
     def lookup(self, identifier, *, key=False, update=False):
         if key and self.mode == "W":
@@ -131,6 +132,9 @@ class Guest:
         vm = utm.configuration(self.title, True)
         vm["System"].update(CPUCount=2, MemorySize=2048)
         vm["QEMU"].update(Hypervisor=True, AdditionalArguments=self.args)
+        if self.daily:
+            # UTM selects hda-duplex with its normal SPICE backend.
+            vm["Sound"] = [{"Hardware": "intel-hda"}]
         vm["Serial"] = [{"Mode": "Ptty", "Target": "Auto"} for _ in range(self.ports)]
         vm["Drive"].append({"ImageName": "web.img", "ImageType": "Disk",
                             "Identifier": utm.identifier(), "Interface": "VirtIO",
@@ -150,10 +154,16 @@ class Guest:
         if self.daily and info["Name"] in ("AIOS", "AIOS Orbit Media A"):
             self.title = info["Name"]
         identifier = uuid.UUID(info["UUID"])
+        args = vm["QEMU"]["AdditionalArguments"]
+        audio = vm.get("Sound", [])
+        sound_ok = args == self.args and audio == ([{"Hardware":"intel-hda"}] if self.daily else [])
+        # An existing output-only UTM bundle retains its exact configuration.
+        if self.daily and args == self.output_only and not audio:
+            sound_ok = True
         if (not identifier.int or str(identifier).upper() != info["UUID"].upper() or
                 info["Name"] != self.title or vm["Backend"] != "QEMU" or
                 vm["System"]["Architecture"] != "aarch64" or
-                vm["QEMU"]["AdditionalArguments"] != self.args or
+                not sound_ok or
                 [p["Mode"] for p in vm["Serial"]] != ["Ptty"] * self.ports):
             raise SystemExit("Unexpected Orbit identity, boot arguments or serial configuration.")
         if self.mode in WEB_LABELS:
@@ -250,7 +260,9 @@ class Guest:
             print(f"{self.title} inference enabled for this session.")
 
     def console(self, command):
-        if not command.strip() or not command.isprintable() or len(command.encode("utf-8")) > 293:
+        question = command.startswith(("ask ", "ai json ", canvas.RECOVERY_PREFIX))
+        limit = canvas.MAX_CONSOLE_LINE if question else 293
+        if not command.strip() or not command.isprintable() or len(command.encode("utf-8")) > limit:
             raise SystemExit("Expected one printable AIOS console command.")
         if self.mode == "W" and command.split()[:2] in (["ai", "key"], ["ai", "on"]):
             raise SystemExit("Inference is disabled in AIOS Orbit Web.")
@@ -284,7 +296,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=MODES)
     profile = parser.add_mutually_exclusive_group()
-    parser.add_argument("--media", action="store_true", help="Independent output-only media VM.")
+    parser.add_argument("--media", action="store_true", help="Media VM with playback (W) or a voice-capable system sound device (WA --scene).")
     profile.add_argument("--preview", action="store_true",
                          help="Use a separate Canvas preview bundle and object disk (W only).")
     profile.add_argument("--scene", action="store_true",

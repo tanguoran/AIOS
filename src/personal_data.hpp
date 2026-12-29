@@ -27,7 +27,7 @@ struct Timer { int64_t seconds; };
 struct Counter { int64_t initial; };
 struct Field {
     string id;
-    std::variant<Memo,Check,Timer,Counter,Schedule,Contact,Journal,Document,Stopwatch,Calculator> value;
+    std::variant<Memo,Check,Timer,Counter,Schedule,Contact,Journal,Document,Stopwatch,Calculator,Drawing> value;
     const char* kind()const{
         if(std::holds_alternative<Memo>(value))return "memo";
         if(std::holds_alternative<Check>(value))return "check";
@@ -38,6 +38,7 @@ struct Field {
         if(std::holds_alternative<Document>(value))return "document";
         if(std::holds_alternative<Stopwatch>(value))return "stopwatch";
         if(std::holds_alternative<Calculator>(value))return "calculator";
+        if(std::holds_alternative<Drawing>(value))return "drawing";
         return "counter";
     }
 };
@@ -170,6 +171,9 @@ inline string decode(const Json& data,Definition& out,int* badField=nullptr){
         }else if(kind=="stopwatch"){
             if(!value.is_boolean())return "invalid_running";
             draft.push_back({id,Stopwatch{value.get<bool>()}});
+        }else if(kind=="drawing"){
+            if(value!="")return "invalid_drawing";
+            draft.push_back({id,Drawing{}});
         }else if(kind=="calculator"){
             if(!expressionText(value))return "invalid_expression";
             draft.push_back({id,Calculator{value.get<string>()}});

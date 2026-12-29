@@ -232,6 +232,37 @@ inline void viewData(){
     assert(personal::sameWebData(revised,before,missing));
     missing["binding_ids"].erase(1);
     assert(!personal::sameWebData(revised,before,missing));
+    Json batch=Json::parse(R"([
+        {"action":"create","title":"Focus","data":[{"id":"t","kind":"timer","value":1500}]},
+        {"action":"create","title":"Read","data":[{"id":"a","kind":"check","value":"Open"}]},null])");
+    Json badShape=batch;
+    badShape[0]["data"][0]["checked"]=false;
+    Json retry={{"status","rejected"},{"error","invalid_data"},{"op_index",0},{"field_index",0}};
+    assert(personal::sameWebData(badShape,batch,retry));
+    for(auto key:{"value","kind","id"}){
+        auto changed=batch;
+        changed[0]["data"][0][key]="unexpected";
+        assert(!personal::sameWebData(badShape,changed,retry));
+    }
+    revised=batch;revised[1]["data"][0]["value"]="Something else";
+    assert(!personal::sameWebData(badShape,revised,retry));
+    revised=batch;revised[0]["title"]="A new record";
+    assert(!personal::sameWebData(badShape,revised,retry));
+    revised=batch;revised[0]["data"]=batch[0]["data"][0];
+    assert(personal::sameWebData(revised,batch,retry));
+    revised=batch;revised[0]["data"][0].erase("value");
+    assert(personal::sameWebData(revised,batch,retry));
+    retry["committed"]=true;
+    assert(!personal::sameWebData(badShape,batch,retry));
+    auto vacant=Json::array({nullptr,nullptr,nullptr});
+    Json requested=Json::parse(R"({"error":"invalid_data","status":"rejected","op_index":0,
+        "data_required":[{"op_index":0,"binding_ids":[["timer","t"]]},
+                         {"op_index":1,"binding_ids":[["check","a"]]}]})");
+    assert(personal::sameWebData(vacant,batch,requested));
+    revised=batch;revised[2]=batch[1];
+    assert(!personal::sameWebData(vacant,revised,requested));
+    revised=batch;revised[1]["data"][0]["id"]="different";
+    assert(!personal::sameWebData(vacant,revised,requested));
     puts("PASS typed view data rollback, exact correction scope and schedule naming");
 }
 inline void busyTimes(){
@@ -429,7 +460,8 @@ inline void upgrade(){
     // Isolate the original v2 tables in a disposable data directory.
     sqlite3* db=nullptr;
     assert(sqlite3_open((string(f.path)+"/personal.sqlite3").c_str(),&db)==SQLITE_OK);
-    assert(sqlite3_exec(db,"DROP VIEW field_index; DROP TABLE notices; DROP TABLE pending; DROP TABLE laps; "
+    assert(sqlite3_exec(db,"DROP VIEW field_index; DROP TABLE drawing_steps; DROP TABLE drawings; "
+                        "DROP TABLE notices; DROP TABLE pending; DROP TABLE laps; "
                         "DROP TABLE watches; DROP TABLE entries; DROP TABLE contacts; DROP TABLE completed_reminders; "
                         "DROP TABLE schedules; PRAGMA user_version=2;",nullptr,nullptr,nullptr)==SQLITE_OK);
     assert(sqlite3_close(db)==SQLITE_OK);
@@ -617,6 +649,86 @@ inline void records(){
     assert(f.send({{"op","action"},{"action","alarm.set"},{"key",key},{"field","friend"},
        {"rev",f.state(key)["rev"]},{"value",true}})["error"]=="invalid_action");
     puts("PASS contact patches, private journal and document edits, calculator projection, laps, isolation and rollback");
+}
+inline void drawing(){
+    Fixture f;
+    // Recreate a v4 data volume, including the old field_index view.
+    // CREATE VIEW IF NOT EXISTS alone would silently leave drawings uneditable.
+    const auto memo=f.create("memo","still here"),watch=f.create("stopwatch",false);
+    const auto beforeMemo=f.state(memo),beforeWatch=f.state(watch);
+    f.db.reset();
+    sqlite3* old=nullptr;
+    assert(sqlite3_open((string(f.path)+"/personal.sqlite3").c_str(),&old)==SQLITE_OK);
+    assert(sqlite3_exec(old,"DROP VIEW field_index; DROP TABLE drawing_steps; DROP TABLE drawings; "
+        "CREATE VIEW field_index AS SELECT owner,oid,field,kind FROM properties "
+        "UNION ALL SELECT owner,oid,field,kind FROM schedules "
+        "UNION ALL SELECT owner,oid,field,'contact' FROM contacts "
+        "UNION ALL SELECT owner,oid,field,kind FROM entries "
+        "UNION ALL SELECT owner,oid,field,'stopwatch' FROM watches; "
+        "PRAGMA user_version=4;",nullptr,nullptr,nullptr)==SQLITE_OK);
+    assert(sqlite3_close(old)==SQLITE_OK);
+    f.boot();
+    assert(f.state(memo)==beforeMemo&&f.state(watch)==beforeWatch);
+    Json pen={{"tool","pen"},{"color","#1256AB"},{"w",14000},{"h",10000},{"width",32},
+              {"xy",Json::array({0,100,14000,10000})}};
+    assert(f.send(f.make("drawing",pen))["error"]=="invalid_drawing");
+    const auto k=f.create("drawing","");
+    for(auto action:personal::drawingEdits)assert(!personal::knownAction(action));
+    auto cursor=[&](){return f.state(k).at("drawings").at("a").at("surface");};
+    auto page=[&](int from){
+        return Json{{"op","drawing.page"},{"key",k},{"field","a"},{"rev",f.state(k).at("rev")},{"from",from}};
+    };
+    auto invalid=[&](const Json& v){
+        auto prev=f.state(k);
+        auto r=f.send({{"op","action"},{"action","drawing.stroke"},{"key",k},{"field","a"},{"rev",prev.at("rev")},{"value",v}});
+        assert(r.at("error")=="invalid_stroke"&&f.state(k)==prev);
+    };
+    const Json bad={{"tool","fill"},{"color","red"},{"width",0},{"w",13999},{"h","10000"},
+        {"event","input"},{"xy",Json::array({1,2,3})}};
+    for(const auto& [name,value]:bad.items()){
+        auto x=pen;x[name]=value;invalid(x);
+    }
+    auto stale=page(0);
+    const auto draw=f.edit(k,"drawing.stroke",pen);
+    assert(f.send(stale)["error"]=="stale_object"&&f.send(page(0),1001)["ok"]==false);
+    assert(draw.at("drawings").at("a").at("surface").at("cursor")==1&&f.state(k,true)["drawings"]["a"]==true);
+    assert(draw.dump().find("#1256AB")==string::npos&&f.call(page(0))["items"][0]==pen);
+    auto erase=pen;erase["tool"]="eraser";
+    f.edit(k,"drawing.stroke",erase);f.edit(k,"drawing.clear");
+    assert(cursor()["base"]==3&&f.send(page(0))["ok"]==false);
+    f.boot();f.edit(k,"drawing.undo");
+    assert(f.call(page(1))["items"][0]==erase);
+    f.edit(k,"drawing.undo");
+    assert(cursor()["cursor"]==1&&f.send(page(1))["ok"]==false);
+    f.edit(k,"drawing.redo");
+    assert(cursor()["cursor"]==2&&cursor()["tail"]==3);
+    f.edit(k,"drawing.stroke",pen);
+    assert(cursor()["branch"]==1&&cursor()["base"]==0&&f.call(page(2))["items"][0]==pen);
+    assert(f.send({{"op","action"},{"key",k},{"action","drawing.redo"},{"rev",f.state(k).at("rev")},
+                   {"field","a"}})["error"]=="nothing_to_redo");
+    // Larger than the entire object projection. Pages survive a cold boot.
+    Json longPath=pen;
+    for(int n=0;n<2046;++n){longPath["xy"].push_back(10000+n);longPath["xy"].push_back(9000-n);}
+    f.edit(k,"drawing.stroke",longPath);f.edit(k,"drawing.stroke",longPath);
+    longPath["xy"].push_back(1);longPath["xy"].push_back(2);invalid(longPath);
+    f.boot();
+    assert(cursor()["cursor"]==5&&f.call(page(3))["items"].size()==1&&f.call(page(4))["items"].size()==1);
+    assert(f.state(k).dump().size()<512);
+    assert(f.state(memo)==beforeMemo&&f.state(watch)==beforeWatch);
+    const auto challenge=f.call({{"op","request_delete"},{"key",k},{"rev",f.state(k).at("rev")}}).at("challenge");
+    f.call({{"op","confirm_delete"},{"key",k},{"challenge",challenge}});
+    assert(f.send(stale)["ok"]==false);
+    f.db.reset();
+    sqlite3* db=nullptr;
+    assert(sqlite3_open_v2((string(f.path)+"/personal.sqlite3").c_str(),&db,SQLITE_OPEN_READONLY,nullptr)==SQLITE_OK);
+    {
+        sqlite3_stmt* s=nullptr;
+        assert(sqlite3_prepare_v2(db,"SELECT count(*) FROM drawing_steps",-1,&s,nullptr)==SQLITE_OK);
+        assert(sqlite3_step(s)==SQLITE_ROW&&sqlite3_column_int64(s,0)==0);
+        sqlite3_finalize(s);
+    }
+    assert(sqlite3_close(db)==SQLITE_OK);
+    puts("PASS v4 upgrade, local-only drawing bindings, bounded history pages, undo/redo/clear, restart and deletion");
 }
 inline void keypad(){
     Fixture f;

@@ -45,7 +45,7 @@ class Packages(unittest.TestCase):
             change.start()
             self.addCleanup(change.stop)
 
-    def test_output_only(self):
+    def test_system_audio_and_isolated_manual_browser(self):
         with redirect_stdout(io.StringIO()):
             for mode, scene in (("W", False), ("WA", True)):
                 media = orbit.Guest(mode, scene=scene, media=True)
@@ -53,7 +53,19 @@ class Packages(unittest.TestCase):
                 self.assertNotEqual(media.path, original.path)
                 media.package()
                 media.checked()
-                self.assertIn("-device hda-output,audiodev=orbitout", media.args)
+                cfg = plistlib.loads(media.config.read_bytes())
+                if scene:
+                    self.assertEqual(cfg["Sound"], [{"Hardware":"intel-hda"}])
+                    self.assertNotIn("coreaudio", str(media.args))
+                    cfg["QEMU"]["AdditionalArguments"] = media.output_only
+                    cfg["Sound"] = []
+                    media.config.write_bytes(plistlib.dumps(cfg))
+                    media.checked()
+                    media.package()
+                    self.assertEqual(cfg, plistlib.loads(media.config.read_bytes()))
+                else:
+                    self.assertIn("-device hda-output,audiodev=orbitout", media.args)
+                    self.assertEqual(cfg["Sound"], [])
                 self.assertNotIn("hda-output", " ".join(original.args))
             with self.assertRaises(ValueError):
                 orbit.Guest("W", preview=True, media=True)
@@ -125,6 +137,20 @@ class Packages(unittest.TestCase):
                 disks.add(inode)
         self.assertEqual(len(identities), len(labels))
         self.assertEqual(len(disks), len(labels))
+
+    def test_orbit_question_uses_guest_tty_limit(self):
+        guest = orbit.Guest("WA")
+        with patch.object(guest, "port") as port, patch.object(orbit.canvas, "shell_line") as relay:
+            for prefix in ("ask ", "ai json ", "ai verify-recovery "):
+                line = prefix + "问" + "x" * (4094 - 3 - len(prefix))
+                guest.console(line)
+                self.assertEqual(relay.call_args.args[1], line)
+                with self.assertRaises(SystemExit):
+                    guest.console(line + "x")
+            with self.assertRaises(SystemExit):
+                guest.console("ai model " + "x" * 294)
+            self.assertEqual(port.call_count, 3)
+            self.assertEqual(relay.call_count, 3)
 
     def test_public_isolation_and_credential_route(self):
         for mode in ("W", "WA", "WB"):

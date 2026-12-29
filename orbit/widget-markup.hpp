@@ -14,7 +14,7 @@ inline constexpr char markupRuntime[]=R"MARKUP(
   const htmlTags=names('div span section article aside header footer main nav h1 h2 h3 h4 h5 h6 p hr br wbr '+
     'b strong i em u s small mark sub sup abbr bdi time code kbd samp pre blockquote q cite del ins '+
     'figure figcaption ol ul li dl dt dd table caption colgroup col thead tbody tfoot tr th td '+
-    'label input textarea button output progress meter details summary');
+    'label input textarea button output progress meter details summary canvas');
   const svgTags=names('svg g defs path rect circle ellipse line polyline polygon text tspan title desc '+
     'linearGradient radialGradient stop clipPath');
   const svgAttrs=names('viewBox preserveAspectRatio width height x y dx dy x1 y1 x2 y2 rx ry cx cy r fx fy '+
@@ -36,7 +36,8 @@ inline constexpr char markupRuntime[]=R"MARKUP(
     ['timer.progress','derived'],['checks.done','derived'],['checks.total','derived'],['checks.percent','derived']
   ]);
   const actionTypes=names('calculator.press timer.toggle timer.reset counter.increment counter.decrement counter.reset progress.save '+
-    'stopwatch.start stopwatch.pause stopwatch.lap stopwatch.reset');
+    'stopwatch.start stopwatch.pause stopwatch.lap stopwatch.reset '+
+    'drawing.pen drawing.eraser drawing.undo drawing.redo drawing.clear drawing.color drawing.width');
   const calcKeys=names('0 1 2 3 4 5 6 7 8 9 . + - * / ^ % ( ) = clear backspace sign sqrt square pi sin cos tan ln log');
   const keyAliases=new Map([['×','*'],['÷','/'],['−','-'],['±','sign'],['AC','clear'],['C','clear'],
     ['⌫','backspace'],['√','sqrt'],['x²','square'],['π','pi']]);
@@ -45,7 +46,7 @@ inline constexpr char markupRuntime[]=R"MARKUP(
     'reminder.completed_through alarm.label alarm.at alarm.zone alarm.repeat alarm.enabled alarm.until '+
     'stopwatch.elapsed_ms stopwatch.laps_ms stopwatch.lap_durations_ms stopwatch.lap_count stopwatch.running stopwatch.state '+
     'contact.name contact.phone contact.email contact.organization contact.address '+
-    'contact.birthday journal.date journal.body document.body calculator.expression calculator.result calculator.error');
+    'contact.birthday journal.date journal.body document.body calculator.expression calculator.result calculator.error drawing.surface');
   const recordEditors=new Map([
     ...Array.from(names('contact.name contact.phone contact.email contact.organization contact.address event.label reminder.label alarm.label'),p=>[p,p]),
     ['journal.body','journal.set'],['document.body','document.set'],['calculator.expression','calculator.set'],
@@ -156,6 +157,18 @@ inline constexpr char markupRuntime[]=R"MARKUP(
       if((d.action==='calculator.press')!==(d.key!==undefined))invalid('invalid_html_binding');
       const editor=tag==='textarea'||tag==='input'&&el.type==='text';
       const toggle=tag==='input'&&el.type==='checkbox';
+      if(tag==='canvas'||d.bind==='drawing.surface'){
+        const target=d.target??el.id;
+        if(legacy||tag!=='canvas'||d.bind!=='drawing.surface'||!validId(target)||records.has(target)||
+           src.textContent.trim()||src.childElementCount||
+           Object.keys(d).some(k=>k!=='bind'&&k!=='target'))invalid('invalid_drawing_binding');
+        if(nodes.size>=64||routes.filter(r=>r[0]==='drawing.stroke').length>=4)invalid('invalid_html_limit');
+        records.set(target,'drawing');reads.push([d.bind,target]);
+        routes.push(['drawing.stroke',target]);actions.add('drawing.stroke');
+        nodes.set(id,{el,spec:{id,kind:'drawing',target}});
+        parent.append(el);
+        return;
+      }
       const record=recordProperties.has(d.bind);
       const sensor=deviceProperties.has(d.bind);
       // Two short labels on a read-only boolean. No script, expression or
@@ -206,7 +219,8 @@ inline constexpr char markupRuntime[]=R"MARKUP(
         invalid('invalid_html_binding');
       const kind=tag==='button'?'button':tag==='input'&&el.type==='checkbox'?'check':
                  label?(editor?'checkEditor':'checkText'):memo?'memo':editor?'input':bindingKinds.get(d.bind);
-      if(d.seconds!==undefined&&kind!=='countdown'||d.value!==undefined&&kind!=='counter'||
+      if(d.seconds!==undefined&&kind!=='countdown'||d.value!==undefined&&kind!=='counter'&&
+         d.action!=='drawing.color'&&d.action!=='drawing.width'||
          d.zone!==undefined&&(kind!=='clock'&&kind!=='date'||d.offset!==undefined)||
          d.offset!==undefined&&kind!=='clock'||d.target!==undefined&&kind!=='button'&&d.bind!=='timer.progress'&&!label)
         invalid('invalid_html_binding');
@@ -227,7 +241,17 @@ inline constexpr char markupRuntime[]=R"MARKUP(
         }else if(kind==='button'){
           if(!actionTypes.has(d.action))invalid('invalid_html_binding');
           spec.bind=d.action;spec.target=d.target;
-          if(d.action==='calculator.press'){
+          if(d.action==='drawing.color'){
+            if(!/^#[0-9a-f]{6}$/i.test(d.value))invalid('invalid_drawing_binding');
+            spec.press=d.value.toLowerCase();
+            if(!src.textContent.trim()&&!src.childElementCount){
+              // Generic button backgrounds must not hide the actual ink color.
+              el.style.setProperty('background-color',spec.press,'important');
+              if(!el.hasAttribute('aria-label'))el.setAttribute('aria-label','颜色 '+spec.press);
+            }
+          }else if(d.action==='drawing.width'){
+            spec.press=integer(d.value,1,64);
+          }else if(d.action==='calculator.press'){
             spec.press=keyAliases.get(d.key)??d.key;
             if(!calcKeys.has(spec.press))invalid('invalid_html_binding');
           }
@@ -291,6 +315,16 @@ inline constexpr char markupRuntime[]=R"MARKUP(
         if(records.get(n.target)!=='calculator'||!reads.some(([prop,id])=>id===n.target&&
            (prop==='calculator.expression'||prop==='calculator.result')))invalid('invalid_html_binding');
         routes.push([n.bind,n.target,n.press]);
+        n.text=!!(el.textContent.trim()||el.childElementCount);
+        continue;
+      }
+      if(n.bind?.startsWith('drawing.')){
+        if(!n.target){
+          const pads=Array.from(records).filter(([,kind])=>kind==='drawing');
+          if(pads.length===1)n.target=pads[0][0];
+        }
+        if(records.get(n.target)!=='drawing')invalid('invalid_drawing_binding');
+        routes.push([n.bind,n.target]);
         n.text=!!(el.textContent.trim()||el.childElementCount);
         continue;
       }
@@ -371,6 +405,10 @@ inline constexpr char markupRuntime[]=R"MARKUP(
     base.replaceSync('*{box-sizing:border-box;min-width:0} :where(html,body){display:block;margin:0;overflow-wrap:anywhere} '+
       'input,button,textarea{font:inherit} button,input[type=checkbox],summary{cursor:pointer} '+
       'button:disabled{opacity:.55;cursor:default} svg{max-width:100%} textarea{resize:none} '+
+      ':where(canvas){display:block;width:100%;height:calc(100vh - 76px);min-height:80px;background:white;cursor:crosshair} '+
+      'canvas{touch-action:none;user-select:none;contain:size} '+
+      ':where(button[data-action="drawing.color"]:empty){min-width:22px;min-height:22px} '+
+      ':where(button[data-action^="drawing."][aria-pressed=true]){outline:2px solid var(--aios-accent);outline-offset:1px} '+
       'textarea::-webkit-scrollbar{width:6px;height:6px;background:transparent} '+
       'textarea::-webkit-scrollbar-thumb{border-radius:3px;background:rgba(108,122,146,.55)}');
     const footer=document.createElement('div'),button=document.createElement('button');
@@ -398,6 +436,7 @@ inline constexpr char markupRuntime[]=R"MARKUP(
         el.replaceWith(prior);
         plan.nodes.get(id).el=prior;
       }
+      for(const e of elements.values())e.pad?.observer.disconnect();
       elements.clear();
       for(const [id,{el:e,spec:n}] of plan.nodes){
         e.spec=n;e.kind=n.kind;
@@ -411,6 +450,7 @@ inline constexpr char markupRuntime[]=R"MARKUP(
           e.value=prior.value;
           e.setSelectionRange(prior.start,prior.end);
         }
+        if(e.kind==='drawing')installDrawing(e);
         if(e.kind==='button')e.addEventListener('click',ev=>activate(e,ev));
         elements.set(id,e);
       }
@@ -477,7 +517,7 @@ inline constexpr char markupRuntime[]=R"MARKUP(
   function visibleContent(){
     const bounds=viewport.getBoundingClientRect();
     for(const el of markup.tree.querySelectorAll('*')){
-      if(!['input','textarea','meter','progress','button','svg','hr'].includes(el.localName)&&
+      if(!['input','textarea','meter','progress','button','svg','canvas','hr'].includes(el.localName)&&
          !Array.from(el.childNodes).some(n=>n.nodeType===3&&n.data.trim())&&
          getComputedStyle(el).backgroundImage==='none'&&
          getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)')continue;
@@ -496,6 +536,14 @@ inline constexpr char markupRuntime[]=R"MARKUP(
     const w=viewport.clientWidth,h=viewport.clientHeight;
     if(!w||!h)return;
     for(const e of elements.values()){
+      if(e.kind==='drawing'){
+        const b=drawingBounds(e),s=getComputedStyle(e);
+        if(!b.w||!b.h||b.x>=w||b.y>=h||b.x+b.w<=0||b.y+b.h<=0||
+           s.pointerEvents==='none'||s.visibility!=='visible')invalid('invalid_drawing_bounds');
+        for(let a=e;a;a=a.parentElement)
+          if(getComputedStyle(a).opacity==='0')invalid('invalid_drawing_bounds');
+        continue;
+      }
       if(e.kind!=='derived'||!e.ownerSVGElement)continue;
       const r=e.ownerSVGElement.getBoundingClientRect();
       if(r.width<=w+1&&r.height<=h+1)continue;

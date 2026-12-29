@@ -224,7 +224,7 @@ wait "$client"
         overlay = image.Archive()
         if phase in ("apps-seed","apps-previews"):
             for path in sorted(self.work.glob("test-0*")):
-                if path.is_file() and path.suffix in (".deb", ".png", ".txt", ".jpg", ".bin"):
+                if path.is_file() and path.suffix in (".deb", ".png", ".txt", ".jpg", ".bin", ".pdf"):
                     overlay.add(path.name, path.read_bytes(), 0o100444)
         if phase=="apps-web":
             overlay.add("test-expected.deb", (self.work / "expected.deb").read_bytes(), 0o100444)

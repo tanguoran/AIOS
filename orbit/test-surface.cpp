@@ -178,13 +178,16 @@ void exchange(const char* path) {
     assert(client.selection(ticket,"unsolicited")&&server.poll()&&board.text.empty());
     assert(server.input({Input::Text,0,0,0,0,"こんにちは"}));
     assert(server.input({Input::Paste,0,0,0,0,"a\n中文"}));
-    assert(!server.input({Input::Paste,0,0,0,0,payload+"x"}));
+    const std::string longPaste(canvas::input::maxText,'x');
+    assert(server.input({Input::Paste,0,0,0,0,longPaste}));
+    assert(!server.input({Input::Paste,0,0,0,0,longPaste+"x"}));
     assert(!server.input({Input::Text,0,0,0,0,std::string("\xc0\xaf",2)}));
     assert(server.input({Input::Copy,0,0,ticket}));
     assert(client.poll()&&client.input(ev)&&ev.type==Input::Text&&ev.text=="こんにちは");
     assert(client.input(ev)&&ev.type==Input::Paste&&ev.text=="a\n中文");
+    assert(client.input(ev)&&ev.type==Input::Paste&&ev.text==longPaste);
     assert(client.input(ev)&&ev.type==Input::Copy&&ev.value==ticket&&!client.input(ev));
-    assert(!client.selection(ticket,std::string("\0",1))&&!client.selection(ticket,payload+"x"));
+    assert(!client.selection(ticket,std::string("\0",1))&&!client.selection(ticket,longPaste+"x"));
     assert(client.selection(ticket+1,"stale")&&server.poll()&&board.text.empty());
     assert(client.selection(ticket,"文字列")&&server.poll()&&board.text=="文字列");
     assert(client.selection(ticket,"repeat")&&server.poll()&&board.text=="文字列");

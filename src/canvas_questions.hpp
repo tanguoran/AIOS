@@ -1,6 +1,7 @@
 #pragma once
 
 #include "text.hpp"
+#include "ai_limits.hpp"
 #include "canvas_core.hpp"
 
 #include <cerrno>
@@ -21,8 +22,8 @@ namespace demo {
 class Questions {
 public:
     static constexpr char path[] = "/run/aios-questions.sock";
-    static constexpr std::size_t maxQuestion = 256;
-    static constexpr std::size_t maxAnswer = 1024;
+    static constexpr std::size_t maxQuestion = ai::maxQuestionBytes;
+    static constexpr std::size_t maxAnswer = 8192; // One packet, not the whole reply.
     int take() {
         int fd=peer_;
         peer_=-1;

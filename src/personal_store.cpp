@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS folder_queries(
  owner INTEGER NOT NULL, slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 7),
  needle TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(owner,slot)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS answer_preferences(owner INTEGER PRIMARY KEY,content TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS dock_preferences(owner INTEGER PRIMARY KEY,content TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS desktop(
  owner INTEGER NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('native','web')),
@@ -374,10 +375,11 @@ PersonalStore::PersonalStore(const string& directory,Store* legacy):legacy_(lega
         sqlite3_busy_timeout(db_,100);
         int version=-1;
         {Statement q(db_,"PRAGMA user_version");if(q.step()==SQLITE_ROW)version=int(q.num(0));}
-        if(version>=0&&version<=4&&run(db_,startSchema)&&
-           (version!=1||run(db_,migrateV1))&&run(db_,schema)&&run(db_,personal::sql::services)&&
+        if(version>=0&&version<=5&&run(db_,startSchema)&&
+           (version!=1||run(db_,migrateV1))&&run(db_,schema)&&
+           (version>=5||run(db_,"DROP VIEW IF EXISTS field_index;"))&&run(db_,personal::sql::services)&&
            (version>=3||run(db_,personal::sql::importTimers))&&
-           (version>=4||run(db_,personal::sql::removeTitleInset))&&run(db_,"PRAGMA user_version=4;COMMIT;"))return;
+           (version>=4||run(db_,personal::sql::removeTitleInset))&&run(db_,"PRAGMA user_version=5;COMMIT;"))return;
     }
     sqlite3_close(db_);db_=nullptr;
 }
@@ -501,22 +503,31 @@ string PersonalStore::desktop(uid_t uid,std::string_view request){
         if(op!="write"||!number(total)||total!=request.size()||total>desktop::folderLimit)return "invalid";
         return folderDesktop(db_,uid,true,request);
     }
-    if(scope=="dock"){
+    if(scope=="dock"||scope=="answer"){
         if(offset)return "invalid";
+        const bool answer=scope=="answer";
+        const auto valid=answer?desktop::answerValid:desktop::dockValid;
         if(op=="read"&&request.empty()){
-            Statement q(db_,"SELECT content FROM dock_preferences WHERE owner=?1");
+            Statement q(db_,answer?"SELECT content FROM answer_preferences WHERE owner=?1":
+                                   "SELECT content FROM dock_preferences WHERE owner=?1");
             auto state=q.put(1,uid).step();
             if(state==SQLITE_DONE)return "empty";
             if(state!=SQLITE_ROW)return "unavailable";
             auto bytes=q.text(0);
-            if(bytes.size()>512||!desktop::dockValid(desktop::decode(bytes,false)))return "invalid";
+            if(bytes.size()>512||!valid(desktop::decode(bytes,false)))return "invalid";
             return "done "+bytes;
         }
-        if(op!="write"||!number(total)||total>512||total!=request.size()||
-           !desktop::dockValid(desktop::decode(request,false)))return "invalid";
-        Statement q(db_,"INSERT INTO dock_preferences(owner,content) VALUES(?1,?2) "
+        if(op!="write"||!number(total)||total>512||total!=request.size())return "invalid";
+        const auto doc=desktop::decode(request,false);
+        if(!valid(doc))return "invalid";
+        // Persist only validated fields, never unexamined input bytes.
+        // In particular a duplicate JSON key cannot hide an earlier value.
+        Statement q(db_,answer?
+                        "INSERT INTO answer_preferences(owner,content) VALUES(?1,?2) "
+                        "ON CONFLICT(owner) DO UPDATE SET content=excluded.content":
+                        "INSERT INTO dock_preferences(owner,content) VALUES(?1,?2) "
                         "ON CONFLICT(owner) DO UPDATE SET content=excluded.content");
-        return q.put(1,uid).put(2,string(request)).done()?"saved":"unavailable";
+        return q.put(1,uid).put(2,doc.dump()).done()?"saved":"unavailable";
     }
     if(scope!="web"&&scope!="native")return "invalid";
     if(op=="read"){
@@ -590,13 +601,16 @@ string PersonalStore::preferences(uid_t uid,std::string_view request){
     settings::Snapshot out;
     auto& v=out.values;
     {
-        Statement get(db_,"SELECT revision,dark,grid,reduced FROM preferences WHERE owner=?1");
+        Statement get(db_,"SELECT revision,dark,grid,reduced,coalesce(web_search,1),coalesce(read_aloud,1) "
+                          "FROM preferences LEFT JOIN assistant_preferences USING(owner) WHERE owner=?1");
         const int rc=get.put(1,uid).step();
         if(rc==SQLITE_ROW){
             out.revision=get.num(0);
             v[settings::Dark]=get.num(1);
             v[settings::Grid]=get.num(2);
             v[settings::Reduce]=get.num(3);
+            v[settings::Search]=get.num(4);
+            v[settings::ReadAloud]=get.num(5);
         }else if(rc!=SQLITE_DONE)return failure("storage");
     }
     if(write){
@@ -604,12 +618,18 @@ string PersonalStore::preferences(uid_t uid,std::string_view request){
         const bool value=args.at("value").get<bool>();
         if(value!=v[id]){
             v[id]=value;
+            Transaction tx(db_);
+            if(!tx.active)return failure("storage");
             Statement put(db_,out.revision?
                 "UPDATE preferences SET revision=?2+1,dark=?3,grid=?4,reduced=?5 WHERE owner=?1 AND revision=?2":
                 "INSERT OR IGNORE INTO preferences(owner,revision,dark,grid,reduced) VALUES(?1,?2+1,?3,?4,?5)");
             if(!put.put(1,uid).put(2,out.revision).put(3,v[settings::Dark]).put(4,v[settings::Grid])
                .put(5,v[settings::Reduce]).done())return failure("storage");
             if(sqlite3_changes(db_)!=1)return failure("stale");
+            Statement ai(db_,"INSERT INTO assistant_preferences(owner,web_search,read_aloud) VALUES(?1,?2,?3) "
+                             "ON CONFLICT(owner) DO UPDATE SET web_search=excluded.web_search,read_aloud=excluded.read_aloud");
+            if(!ai.put(1,uid).put(2,v[settings::Search]).put(3,v[settings::ReadAloud]).done()||!tx.finish())
+                return failure("storage");
             ++out.revision;
         }
     }
@@ -809,6 +829,12 @@ string PersonalStore::call(uid_t uid,std::string_view request,Millis now){
     }
     const auto rev=revision(db_,uid,key);
     if(rev<=0)return failure(rev?"storage":"not_found");
+    if(op=="drawing.page"){
+        if(!personal::only(args,{"op","key","field","rev","from"})||!validField(field(args,"field"))||
+           !args.contains("from")||!integer(args.at("from"),0,INT32_MAX))return failure("invalid_arguments");
+        if(!expected(args,rev))return failure("stale_object");
+        return personal::sql::drawingPage(db_,uid,key,field(args,"field"),args.at("from").get<int>()).dump();
+    }
     if(op=="geometry"||op=="close"){
         if(op=="close"){
             Statement close(db_,"UPDATE views SET shown=0,touched=?3 WHERE owner=?1 AND oid=?2");

@@ -792,6 +792,7 @@ static void seed_apps(const string& root,bool previews) {
     if(previews)samples.insert(samples.end(),{"04-photo.jpg","05-data.bin"});
     else samples.insert(samples.end(),{"04-other.deb","05-browser.deb","06-editor.deb",
                                        "07-traversal.deb","08-chrome.deb"});
+    if(previews&&access("/test-06-guide.pdf",F_OK)==0)samples.push_back("06-guide.pdf");
     for(const char* name:samples){
         string path=string("/test-")+name;
         struct stat st{};

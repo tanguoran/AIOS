@@ -9,7 +9,7 @@
 
 namespace aios::personal {
 inline constexpr const char* kinds[]={"memo","check","timer","counter","event","reminder","alarm",
-                                      "stopwatch","contact","journal","document","calculator"};
+                                      "stopwatch","contact","journal","document","calculator","drawing"};
 inline constexpr const char* actions[]={
     "memo.set","memo.append","check.set","check.rename","timer.set","timer.start","timer.pause","timer.reset",
     "counter.increment","counter.decrement","counter.reset","event.update","reminder.update","reminder.set",
@@ -43,4 +43,11 @@ struct Journal {std::string date,body;};
 struct Document {std::string body;};
 struct Stopwatch {bool running;};
 struct Calculator {std::string expression;};
+// Only an empty sheet can be created through the agent. Input, history and
+// ink pages are local to the object service and the bound drawing editor.
+struct Drawing {};
+inline constexpr const char* drawingEdits[]={"drawing.stroke","drawing.undo","drawing.redo","drawing.clear"};
+inline bool drawingEdit(std::string_view name){
+    return std::find(std::begin(drawingEdits),std::end(drawingEdits),name)!=std::end(drawingEdits);
+}
 } // namespace aios::personal

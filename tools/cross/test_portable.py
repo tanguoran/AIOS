@@ -82,6 +82,8 @@ class Profiles(unittest.TestCase):
         self.assertFalse(a["Drive"][0]["ReadOnly"])
         self.assertEqual(a["Drive"][0]["Interface"],"VirtIO")
         self.assertEqual(len(a["Serial"]),1)
+        self.assertEqual(a["Sound"], [{"Hardware":"virtio-sound-pci"}])
+        self.assertNotIn("coreaudio",str(a["QEMU"]["AdditionalArguments"]))
         self.assertEqual(len(list(profile.app_nics())),14)
         for extra in a["QEMU"]["AdditionalArguments"]:
             self.assertTrue(extra.startswith(("-netdev ","-device ","-audiodev ")))
@@ -94,9 +96,12 @@ class Profiles(unittest.TestCase):
             self.assertIn("file=system.qcow2",cmd)
             self.assertEqual(cmd.count("virtio-net-pci,netdev="),8)
             self.assertEqual(cmd.count("virtio-blk-pci,drive="),1)
+            self.assertIn('-audiodev "sdl,in.voices=1,id=sound"',cmd)
+            self.assertIn('virtio-sound-pci,audiodev=sound,streams=3',cmd)
             for token in ("-kernel","-initrd","-append","-chardev","restrict=on","python","dpapi"):
                 self.assertNotIn(token,cmd)
             opts=list(profile.qemu(arch,"tcg","sample,copy.qcow2","loader.fd","vars.fd",apps=False,test=True))
+            self.assertIn(("-audiodev","none,id=sound"),opts)
             self.assertEqual(sum(k=="-netdev" for k,v in opts),1)
             self.assertTrue(any("file=sample,,copy.qcow2" in v for k,v in opts))
         self.assertTrue(all("restrict=on" in s for f,s in profile.app_nics(True) if f=="-netdev"))

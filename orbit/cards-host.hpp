@@ -150,6 +150,7 @@ class CardsHost : public aios::PersonalViews {
     bool storeBatch(UI&);
     bool readState(Card&,unsigned serial=0,bool success=true);
     void act(UI&,int,const Json&);
+    void drawingPage(UI&,Card&,const View&,const Json&);
     void trackInput(Card&,bool);
     bool finishInput(UI&,int);
     void rememberGeometry(int);
@@ -174,16 +175,14 @@ class CardsHost : public aios::PersonalViews {
     static string ref(cp::Id,int,cp::Id);
     enum class Hold { None, Drag, Resize, Fit, Close, Body };
     Hold hold = Hold::None;
+    // Granted only by pointer-down on a bound sheet. Other controls retain
+    // normal cancellation when dragged across the outer frame.
+    bool drawingHold=false;
     // A system prompt borrows keyboard focus without changing the object
     // being discussed. Selection outlives that focus, never the card.
     int active = -1, selectedCard = -1, sx = 0, sy = 0;
     cp::Box initial{};
 
-    static int snap(int n,int origin,int low,int high) {
-        const int step=canvas::workspace::gridStep;
-        if(n<=low || n>=high)return std::clamp(n,low,high);
-        return std::clamp(origin+int(std::lround((n-origin)/double(step)))*step,low,high);
-    }
     static Rect viewport(const UI& ui,cp::Box b) {
         return ui.physical({b.x,b.y+bar,b.w,b.h-bar});
     }
@@ -311,11 +310,11 @@ class CardsHost : public aios::PersonalViews {
         const int dx=int(std::lround((ev.x-sx)/ui.unit));
         const int dy=int(std::lround((ev.y-sy)/ui.unit));
         if(hold==Hold::Resize){
-            b.w=snap(initial.w+dx,0,canvas::web::minWidth,area.w-b.x);
-            b.h=snap(initial.h+dy,0,canvas::web::minHeight+bar,area.h-b.y);
+            b.w=canvas::workspace::snap(initial.w+dx,canvas::web::minWidth,area.w-b.x);
+            b.h=canvas::workspace::snap(initial.h+dy,canvas::web::minHeight+bar,area.h-b.y);
         }else{
-            b.x=snap(initial.x+dx,canvas::workspace::gridX,0,area.w-b.w);
-            b.y=snap(initial.y+dy,canvas::workspace::top,canvas::workspace::top,area.h-b.h);
+            b.x=canvas::workspace::snap(initial.x+dx,0,area.w-b.w);
+            b.y=canvas::workspace::snap(initial.y+dy,canvas::workspace::top,area.h-b.h);
         }
     }
 public:
@@ -327,6 +326,23 @@ public:
 #endif
     }
     bool takePlacementChange(){return std::exchange(placementChanged,false);}
+    bool arrangementFrame(const UI& ui,canvas::wm::Key key,canvas::wm::Placement& p,
+                          bool& flexible,cp::Id& revision)const{
+        if(key.id>=count)return false;
+        const auto& c=cards[key.id];
+        if(!c.published()||c.next||c.generation!=key.generation||!c.shown.ready||
+           !same(c.shown.frame,ui.physical(c.box)))return false;
+        p={c.box,c.normal,c.full};
+        flexible=c.resizable;
+        revision=c.revision;
+        return true;
+    }
+    void arrangeFrame(UI& ui,int i,canvas::wm::Placement p){
+        auto& c=cards[i];
+        c.box=p.box;c.normal=p.normal;c.full=p.full;
+        configure(ui,c);
+        rememberGeometry(i);
+    }
     void raiseApp(){selectedCard=-1;for(auto& c:cards)c.front=false;}
     bool busy()const{
         if(awaiting||installed)return true;
@@ -384,6 +400,7 @@ public:
             c.blur();
         }
         active=-1;
+        drawingHold=false;
         hold=Hold::None;
     }
     bool tick(UI& ui) {
@@ -521,6 +538,7 @@ public:
         }
         ui.mx=x;ui.my=y;
         if(ev.type==Raw::Down&&!captured()){
+            drawingHold=false;
             if(active!=hit)cancel();
             selectedCard=active=hit;
             raise(hit);
@@ -557,13 +575,19 @@ public:
         }
         auto& c=cards[active];
         if(hold==Hold::Body){
+            const auto body=c.shown.body;
+            const bool inside=hit==active&&body.contains(x,y);
+            const bool ink=drawingHold&&body.w>0&&body.h>0;
+            const int px=ink?std::clamp(x,body.x,body.x+body.w-1):x;
+            const int py=ink?std::clamp(y,body.y,body.y+body.h-1):y;
             if((ev.type==Raw::Move||ev.type==Raw::Up)&&
-               c.group.input({ev.type==Raw::Up?Input::Up:Input::Move,x,y,ev.value,ev.mods})&&
-               ev.type==Raw::Up&&hit==active&&c.shown.body.contains(x,y)){
+               c.group.input({ev.type==Raw::Up?Input::Up:Input::Move,px,py,ev.value,ev.mods})&&
+               ev.type==Raw::Up&&(inside||ink)){
                 trackInput(c,false);
-                arm(c,x-c.shown.body.x,y-c.shown.body.y,false);
+                if(inside&&!ink)arm(c,x-body.x,y-body.y,false);
             }
             if(ev.type==Raw::Up){
+                drawingHold=false;
                 hold=Hold::None;
                 if(hit==active&&ui.hostCursor)redraw=false;
             }

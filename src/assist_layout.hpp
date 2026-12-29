@@ -3,6 +3,7 @@
 // Content measurement for newly proposed assistant views only. Run on a
 // private, expanded tree, before Runtime::apply assigns IDs and hit bounds.
 #include "protocol_ui.hpp"
+#include "workspace.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -330,13 +331,24 @@ struct Measurer {
 
 inline std::string layout(cp::Node& root,const demo::UI& ui,cp::Box area,bool precise,int pass,int maxOuterWidth) {
     if(precise)return {};
-    const int width=std::min(area.w*45/100,maxOuterWidth),height=area.h*60/100;
+    const bool grid=ui.model.runtime.discover().gridFrames;
+    const int limit=std::min(area.w*45/100,maxOuterWidth);
+    const int width=grid?canvas::workspace::down(limit):limit;
+    // A 56 VU draft must still fit after its outer edge advances to 57.
+    // Keep the independent total footprint and free-space limits.
+    const int height=grid?canvas::workspace::up(area.h*60/100):area.h*60/100;
     if(auto error=sizing::Measurer{ui,pass}.measure(root,width,true);!error.empty())return error;
     auto& b=root.box;
     if(root.prefab.empty()) {
         b.w=std::max(b.w,8);
         b.h=std::max(b.h,4);
     }else if(b.w<8 || b.h<4)return "prefab_size";
+    // Inspect, apply, budgeting and the displayed surface must report the
+    // same outer dimensions. Child widths and text metrics stay intrinsic.
+    if(grid){
+        b.w=canvas::workspace::up(b.w);
+        b.h=canvas::workspace::up(b.h);
+    }
     if(b.w>width || b.h>height || b.w*b.h>area.w*area.h*22/100)return "assist_budget";
     b.x=area.x+std::min(8,area.w-b.w);
     b.y=area.y+std::min(3,area.h-b.h);

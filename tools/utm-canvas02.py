@@ -27,7 +27,8 @@ BUNDLE = Path("out/AIOS-Canvas02.utm")
 CONFIG = BUNDLE / "config.plist"
 DATA = BUNDLE / "Data"
 PROMPT = b"AIOS > "
-MAX_TOOL_ARGUMENTS = 32 * 1024  # UTF-8 bytes, as in src/ai_limits.hpp.
+MAX_TOOL_ARGUMENTS = 64 * 1024  # UTF-8 bytes, as in src/ai_limits.hpp.
+MAX_CONSOLE_LINE = 4094  # src/shell.cpp reserves the saturated tty line.
 LOOKUP = """
 on run argv
     set wantedUUID to item 1 of argv
@@ -217,17 +218,16 @@ RECOVERY_PREFIX = "ai verify-recovery "
 
 
 def question_line(text, *, verify_recovery=False):
-    # The shell checks the payload after 'ask ' or 'ai ' against maxQuestion.
     prefix = RECOVERY_PREFIX if verify_recovery else "ask "
-    limit = 256 - (len(RECOVERY_PREFIX) - len("ai ")) if verify_recovery else 256
+    limit = MAX_CONSOLE_LINE - len(prefix)
     if not text.strip() or not text.isprintable() or len(text.encode("utf-8")) > limit:
         raise SystemExit(f"Expected a single printable question of 1..{limit} UTF-8 bytes.")
     return prefix + text
 
 
 def timeout_line(milliseconds):
-    if not 500 <= milliseconds <= 120000:
-        raise SystemExit("Use 500..120000 ms.")
+    if not 500 <= milliseconds <= 300000:
+        raise SystemExit("Use 500..300000 ms.")
     return "ai timeout " + str(milliseconds)
 
 
@@ -237,9 +237,9 @@ def shell_reply(fd, line):
     message = (line + "\n").encode("utf-8")
     if not select.select([], [fd], [], 3)[1] or os.write(fd, message) != len(message):
         raise SystemExit("Incomplete serial write. Check the VM before retrying.")
-    deadline = time.monotonic() + (135 if line.startswith(("ask ", RECOVERY_PREFIX)) else 8)
+    deadline = time.monotonic() + (615 if line.startswith(("ask ", RECOVERY_PREFIX, "ai json ", "ai probe")) else 8)
     received = bytearray()
-    while len(received) < 65536:
+    while len(received) < 512 * 1024:
         left = deadline - time.monotonic()
         if left <= 0 or not select.select([fd], [], [], left)[0]:
             break

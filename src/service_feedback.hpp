@@ -33,7 +33,7 @@ inline Json correctionScope(Json args,const Json& refusal){
                 {"field",args.value("field",Json(nullptr))},{"value",row->at("value")}};
     }
     auto& value=row->at("value");
-    if((issue=="invalid_seconds"&&kind=="timer")||(issue=="invalid_running"&&kind=="stopwatch")||
+    if((issue=="invalid_drawing"&&kind=="drawing")||(issue=="invalid_seconds"&&kind=="timer")||(issue=="invalid_running"&&kind=="stopwatch")||
        (issue=="invalid_value"&&(kind=="counter"||action=="check.set"||
         action=="reminder.set"||action=="alarm.set"))){
         value=nullptr;
@@ -56,33 +56,81 @@ inline Json correctionScope(Json args,const Json& refusal){
     value.at(slot)=nullptr;
     return args;
 }
+// The proposed write is pinned before rendering. An invalid envelope can
+// still be repaired without giving the model a second choice of payload.
+inline bool sameWebShape(const Json& old,const Json& next,const Json& refusal){
+    if(old.value("action","")!="create"||!old.contains("data")||!next.contains("data"))return false;
+    auto pinned=old;
+    auto& rows=pinned.at("data");
+    const auto& out=next.at("data");
+    if(!out.is_array())return false;
+    if(rows.is_object()){
+        // A singleton field submitted without the required array.
+        if(!rows.contains("kind")||!rows.contains("id"))return false;
+        rows=Json::array({rows});
+        return pinned==next;
+    }
+    size_t n=refusal.value("field_index",rows.size());
+    if(!rows.is_array()||rows.size()!=out.size()||n>=rows.size())return false;
+    auto& row=rows[n];
+    if(!row.is_object()||!row.contains("id")||!row.contains("kind")||
+       !row.at("id").is_string()||!row.at("kind").is_string()||!out[n].is_object())return false;
+    // No changes to the field's identity, siblings, saved order or valid
+    // values. Only a missing value, an invalid check flag or surplus keys
+    // in the diagnosed row can be fixed. Decode the result again as usual.
+    if(!row.contains("value")){
+        if(row.size()!=2||!out[n].contains("value"))return false;
+        row["value"]=out[n].at("value");
+    }
+    const bool check=row.at("kind")=="check";
+    for(auto it=row.begin();it!=row.end();){
+        if(it.key()=="id"||it.key()=="kind"||it.key()=="value"||(check&&it.key()=="checked"))++it;
+        else it=row.erase(it);
+    }
+    if(check&&row.contains("checked")&&!row.at("checked").is_boolean()){
+        if(out[n].contains("checked")&&out[n].at("checked").is_boolean())row["checked"]=out[n].at("checked");
+        else row.erase("checked");
+    }
+    return pinned==next;
+}
+inline bool matchesMissingBindings(const Json& next,const Json& refusal,size_t i){
+    if(!next.is_object()||next.value("action","")!="create"||!next.contains("data")||
+       !next.at("data").is_array())return false;
+    Json expected;
+    if(refusal.contains("data_required")){
+        for(const auto& op:refusal.at("data_required")){
+            if(op.at("op_index")==i)expected=op.at("binding_ids");
+        }
+    }else if(refusal.contains("op_index")&&refusal.at("op_index")==i&&refusal.contains("binding_ids"))
+        expected=refusal.at("binding_ids");
+    if(!expected.is_array()||expected.empty()||expected.size()!=next.at("data").size())return false;
+    auto ids=Json::array();
+    for(const auto& item:next.at("data")){
+        if(!item.contains("kind")||!item.contains("id"))return false;
+        ids.push_back({item.at("kind"),item.at("id")});
+    }
+    std::sort(ids.begin(),ids.end());std::sort(expected.begin(),expected.end());
+    return ids==expected;
+}
 // A rejected UI batch may be redrawn. It is not authority to silently
 // rewrite the record going into another card, or to add a service write
 // to a previously independent illustration.
 inline bool sameWebData(const Json& before,const Json& after,const Json& refusal){
     if(before.is_null()||before==after)return true;
     if(!before.is_array()||!after.is_array()||before.size()!=after.size()||
-       !refusal.is_object()||refusal.value("status","")!="rejected")return false;
+       !refusal.is_object()||refusal.value("status","")!="rejected"||refusal.value("committed",false))
+        return false;
     const auto index=refusal.value("op_index",before.size());
+    const auto error=refusal.value("error","");
     for(size_t i=0;i<before.size();++i){
         if(before[i]==after[i])continue;
-        if(i!=index)return false;
-        const auto error=refusal.value("error","");
-        // A real persistent control with missing initial data can request
-        // exactly those fields. Core rechecks the binding set on install.
-        if(before[i].is_null()&&error=="invalid_data"&&refusal.contains("binding_ids")&&
-           !refusal.at("binding_ids").empty()&&after[i].is_object()&&after[i].contains("data")){
-            auto ids=Json::array();
-            for(const auto& item:after[i].at("data")){
-                if(!item.is_object()||!item.contains("kind")||!item.contains("id"))return false;
-                ids.push_back({item.at("kind"),item.at("id")});
-            }
-            auto pinned=refusal.at("binding_ids");
-            std::sort(ids.begin(),ids.end());std::sort(pinned.begin(),pinned.end());
-            if(ids==pinned)continue;
-            return false;
-        }
-        if(!before[i].is_object()||!after[i].is_object())return false;
+        // Bind only what the validated views requested before rollback.
+        if(before[i].is_null()&&error=="invalid_data"&&matchesMissingBindings(after[i],refusal,i))continue;
+        if(i!=index||!before[i].is_object())return false;
+        if(error=="invalid_data"&&after[i].is_null()&&before[i].contains("data")&&
+           before[i].at("data")==Json::array())continue; // No write was proposed.
+        if(!after[i].is_object())return false;
+        if(error=="invalid_data"&&sameWebShape(before[i],after[i],refusal))continue;
         if(error=="invalid_title"&&before[i].at("data")==after[i].at("data"))continue;
         auto pinned=correctionScope(before[i],refusal);
         if(pinned.is_null()||correctionScope(after[i],refusal)!=pinned)return false;

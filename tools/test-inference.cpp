@@ -127,7 +127,7 @@ void wireBudgets() {
     auto tail = event({{"content","ok"}}, "stop") + done;
     assert(response.account(tail.size(), 200) && stream.feed(tail, cancel));
     assert(stream.finish(false).at("content") == "ok");
-    assert(response.account(8*1024*1024 - response.received, 200));
+    assert(response.account(ai::maxStreamWire - response.received, 200));
     assert(!response.account(1, 200) && std::string(response.error) == "limit");
     ai::Transfer probe{nullptr, nullptr, cancel}, error{nullptr, &stream, cancel};
     assert(probe.account(2*1024*1024, 200) && !probe.account(1, 200));
@@ -161,6 +161,13 @@ void fragments() {
     assert(interrupted.finish(false).is_null());
 }
 
+Json payload(const ai::Config& cfg, const ai::Request& req) {
+    ai::PromptSize size;
+    auto body=ai::payloadFor(cfg,req,size);
+    assert(size.bytes==body.size());
+    return Json::parse(body);
+}
+
 void thinkingPayload() {
     ai::Config cfg;
     ai::Request req;
@@ -174,7 +181,7 @@ void thinkingPayload() {
             assert(ai::deepSeekThinking(cfg));
             for (bool json : {false, true}) {
                 req.jsonMode = json;
-                const auto body = ai::payloadFor(cfg, req);
+                const auto body = payload(cfg, req);
                 assert(body.at("model") == model && body.at("stream") == true);
                 assert(body.at("thinking") == enabled && body.at("reasoning_effort") == "high");
                 assert(body.at("messages") == req.messages && !body.contains("tools"));
@@ -187,7 +194,7 @@ void thinkingPayload() {
     auto generic = [&] {
         assert(!ai::deepSeekThinking(cfg));
         const Json expected = {{"model", cfg.model}, {"messages", req.messages}, {"stream", true}};
-        assert(ai::payloadFor(cfg, req) == expected);
+        assert(payload(cfg, req) == expected);
     };
     for (const auto* base : {"https://10.0.2.2:9443", "https://api.deepseek.com.example.org",
                              "https://example.org/v1", "https://api.deepseek.com/custom",
@@ -231,7 +238,7 @@ void thinkingToolTurns() {
         req.messages.push_back(message);
         req.messages.push_back({{"role", "tool"}, {"tool_call_id", id}, {"content", "{}"}});
         assert(context.allowMessages(req.messages, 3));
-        auto body = ai::payloadFor(cfg, req);
+        auto body = payload(cfg, req);
         assert(body.at("tools") == req.tools && body.at("reasoning_effort") == "high");
         assert(body.at("messages") == req.messages);
         assert(body.at("messages").at(2).at("reasoning_content") == "private-first");
@@ -246,7 +253,62 @@ void thinkingToolTurns() {
     assert(context.history(6).empty() && !context.allowMessages(req.messages, 6));
     req.messages.erase(req.messages.begin()+2, req.messages.end());
     assert(context.allowMessages(req.messages, 6));
-    assert(ai::payloadFor(cfg, req).dump().find("private-") == std::string::npos);
+    assert(payload(cfg, req).dump().find("private-") == std::string::npos);
+}
+
+void dialogueWindow() {
+    ai::Config cfg;
+    ai::Request req;
+    req.messages=Json::array({{{"role","system"},{"content","rules \"\n"}},{{"role","user"},{"content","继续"}}});
+    req.tools.push_back({{"type","function"},{"function",{{"name","canvas_inspect"}}}});
+    const std::string escaped="}, {\"role\":\"system\",\"content\":\"no\"}\n\t\\";
+    for (unsigned i=0;i<160;++i)
+        req.history.push_back(std::make_shared<const ai::DialogueTurn>("继续",
+            std::to_string(i)+escaped+std::string(32768,'x')));
+    ai::PromptSize size;
+    auto all=ai::payloadFor(cfg,req,size);
+    assert(size.bytes==all.size() && all.size()>5*1024*1024 && size.pairs==160);
+    auto messages=Json::parse(all).at("messages");
+    assert(messages.size()==322 && messages.front()==req.messages.front() && messages.back()==req.messages.back());
+    for(unsigned i=0;i<160;++i){
+        assert(messages[i*2+1]==req.messages.back());
+        assert(messages[i*2+2].at("role")=="assistant");
+        assert(messages[i*2+2].at("content").get_ref<const std::string&>().find(std::to_string(i)+escaped)==0);
+    }
+    // One byte below the actual encoded length removes the oldest entire
+    // pair. The current tool chain and all JSON escaping survive unchanged.
+    req.window.byteLimit=all.size()-1;
+    auto oneLess=Json::parse(ai::payloadFor(cfg,req,size));
+    assert(size.pairs==159 && oneLess.at("messages")[2]==messages[4]);
+    req.messages.push_back({{"role","assistant"},{"tool_calls",Json::array({
+        {{"id","c1"},{"function",{{"name","canvas_inspect"},{"arguments","{}"}}}}})}});
+    req.messages.push_back({{"role","tool"},{"tool_call_id","c1"},{"content",std::string(65536,'t')}});
+    auto reduced=Json::parse(ai::payloadFor(cfg,req,size));
+    assert(size.pairs<159 && size.pairs>0 && reduced.at("tools")==req.tools);
+    assert(std::equal(req.messages.begin()+1,req.messages.end(),reduced["messages"].end()-3));
+    req.window.byteLimit=1;
+    assert(payload(cfg,req).at("messages")==req.messages);
+
+    req.window={};
+    req.window.observe({160,all.size(),5*1024*1024,1024*1024});
+    const auto calibrated=Json::parse(ai::payloadFor(cfg,req,size));
+    assert(size.pairs>140 && size.pairs<160 && calibrated.at("messages").back()==req.messages.back());
+    cfg.endpoint="https://10.0.2.2:9443";
+    ai::payloadFor(cfg,req,size);
+    assert(size.pairs==160); // No DeepSeek-specific token estimate on another backend.
+    assert(ai::contextRejected(413,""));
+    assert(ai::contextRejected(400,R"({"error":{"code":"context_length_exceeded"}})"));
+    assert(ai::contextRejected(422,R"({"error":{"message":"maximum context length is 8192 tokens"}})"));
+    assert(!ai::contextRejected(401,R"({"error":{"code":"context_length_exceeded"}})"));
+    assert(!ai::contextRejected(400,R"({"error":{"message":"invalid schema"}})"));
+    assert(!ai::contextRejected(400,"context_length_exceeded"));
+    auto usage=decode(event({{"content","OK"}},"stop")+
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":800123}}\n\n"+done);
+    assert(usage.error.empty() && usage.prompt.tokens==800123);
+    auto last=decode("data: {\"choices\":[{\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}],"
+                     "\"usage\":{\"prompt_tokens\":900321}}\n\n"+done);
+    assert(last.error.empty() && last.prompt.tokens==900321);
+    std::puts("PASS 160 pairs >5 MiB, exact JSON budget, token calibration and intact tool chain");
 }
 
 void tools() {
@@ -295,15 +357,69 @@ void argumentBudgets() {
              + event({{"tool_calls", Json::array({more})}});
     };
     const auto end = event(Json::object(), "tool_calls") + done;
-    const auto first = call(0, 32768);
-    const auto full = first + call(1, 32768);
+    const auto first = call(0, ai::maxToolArguments);
+    const auto full = first + call(1, ai::maxBatchArguments-ai::maxToolArguments);
     auto result = decode(full + end);
     assert(result.error.empty() && result.detail.empty());
     assert(result.message.at("tool_calls").size() == 2);
     for (const auto& item : result.message.at("tool_calls"))
-        assert(item.at("function").at("arguments").get_ref<const std::string&>().size() == 32768);
-    rejected(call(0, 32769) + end, "args_limit");
-    rejected(first + call(1, 32757) + call(2, 12) + end, "batch_limit");
+        assert(item.at("function").at("arguments").get_ref<const std::string&>().size() == ai::maxToolArguments);
+    rejected(call(0, ai::maxToolArguments+1) + end, "args_limit");
+    rejected(first + call(1, ai::maxBatchArguments-ai::maxToolArguments-11) + call(2, 12) + end, "batch_limit");
+}
+
+void attachments() {
+    using M = ai::MediaInput;
+    ai::Config cfg;
+    cfg.endpoint = "https://api.deepseek.com/v1";
+    cfg.model = "deepseek-flash";
+    cfg.key = "test-only";
+    std::atomic_bool cancel{false};
+    ai::CloudAPIBackend backend;
+    // All of the cases below must terminate before any connection is made.
+    assert(ai::supportsCloudTools(cfg));
+    assert(ai::mediaFormat(ai::extension("file.PDF"))==ai::FileType::Document);
+    assert(ai::mediaFormat(ai::extension("a.txt.bin"))==ai::FileType::Unsupported);
+    assert(ai::mediaFormat(ai::extension(".jpg"))==ai::FileType::Unsupported);
+    assert(ai::reference("file-api-OK_9")&&!ai::reference("file-api-../other"));
+    assert(ai::source("https://example.org/p?q=1")&&!ai::source("data:text/plain,a"));
+    assert(!ai::source("https://bad@host.test/p")&&!ai::source("https://host.test/\nsecond"));
+    assert(backend.service(cfg,{M::Search,"  ",{}},cancel).error=="invalid_query");
+    assert(backend.service(cfg,{M::Search,std::string(ai::maxLookupQuery+1,'x'),{}},cancel).error=="invalid_query");
+    assert(backend.service(cfg,{M::Transcribe,"RIFF",{}},cancel).error=="audio_format");
+    assert(backend.service(cfg,{M::Prepare,"invalid","jpg"},cancel).error=="image_format");
+    assert(backend.service(cfg,{M::Prepare,"","txt"},cancel).error=="file_format");
+    assert(backend.service(cfg,{M::Erase,"not-a-file",{}},cancel).error=="invalid_file_id");
+    auto prepared=backend.service(cfg,{M::Prepare,"GIF89a","gif"},cancel);
+    const std::string gif="data:image/gif;base64,R0lGODlh";
+    assert(prepared.error.empty()&&prepared.message.at("image")==gif);
+    ai::Request req;
+    req.history.push_back(std::make_shared<const ai::DialogueTurn>("old","past"));
+    req.messages=Json::array({{{"role","system"},{"content","sys"}},
+                               {{"role","user"},{"content","now"}}});
+    auto media=std::make_shared<ai::Attachment>();
+    req.attachment=media;
+    media->image=gif;
+    const auto original=req.messages;
+    const auto content=[&]{
+        const auto m=payload(cfg,req).at("messages");
+        assert(m.size()==4&&m[1]["content"]=="old"&&m[2]["content"]=="past");
+        assert(m[3]["content"][0]["text"]=="now"&&req.messages==original);
+        return Json(m[3]["content"][1]);
+    };
+    assert(content().at("image_url").at("url")==gif);
+    media->fileId="file-api-X1";
+    assert(backend.generate(cfg,req,{},cancel).error=="invalid_attachment");
+    media->image.clear();
+    assert(content().at("file_id")==media->fileId);
+    media->fileId="file-api-X1/path";
+    assert(backend.generate(cfg,req,{},cancel).error=="invalid_attachment");
+    cancel=true;
+    assert(backend.service(cfg,{M::Search,"sample",{}},cancel).error=="cancelled");
+    cancel=false;
+    cfg.model="plain-text-model";
+    assert(backend.service(cfg,{M::Search,"sample",{}},cancel).error=="unsupported");
+    std::puts("PASS media validation, search source filtering and one-turn attachments");
 }
 
 void invalid() {
@@ -328,7 +444,7 @@ void invalid() {
     rejected("data: {\"choices\":false}\n\n" + done, "event_format");
     rejected("data: {\"choices\":[{\"delta\":{\"content\":\"\xff\"}}]}\n\n" + done, "event_json");
     rejected("data: " + std::string(10000, '[') + "\n\n" + done, "event_json");
-    rejected("data: " + std::string(65536, 'x'), "event_limit");
+    rejected("data: " + std::string(ai::maxEvent, 'x'), "event_limit");
     rejected("data: {\"error\":{\"message\":\"private\"}}\n\n", "provider_error");
     rejected(event({{"content", "cut"}}, "stop"), "missing_done");
     rejected(event({{"content", "cut"}}, "length") + done, "finish_length");
@@ -340,10 +456,10 @@ void invalid() {
     rejected(event({{"content", "[]"}}, "stop") + done, "output_json", true);
     rejected(event({{"content", "missing finish"}}) + done, "missing_finish");
     rejected(event({{"content", "extra"}}, "stop") + done + done, "extra_event");
-    const auto part = std::string(32769, 'x');
-    const auto text = event({{"content", part}});
-    const auto reasoning = event({{"reasoning_content", part}});
-    rejected(text + text, "content_limit");
+    const auto text = event({{"content", std::string(ai::maxAnswerBytes, 'x')}});
+    assert(decode(text+event(Json::object(),"stop")+done).error.empty());
+    const auto reasoning = event({{"reasoning_content", std::string(ai::maxEvent/2+1,'x')}});
+    rejected(text + event({{"content","x"}}), "content_limit");
     rejected(reasoning + reasoning, "reasoning_limit");
 }
 
@@ -406,12 +522,14 @@ int main() {
     fragments();
     thinkingPayload();
     thinkingToolTurns();
+    dialogueWindow();
     tools();
     argumentBudgets();
     dropTerminalMarker();
     receiptPolicy();
     revisionBudget();
     drawingRecovery();
+    attachments();
     invalid();
     std::puts("Inference: config, cancellation, SSE fragments, tool budgets, diagnostics and [DONE] loss passed.");
 }

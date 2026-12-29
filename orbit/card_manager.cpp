@@ -28,11 +28,13 @@ string address(int slot,unsigned stamp){return to_string(slot)+" "+to_string(sta
 const char* markupHint(const string& issue){
     if(issue=="invalid_html")return "Use a nonempty HTML fragment without elements/style JSON, scripts, embedded media, forms or links.";
     if(issue=="invalid_mixed_format")return "Remove the JSON style and elements keys. Use html and a plain CSS string in css. data is a sibling of html.";
-    if(issue=="invalid_html_tag")return "Use standard section, div, label, span, p, headings, button, input, textarea, time and inline svg only. No custom tags, form, head or embedded content.";
+    if(issue=="invalid_html_tag")return "Use standard section, div, label, span, p, headings, button, input, textarea, time, bound drawing canvas and inline svg only. No custom tags, form, head or embedded content.";
     if(issue=="invalid_metadata")return "Send body CONTENT only. Remove title, meta, base and link tags. Style the card using the css argument.";
     if(issue=="invalid_memo_body")return "Use an empty <textarea id='m' data-bind='memo.body'></textarea>. For a new record put data:[{\"kind\":\"memo\",\"id\":\"m\",\"value\":\"requested text\"}] outside the markup.";
+    if(issue=="invalid_drawing_bounds")return "Make the bound canvas visible and pointer-enabled. Size the paper in CSS with a real width and height inside the card, e.g. width:100% and height:calc(100vh - 72px).";
+    if(issue=="invalid_drawing_binding")return "Use <canvas id='pad' data-bind='drawing.surface'></canvas> with CSS dimensions. For new objects add {kind:'drawing',id:'pad',value:''} to data. Buttons data-target='pad' and data-action='drawing.pen', 'drawing.eraser', 'drawing.undo' or 'drawing.redo'. No scripts or width/height attributes.";
     if(issue=="invalid_editor")return "For display use output, not readonly input. Keypad: button data-action=calculator.press data-key=7 data-target=q with output data-bind=calculator.expression data-target=q. Only empty input type=text, input type=checkbox and textarea with id. Do not set value, checked, name, autofocus, contenteditable or event attributes.";
-    if(issue=="invalid_attribute")return "Check the indicated attribute. Shared attributes: id class style dir lang title role aria-label aria-hidden aria-labelledby aria-describedby. Only documented data-* bindings. Style via CSS classes. Omit name, checked, autofocus, handlers and URLs.";
+    if(issue=="invalid_attribute")return "Check the indicated attribute. Shared attributes: id class style dir lang title role aria-label aria-hidden aria-labelledby aria-describedby. Only documented data-* bindings. Style via CSS classes. Omit name, checked, autofocus, handlers and URLs. For drawing omit width, height, tabindex, aria-pressed and disabled. Use data-value for color and width.";
     if(issue=="invalid_css")return "Use ordinary CSS, @media or @keyframes. No external resources, imports, escaped names, host selectors or markup in CSS.";
     if(issue=="invalid_svg")return "Use inline SVG shapes, paths, gradients and text. Only local paint references url(#id). No script, image, use, foreignObject or SMIL.";
     if(issue=="invalid_graphic_bounds")return "An individual live SVG exceeds the viewport. Fit both dimensions and leave room for controls. Try a square wrapper with width:min(70vw,52vh);aspect-ratio:1 and svg at width:100%;height:100%.";
@@ -110,7 +112,12 @@ void CardsHost::describe(const UI& ui,Json& board,cp::Id turn,bool offer,const s
         board.at("windows").push_back(std::move(row));
     }
     if(offer){
+        if(ui.transcript.open)occupied.push_back(ui.transcript.box);
         auto free=largest(area,occupied);
+        if(!free.w&&ui.transcript.open){
+            occupied.pop_back();
+            free=largest(area,occupied);
+        }
         board["web_cards"]={{"slots",remaining},{"largest_viewportVU",sizeOf(free)},
             {"free_frame_vu",bounds(free)},{"bar_vu",bar},{"corner_radius_vu",1.6},{"controls_overlay_vu",{6,3}},{"grid_vu",canvas::workspace::gridStep},
             {"px_per_vu",ui.unit},{"time_and_save",ports}};
@@ -145,7 +152,9 @@ CardsHost::Json CardsHost::apply(UI& ui,cp::Id turn,const Json& args){
         out["op_index"]=index;
         if(auto hint=markupHint(issue))out["hint"]=hint;
         else if(issue=="invalid_data"||issue=="invalid_field"||issue=="invalid_kind"){
-            out["hint"]="Use data only for a new record. Supply [{kind,id,value}] outside HTML, unique IDs. No initial or data on patch.";
+            out["hint"]="Each new record needs its own non-empty data ARRAY outside HTML, even for one "
+                "field. Use only {id,kind,value} per row. Only check may add a boolean checked. "
+                "Timer value is integer seconds and starts automatically. No initial or data on patch.";
         }
         else if(issue=="object_field_change"){
             out["hint"]="A UI patch cannot change saved checklist text, timer duration or count. Omit those fields. "
@@ -209,9 +218,18 @@ CardsHost::Json CardsHost::apply(UI& ui,cp::Id turn,const Json& args){
         if(create||action=="patch"){
             Json definition=op;
             // Data and grants never enter a view definition or its inspect result.
-            if(definition.contains("initial"))return reject("invalid_data");
+            if(definition.contains("initial")){
+                auto failure=reject("invalid_data");
+                failure["data_detail"]="legacy";
+                failure["hint"]="Remove initial. Do not change any existing data array. No record data on patch.";
+                return failure;
+            }
             if(definition.contains("data")){
-                if(!create||!ports||!definition.at("data").is_array())return reject("invalid_data");
+                if(!create||!ports||!definition.at("data").is_array()){
+                    auto failure=reject("invalid_data");
+                    failure["data_detail"]=create&&ports?"envelope":"source";
+                    return failure;
+                }
                 d.data=std::move(definition["data"]);
                 d.dataTurn=turn;
                 definition.erase("data");
@@ -221,6 +239,13 @@ CardsHost::Json CardsHost::apply(UI& ui,cp::Id turn,const Json& args){
                 if(!issue.empty()){
                     auto failure=reject(issue);
                     if(badField>=0)failure["field_index"]=badField;
+                    if(issue=="invalid_data"){
+                        failure["data_detail"]=badField<0?"count":"field";
+                        if(badField<0)failure["hint"]="Omit empty data arrays. Each new record needs 1..64 fields.";
+                        else failure["hint"]="Correct ONLY the malformed row. Keep id, kind and value intact. "
+                            "Remove extra keys. Only kind=check may have an optional checked boolean. "
+                            "If only value was missing, supply it. Do not change any sibling, order or title.";
+                    }
                     return failure;
                 }
             }
@@ -271,6 +296,9 @@ CardsHost::Json CardsHost::apply(UI& ui,cp::Id turn,const Json& args){
         }else if(create)placeAuto.insert(i);
         if(action=="patch"||(!create&&c.full&&!d.full&&!op.contains("at")&&!op.contains("viewportVU")))
             keep.insert(i);
+        if(!placeAuto.count(i)&&(d.box.x+d.box.w>area.x+area.w||d.box.y+d.box.h>area.y+area.h))
+            return reject("no_space");
+        d.box=canvas::workspace::frame(d.box,area);
         d.view.measured=false;
     }
     for(int i:order)if(cards[i].published()&&!draft.count(i))occupied.push_back(cards[i].box);
@@ -282,7 +310,17 @@ CardsHost::Json CardsHost::apply(UI& ui,cp::Id turn,const Json& args){
         auto& d=draft.at(i);
         if(d.remove||placeAuto.count(i)!=size_t(automatic))continue;
         index=n;
-        if(automatic)d.box=place(d.box.w,d.box.h,area,occupied);
+        if(automatic){
+            // Prefer a free slot beside the answer. A large floating window
+            // must not turn the rest of the desktop into a hard exclusion.
+            if(ui.transcript.open)occupied.push_back(ui.transcript.box);
+            auto slot=place(d.box.w,d.box.h,area,occupied);
+            if(ui.transcript.open){
+                occupied.pop_back();
+                if(!slot.w)slot=place(d.box.w,d.box.h,area,occupied);
+            }
+            d.box=slot;
+        }
         // Existing overlaps are legal on an in-place edit. Maximizing a
         // window temporarily covers the board without reflowing its peers.
         if(!d.box.w||(!d.full&&!keep.count(i)&&!clear(d.box,area,occupied)))return reject("no_space");
@@ -615,6 +653,13 @@ void CardsHost::observe(UI& ui,int i,const Json& msg){
         }
         return;
     }
+    if(event=="drawing.begin"){
+        if(!c.next&&ports&&active==i&&hold==Hold::Body&&c.group.captured()&&
+           keys(msg,{"event","version","id"})&&c.document.canWrite("drawing.stroke",field(msg,"id")))
+            drawingHold=true;
+        return;
+    }
+    if(event=="drawing.page"){drawingPage(ui,c,v,msg);return;}
     if(event=="command"){act(ui,i,msg);return;}
     if(event=="layout"){
         if(!keys(msg,{"event","version","checked","rect","scroll","overflow"})||msg.size()!=6||
@@ -848,6 +893,7 @@ CardsHost::string CardsHost::restoreViews(UI& ui,std::vector<StoredView> views,b
         const int h=std::clamp(g[3].get<int>(),canvas::web::minHeight+bar,area.h);
         view.normal={std::clamp(g[0].get<int>(),area.x,area.x+area.w-w),
                      std::clamp(g[1].get<int>(),area.y,area.y+area.h-h),w,h};
+        view.normal=canvas::workspace::frame(view.normal,area);
         view.full=g[4].get<bool>()&&op.contains("resizable")&&op.at("resizable")==true;
         auto box=view.full?area:view.normal;
         op["op"]="create";op["viewportVU"]=sizeOf(box);op["at"]=Json::array({box.x,box.y});

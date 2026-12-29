@@ -53,12 +53,13 @@ void dial(int u){
     assert(op(ui,second)["status"]=="committed");
     ui.secondsOfDay=3*3600+15*60+30;
     ui.draw();
-    const auto at=[&](int x,int y){return ui.pixels[y*u*ui.W+x*u];};
+    assert(s.view.find("ai.dial")->bounds.x==9&&s.view.find("ai.another")->bounds.x==66);
+    const auto at=[&](int x,int y){return ui.pixels[(ui.top+y*u)*ui.W+ui.left+x*u];};
     // At :30 the red hand must cross six o'clock. The angles include fractional minutes.
-    assert(at(32,47)==0xe04455&&at(89,47)==0xe04455&&ui.liveSeconds);
-    assert(ui.hit(15*u,69*u).target==control&&ui.activate(control));
+    assert(at(33,47)==0xe04455&&at(90,47)==0xe04455&&ui.liveSeconds);
+    assert(ui.hit(ui.left+16*u,ui.top+69*u).target==control&&ui.activate(control));
     ui.draw();
-    assert(at(32,47)!=0xe04455&&at(89,47)==0xe04455);
+    assert(at(33,47)!=0xe04455&&at(90,47)==0xe04455);
     {
         // Rebuild without the original definitions, action log or IDs.
         UI fresh(160*u,100*u);
@@ -71,12 +72,26 @@ void dial(int u){
         assert(fresh.model.aiRoots.size()==2&&fresh.model.next==1);
         fresh.secondsOfDay=ui.secondsOfDay;
         fresh.draw();
-        auto red=[&](int x){return fresh.pixels[47*u*fresh.W+x*u]==0xe04455;};
-        assert(!red(32)&&red(89)&&fresh.liveSeconds);
-        auto toggle=fresh.hit(15*u,69*u).target;
+        auto red=[&](int x){return fresh.pixels[(fresh.top+47*u)*fresh.W+fresh.left+x*u]==0xe04455;};
+        assert(!red(33)&&red(90)&&fresh.liveSeconds);
+        auto toggle=fresh.hit(fresh.left+16*u,fresh.top+69*u).target;
         assert(toggle&&fresh.activate(toggle));
         fresh.draw();
-        assert(red(32)&&red(89));
+        assert(red(33)&&red(90));
+        // An old, unsnapped desktop must keep its manual state and
+        // embedded button coordinates when the new grid shrinks by 1 VU.
+        auto old=records;
+        old[0]["node"]["box"]={0,6,160,94};
+        old[0]["size"]={160,94};
+        old[0]["manual"]=true;
+        old[1]["node"]["box"]={109,35,48,64};
+        demo::Workbench smaller({0,0,159,99},true);
+        assert(canvas::desktop::restore(smaller,old)==2);
+        const auto* full=smaller.view.find("ai.dial");
+        const auto* edge=smaller.view.find("ai.another");
+        assert(full&&full->bounds.x==0&&full->bounds.y==6&&full->bounds.w==159&&full->bounds.h==93);
+        assert(smaller.runtime.manual(full->id)&&edge&&edge->bounds.x==108&&edge->bounds.y==33);
+        assert(edge->bounds.w==48&&edge->bounds.h==66&&edge->children.at(2).box.x==4);
         // Malformed local events or graphics must not drop a healthy peer.
         records[0]["node"]["children"][0]["marks"][0]["type"]="unsupported";
         demo::Workbench clean;
@@ -85,30 +100,30 @@ void dial(int u){
     }
     ui.secondsOfDay+=15;
     ui.draw();
-    assert(at(22,38)!=0xe04455&&at(79,38)==0xe04455);
+    assert(at(23,38)!=0xe04455&&at(80,38)==0xe04455);
     assert(ui.activate(reset));
     ui.draw();
-    assert(at(22,38)==0xe04455&&s.view.revision==2);
+    assert(at(23,38)==0xe04455&&s.view.revision==2);
     assert(s.move(id,17,21));
     assert(!ui.activate(control)); // stale hit
     {
         demo::Workbench moved;
         assert(canvas::desktop::restore(moved,canvas::desktop::capture(s))==2);
         const auto* dial=moved.view.find("ai.dial");
-        assert(dial&&dial->bounds.x==17&&dial->bounds.y==21&&moved.runtime.manual(dial->id));
+        assert(dial&&dial->bounds.x==18&&dial->bounds.y==21&&moved.runtime.manual(dial->id));
     }
     ui.draw();
-    assert(ui.hit(24*u,75*u).target==control);
+    assert(ui.hit(ui.left+25*u,ui.top+75*u).target==control);
     assert(op(ui,{{"kind","remove"},{"target",id}})["status"]=="committed");
     assert(!s.localEvent(control,0));
     assert(op(ui,input["ops"][0])["status"]=="committed");
     ui.draw();
-    assert(at(22,38)==0xe04455&&s.view.find("ai.dial")->id>id);
+    assert(at(23,38)==0xe04455&&s.view.find("ai.dial")->id>id);
 }
 void invalid(){
     UI ui(1280,800);
     auto& s=ui.model;
-    const int lastY=canvas::workspace::bottom-plan()["definitions"][0]["tree"]["h"].get<int>();
+    const int lastY=ui.model.runtime.discover().area.h-plan()["definitions"][0]["tree"]["h"].get<int>();
     {
         UI edge(1280,800);
         auto args=plan();
@@ -168,14 +183,14 @@ void documentedExample(){
     auto request=ai::parseArguments(markdown.substr(start,end-start));
     assert(submit02(ui,request)["status"]=="committed");
     ui.draw();
-    auto center=ui.pixels[172*ui.W+192];
-    auto button=ui.hit(192,248).target;
+    auto center=ui.pixels[(ui.top+172)*ui.W+ui.left+200];
+    auto button=ui.hit(ui.left+200,ui.top+248).target;
     assert(button&&ui.activate(button));
     ui.draw();
-    assert(ui.pixels[172*ui.W+192]!=center);
+    assert(ui.pixels[(ui.top+172)*ui.W+ui.left+200]!=center);
     assert(ui.activate(button));
     ui.draw();
-    assert(ui.pixels[172*ui.W+192]==center);
+    assert(ui.pixels[(ui.top+172)*ui.W+ui.left+200]==center);
 }
 int main(){
     documentedExample();
@@ -194,14 +209,14 @@ int main(){
     assert(node&&node->prefab=="local/Toggle"&&ui.model.view.find("ai.face")->marks.size()==70);
     const auto target=node->id;
     ui.secondsOfDay=30;
-    auto red=[&](){return ui.pixels[47*8*ui.W+80*8]==0xe04455;};
+    auto red=[&](){return ui.pixels[(ui.top+47*8)*ui.W+ui.left+81*8]==0xe04455;};
     ui.draw();
     assert(red());
-    assert(ui.hit(63*8,69*8).target==target&&ui.activate(target));
+    assert(ui.hit(ui.left+64*8,ui.top+69*8).target==target&&ui.activate(target));
     assert(!ui.model.localValue(ui.model.view.get(target)->eventTarget));
     ui.draw();
     assert(!red());
-    assert(ui.activate(ui.hit(93*8,69*8).target));
+    assert(ui.activate(ui.hit(ui.left+94*8,ui.top+69*8).target));
     ui.draw();
     assert(red()&&ui.model.view.revision==1);
     std::puts("PASS 0.2: raw marks, local ports, two isolated instances, 8/16 px, rollback and visibility");

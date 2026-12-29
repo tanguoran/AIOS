@@ -23,7 +23,7 @@ using canvas::workspace::gridX;
 constexpr int columns=canvas::workspace::width,step=canvas::workspace::gridStep;
 constexpr int gap=2,distanceLimit=12;
 constexpr int areaVU=columns*(bottom-top);
-constexpr int maxWidth=columns*45/100,maxHeight=(bottom-top)*60/100,maxFootprint=areaVU*22/100;
+constexpr int maxWidth=columns*45/100,maxHeight=canvas::workspace::up((bottom-top)*60/100),maxFootprint=areaVU*22/100;
 
 inline bool has(const std::vector<Id>& ids,Id id){
     return std::find(ids.begin(),ids.end(),id)!=ids.end();
@@ -35,7 +35,7 @@ inline bool close(Box a,Box b,int margin=gap){
     return a.x<b.x+b.w+margin&&b.x<a.x+a.w+margin&&a.y<b.y+b.h+margin&&b.y<a.y+a.h+margin;
 }
 inline int distance(Box a,Box b){return std::abs(a.x-b.x)+std::abs(a.y-b.y);}
-inline bool onGrid(Box b){return b.x>=gridX&&(b.x-gridX)%step==0&&b.y>=top&&(b.y-top)%step==0;}
+inline bool onGrid(Box b){return b.x>=gridX&&b.y>=top&&canvas::workspace::aligned(b);}
 
 struct Placement {
     Box box{};
@@ -130,6 +130,8 @@ struct Planner {
     // the other views, then stable reading order. An unrelated view cannot
     // win by moving a neighbour just to improve its margins.
     Placement find(int w,int h,const std::string& preferred={},bool allowShift=true)const{
+        if(!legalSize({0,0,w,h}))return {};
+        w=canvas::workspace::up(w);h=canvas::workspace::up(h);
         if(!legalSize({0,0,w,h})||w*h>remaining())return {};
         Placement best;
         using Rank=std::array<int,13>;
@@ -169,9 +171,12 @@ struct Planner {
             }
             const int cx=2*b.x+w-right,cy=2*b.y+h-end-top;
             const int edge=std::min({b.x-gridX,b.y-top,right-b.x-w,end-b.y-h});
-            // Prefer a free spot around both resting shell controls.
-            // The transient expanded Dock never triggers a reflow.
-            auto occluded=[&](Box box){return canvas::workspace::underControls(box,right,end);};
+            // Prefer an unobscured spot without reserving a permanent
+            // region when a floating system panel fills the workspace.
+            auto occluded=[&](Box box){
+                return canvas::workspace::underControls(box,right,end)||
+                    (policy.floatingPanel.w&&canvas::workspace::intersects(box,policy.floatingPanel));
+            };
             const int covered=occluded(b)+(first&&occluded(to))+(second&&occluded(other));
             Rank value{permission,count,delta,!preferred.empty()&&preferred!=dir,covered,neighbor,
                        directionCost,alignment,otherGap,-alignments,ref.w?edge:cx*cx+cy*cy,b.y,b.x};
@@ -251,7 +256,7 @@ struct Planner {
             for(int w=8;w<=maxWidth&&x+w<=right;++w){
                 h=std::min({h,limit[w],budget/w});
                 if(h<4)break;
-                height[w]=std::max(height[w],h);
+                if(w%step==0)height[w]=std::max(height[w],canvas::workspace::down(h));
             }
         }
         return height;
@@ -291,13 +296,13 @@ struct Planner {
                 if(other.box.w==p.box.w&&other.box.h==p.box.h)return;
             result.push_back(std::move(p));
         };
-        // 40 x 24 is offered only if that exact rectangle has a witness.
-        auto standard=find(40,24);
+        // 42 x 24 is offered only if that exact rectangle has a witness.
+        auto standard=find(42,24);
         if(standard&&standard.shifts.empty())add(standard);
         for(auto [w0,h0]:{std::pair{5,4},std::pair{2,1},std::pair{3,4}}){
             int score=0,width=0,h=0;
             for(int w=8;w<=maxWidth;++w){
-                const int v=std::min(height[w],(w*h0+w0-1)/w0);
+                const int v=canvas::workspace::down(std::min(height[w],(w*h0+w0-1)/w0));
                 if(v<4)continue;
                 const int value=w*v-std::abs(w*h0-v*w0)*6;
                 if(value>score){score=value;width=w;h=v;}

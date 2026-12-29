@@ -84,10 +84,8 @@ def base(arch, output, seed=False, orbit=False):
     if seed:
         init += "echo AIOS_HELPER_STARTED\n"
     drivers = ["virtio_blk", "ext4"]
-    if orbit:
-        drivers.append("virtio_snd")
     if not seed:
-        drivers += ["evdev", "virtio_input", "virtio-gpu", "virtio_net", "af_packet",
+        drivers += ["virtio_snd", "evdev", "virtio_input", "virtio-gpu", "virtio_net", "af_packet",
                     "virtio-rng", "qemu_fw_cfg", "xhci-pci", "hid-generic", "usbhid"]
     for src in packages(arch):
         with tarfile.open(src, ignore_zeros=True) as tar:
@@ -224,6 +222,8 @@ def assemble(arch, output, orbit=False):
         root.add("usr/bin/" + name, data, 0o100755)
     for name in ("media.bin", "type.bin", "ime.bin", "INPUT-NOTICES.txt"):
         root.add("usr/share/aios/" + name, (BUILD / name).read_bytes())
+    import voice
+    voice.install(arch, root)
     root.write(output / "rootfs.cpio.gz")
     (output / "rootfs.list").write_text("\n".join(sorted(root.names)) + "\n", newline="\n")
     (output / "SHA256SUMS").write_text("".join(

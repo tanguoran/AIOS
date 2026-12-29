@@ -130,15 +130,18 @@ class Session(Board):
         print("PASS text double click, next/previous page and PNG Open button", flush=True)
 
     def sheet(self, kind, timeout=60):
+        # The 90x60 dialog is centered with its origin on the nearest cell.
+        x, y = (3*(((n-size)//2+1)//3) for n, size in zip(self.area, (90, 60)))
+
         def verify():
             rgb = frame(self.m)
-            # The cancel button during reading starts 4 VU farther right than
-            # the confirm button. Error sheets have text instead of progress.
-            wide = self.crop(101, 71, 4, 3, rgb).count(self.primary) > 550
-            done = self.crop(40, 57, 80, 6, rgb).count(bytes.fromhex("118073")) > 40
+            # The error button starts 4 VU farther right than the confirm
+            # button. The error sheet shows text instead of progress.
+            wide = self.crop(x+65, y+52, 4, 3, rgb).count(self.primary) > 550
+            done = self.crop(x+4, y+36, 80, 6, rgb).count(bytes.fromhex("118073")) > 40
             if kind == "error":
-                return not wide and self.crop(106, 71, 13, 3, rgb).count(self.primary) > 1200 and \
-                    sum(v < 150 for v in self.crop(40, 50, 35, 3, rgb)[1::3]) > 130
+                return (not wide and self.crop(x+70, y+52, 13, 3, rgb).count(self.primary) > 1200
+                        and sum(v < 150 for v in self.crop(x+4, y+29, 35, 3, rgb)[1::3]) > 130)
             return wide and done == (kind == "installed")
         try:
             until(verify, "Unexpected installer state, expected " + kind, timeout)

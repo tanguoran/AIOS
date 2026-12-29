@@ -49,11 +49,13 @@ int main(){
     assert(!decide({{"action","answer"},{"targets",{"d4_1"}}}));
     assert(!decide({{"action","retrieve"},{"query","  "}}));
     assert(!decide({{"action","retrieve"},{"query","a\nb"}}));
-    assert(!decide({{"action","retrieve"},{"query",std::string(161,'a')}}));
+    assert(!decide({{"action","retrieve"},{"query",std::string(ai::maxLookupQuery+1,'a')}}));
     assert(decide({{"action","retrieve"},{"query","时钟"}}));
     assert(turn.deciding&&!grant.requested);
     assert(!decide({{"action","retrieve"},{"query","时钟"}}));
     assert(decide({{"action","retrieve"},{"query","window"}}));
+    assert(decide({{"action","retrieve"},{"query","layout"}}));
+    assert(decide({{"action","retrieve"},{"query",std::string(ai::maxLookupQuery,'b')}}));
     assert(!decide({{"action","retrieve"},{"query","inspect"}}));
     assert(turn.prompt().find("retrieve:")==std::string::npos);
     turn.navigation="homepage";
@@ -154,7 +156,7 @@ int main(){
     auto result=index.search({"时钟 clock"});
     assert(result["results"].size()==2&&result["results"][0]["source"]=="canvas.clock");
     assert(result["results"][1]["revision"]==42);
-    index.add("board.window.2",43,"clock "+std::string(2048,'a'));
+    index.add("board.window.2",43,"clock "+std::string(AgentKnowledge::maxBytes,'a'));
     for(unsigned i=0;i<20;++i)index.add("task.receipt",i,"clock");
     auto ranked=index.search({"CLOCK"});
     assert(ranked.dump().size()<=AgentKnowledge::maxBytes);

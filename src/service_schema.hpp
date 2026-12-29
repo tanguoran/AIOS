@@ -8,6 +8,10 @@ CREATE TABLE IF NOT EXISTS preferences(
  dark INTEGER NOT NULL CHECK(dark IN (0,1)), grid INTEGER NOT NULL CHECK(grid IN (0,1)),
  reduced INTEGER NOT NULL CHECK(reduced IN (0,1))
 ) STRICT;
+CREATE TABLE IF NOT EXISTS assistant_preferences(
+ owner INTEGER PRIMARY KEY, web_search INTEGER NOT NULL CHECK(web_search IN (0,1)),
+ read_aloud INTEGER NOT NULL CHECK(read_aloud IN (0,1))
+) STRICT;
 CREATE TABLE IF NOT EXISTS schedules(
  owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL,
  kind TEXT NOT NULL CHECK(kind IN ('alarm','reminder','event')),
@@ -48,12 +52,31 @@ CREATE TABLE IF NOT EXISTS laps(
  elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms>=0), PRIMARY KEY(owner,oid,field,position),
  FOREIGN KEY(owner,oid,field) REFERENCES watches(owner,oid,field) ON DELETE CASCADE
 ) STRICT;
+-- Position zero is the empty sheet. A clear starts a new visible range.
+-- Undo moves the cursor, including across a clear. A new edit after undo
+-- replaces only the redo tail of that same drawing in the same transaction.
+CREATE TABLE IF NOT EXISTS drawings(
+ owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL,
+ cursor INTEGER NOT NULL DEFAULT 0 CHECK(cursor>=0),
+ tail INTEGER NOT NULL DEFAULT 0 CHECK(tail>=cursor),
+ branch INTEGER NOT NULL DEFAULT 0 CHECK(branch>=0),
+ PRIMARY KEY(owner,oid,field), FOREIGN KEY(owner,oid) REFERENCES objects(owner,oid) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS drawing_steps(
+ owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL,
+ position INTEGER NOT NULL CHECK(position>0),
+ base INTEGER NOT NULL CHECK(base>=0 AND base<=position),
+ used INTEGER NOT NULL CHECK(used>=0), stroke TEXT NOT NULL,
+ PRIMARY KEY(owner,oid,field,position),
+ FOREIGN KEY(owner,oid,field) REFERENCES drawings(owner,oid,field) ON DELETE CASCADE
+) STRICT;
 CREATE VIEW IF NOT EXISTS field_index AS
  SELECT owner,oid,field,kind FROM properties
  UNION ALL SELECT owner,oid,field,kind FROM schedules
  UNION ALL SELECT owner,oid,field,'contact' FROM contacts
  UNION ALL SELECT owner,oid,field,kind FROM entries
- UNION ALL SELECT owner,oid,field,'stopwatch' FROM watches;
+ UNION ALL SELECT owner,oid,field,'stopwatch' FROM watches
+ UNION ALL SELECT owner,oid,field,'drawing' FROM drawings;
 CREATE TABLE IF NOT EXISTS pending(
  owner INTEGER NOT NULL, oid TEXT NOT NULL, field TEXT NOT NULL, kind TEXT NOT NULL,
  fire_ms INTEGER NOT NULL, installed_ms INTEGER NOT NULL,

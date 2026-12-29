@@ -5,6 +5,7 @@
 #include "canvas_core.hpp"
 #include "desktop_canvas.hpp"
 #include "folder_cards.hpp"
+#include "arrange_service.hpp"
 #include "file_open.hpp"
 #include "dock_input.hpp"
 #include "personal_client.hpp"
@@ -13,8 +14,10 @@
 #include "native_event.hpp"
 #include "conversation.hpp"
 #include "key_port.hpp"
+#include "voice.hpp"
 #include "local_key.hpp"
 #include <sys/resource.h>
+#include <sys/stat.h>
 #ifdef AIOS_ORBIT
 #include "host.hpp"
 #include "downloads.hpp"
@@ -45,8 +48,22 @@ class Session {
     Workbench& s;
     canvas::CoreClient core;
     canvas::desktop::Native desktop;
+    canvas::DesktopSlot answerPrefs{"answer"};
+    int barOffset=0;
+    double barFraction=0;
+    void startAnswers();
+    void saveAnswers();
+    void copyAnswer(const string&);
+    void answerAction(const string&);
+    bool answerPointer(const Input&,bool&);
     folder::Controller folders{ui};
+    canvas::arrange::Service organizer{ui,folders};
+    void arrangeDesktop(const string&);
     opening::Manager file{ui};
+    folder::Entry selectedAttachment;
+    string pendingQuestion;
+    bool attachmentTick();
+    void detach();
 #ifdef AIOS_ORBIT
     downloads::Manager downloads{ui,folders};
 #endif
@@ -78,6 +95,12 @@ class Session {
     void keyInput(const Input&);
     Hit held{};
     using Clock=std::chrono::steady_clock;
+    voice::Device audio;
+    Clock::time_point listenAt{},meterAt{};
+    bool swallowRelease=false;
+    bool voiceTick();
+    bool voiceInput(const Input&);
+    void stopVoice();
     Clock::time_point retryAt{},refreshPreferences{},keyDeadline{};
     uint64_t heldPreferences=0;
     int64_t heldPrefsRev=0;
@@ -90,7 +113,7 @@ class Session {
     void updateClock();
     void dispatch(const string&);
     void keyboard(int);
-    void submit(const string&);
+    void submit(const string&,ai::MediaInput input={});
     void preview();
     void confirm();
     void release();
@@ -100,6 +123,9 @@ public:
     Session(UI& u,ai::Conversation& chat,ai::LocalKey& key):ui(u),s(ui.model),chat(chat),localKey(key){}
     void run(canvas::Display&,Questions&,ai::KeyPort&);
 };
+#include "answer_input.hpp"
+#include "voice_input.hpp"
+
 void Session::dockAction(const string& id,canvas::wm::App selected){
     using namespace canvas::wm;
     Dock::Button b;
@@ -118,6 +144,7 @@ void Session::dockAction(const string& id,canvas::wm::App selected){
         b.app=w->app;
     }else if(!shelf.resolve(ui,id,b,operation))return;
     const auto k=b.target;
+    if(ui.transcript.open&&k.kind!=Kind::Answer)ui.blurAnswers();
     auto* win=ui.windows.get(k);
     auto* external=ui.windows.external;
     ui.focus.clear();
@@ -156,6 +183,11 @@ void Session::dockAction(const string& id,canvas::wm::App selected){
         }
         if(k.kind==Kind::Folder)accepted=folders.activate(k);
         if(k.kind==Kind::Launcher)accepted=ui.dock.showing();
+        if(k.kind==Kind::Answer&&ui.transcript.open&&ui.transcript.key()==k){
+            if(operation==Action::Close)ui.blurAnswers(true);
+            else ui.readAnswers();
+            accepted=true;
+        }
         if(k.kind==Kind::Settings)accepted=ui.prefs.visible()&&k.generation==ui.prefs.generation;
         if(accepted&&operation!=Action::Minimize&&operation!=Action::Close&&k.kind!=Kind::Linux)ui.windows.raise(k);
     }
@@ -206,6 +238,7 @@ bool Session::systemInput(const Input& e,bool& redraw){
         if(!s.notice.empty())noticeUntil=std::time(nullptr)+3;
         return true;
     }
+    if(ui.cloud&&answerPointer(e,redraw))return true;
     if(!heldElsewhere&&ui.cloud
 #ifdef AIOS_ORBIT
        &&!linuxApps.captured()
@@ -293,23 +326,74 @@ void Session::confirm() {
     }
     ui.panel=Panel::None;
 }
-void Session::submit(const string& text) {
+#include "attachment_input.hpp"
+void Session::submit(const string& text,ai::MediaInput input) {
     if(!ui.enabled){
         chat.discardPermission();
         s.notice=ui.credential.available?"请到设置 F6 解锁 DeepSeek API Key":"模型未连接，请先连接模型";
         return;
     }
+    stopVoice();
+    if(!ui.attachmentName.empty()){
+        if(!ui.typing||text.empty()||!chat.mediaAvailable()||ui.working||ui.preparingAttachment||
+           selectedAttachment.name!=ui.attachmentName||!file.prepare(selectedAttachment)){
+            s.notice="附件尚未就绪，未发送";return;
+        }
+        pendingQuestion=text;
+        ui.preparingAttachment=true;
+        return;
+    }
     ui.typing=false;
     ui.prompt.reset();
-    auto reply=chat.command("?"+text);
+    auto reply=chat.command("?"+text,nullptr,std::move(input));
     if(!reply.empty()){
-        ui.answer=reply;ui.page=0;ui.localReceipt=true;
+        ui.answerStatus(reply);
     }
     ui.reading=false;
+}
+void Session::arrangeDesktop(const string& action){
+    using namespace canvas::arrange;
+    if(!ui.organizer||ui.typing||ui.working||ui.layoutPending||
+       (ui.panel!=Panel::None&&ui.panel!=Panel::Layout))return;
+    const bool chooser=ui.panel==Panel::Layout;
+    if(action=="organize/resize"){
+        if(chooser)ui.arrangementResize=!ui.arrangementResize;
+        return;
+    }
+    Options options;
+    options.resize=!chooser||ui.arrangementResize;
+    const bool undo=action=="organize/undo";
+    if(action=="organize/columns")options.style=Style::Columns;
+    else if(action=="organize/rows")options.style=Style::Rows;
+    else if(action=="organize/focus"){
+        options.style=Style::Focus;
+        const auto scene=organizer.read();
+        const int i=scene.index(ui.windows.focused());
+        if(i>=0&&!scene.items[i].tile.locked)options.lead=i;
+    }else if(!undo&&action!="organize/balanced")return;
+    ui.panel=Panel::None;
+    ui.dock.fold();
+    auto result=organizer.run(options,undo);
+    if(result.error){
+        const string code=result.error;
+        if(code=="no_space")s.notice="空间不足";
+        else if(code=="locked_overlap")s.notice="固定项冲突";
+        else if(code=="nothing_to_arrange")s.notice="暂无可排项";
+        else if(code=="nothing_to_undo")s.notice="暂无可撤销";
+        else if(code=="scene_changed")s.notice="布局已变化";
+        else if(code=="finish_dialog")s.notice="请关闭弹窗";
+        else s.notice="请稍后重试";
+    }else if(!result.changed())s.notice="已整理";
+    else{
+        chat.surfaceChanged();
+        s.notice=undo?"已撤销排列":"已整理 "+std::to_string(result.count)+" 项";
+    }
+    noticeUntil=std::time(nullptr)+3;
 }
 void Session::dispatch(const string& a) {
     if(a.empty())return;
     ui.focus.clear();
+    if(a.rfind("organize/",0)==0){arrangeDesktop(a);return;}
     if(a=="folders"&&ui.cloud&&(ui.panel==Panel::Library||ui.panel==Panel::None)){
         if(ui.panel==Panel::Library)personal.library(ui,"library");
         ui.reading=false;ui.typing=false;
@@ -336,6 +420,16 @@ void Session::dispatch(const string& a) {
         if(ui.panel==Panel::Context||ui.panel==Panel::Layout){
             // Never accept disclosure or an arrangement with a generic Enter.
             if(a=="cancel"){ui.panel=Panel::None;return;}
+            if(ui.panel==Panel::Context&&a=="open-chat"){
+                ui.panel=Panel::None;
+                ui.readAnswers();
+                return;
+            }
+            if(ui.panel==Panel::Context&&a=="forget-chat"){
+                ui.panel=Panel::None;
+                s.notice=chat.command("@forget")=="History cleared."?"已清空对话":"正在清空对话";
+                return;
+            }
             if(a.rfind("consent/",0)!=0&&a.rfind("arrange/",0)!=0)return;
             const bool allow=ui.panel==Panel::Context;
             if(allow!=(a.rfind("consent/",0)==0))return;
@@ -354,6 +448,7 @@ void Session::dispatch(const string& a) {
         return;
     }
     s.notice.clear();
+    if(a=="connect-key"||a=="context"||a=="power")stopVoice();
     if(a=="connect-key"&&ui.credential.available){openKey();return;}
     if(ui.cloud&&a=="preferences"&&!ui.working&&!ui.typing){
         ui.reading=false;
@@ -396,22 +491,29 @@ void Session::dispatch(const string& a) {
     if(a=="layout"&&ui.cloud&&!ui.working){
         ui.typing=ui.reading=false;
         chat.showPreview();
+        ui.arrangementResize=true;
+        if(ui.organizer)ui.arrangementUndo=organizer.canUndo(organizer.read());
         ui.panel=Panel::Layout;
         return;
     }
+    if(a.rfind("answer/",0)==0){answerAction(a);return;}
     if(a=="stop"){chat.stop();return;}
-    if(a=="close-chat"){ui.typing=ui.reading=false;ui.prompt.reset();return;}
+    if(a=="silence"){stopVoice();return;}
+    if(a=="detach"){detach();return;}
+    if(a=="pick-file"){
+        if(!chat.mediaAvailable()){s.notice="请先连接 DeepSeek";return;}
+        dispatch("folders");s.notice="选中文件后点「问 AI」，输入问题再发送";return;
+    }
+    if(a=="close-chat"){detach();ui.typing=ui.reading=false;ui.prompt.reset();return;}
     if(a=="read"){
-        // An answer sheet changes the hit map and covers the very targets
-        // the agent is inspecting. Queue it until the turn has settled.
+        // Opening the card changes the hit map. Defer new windows until
+        // verification settles. An already persistent card can stay live.
         if(ui.working)ui.expandAnswer=!ui.expandAnswer;
-        else ui.reading=true;
+        else ui.readAnswers();
         ui.typing=false;
         return;
     }
-    if(a=="prev-page"){ui.page=std::max(0,ui.page-1);return;}
-    if(a=="next-page"){++ui.page;return;}
-    if(a=="prompt"&&!ui.working){ui.typing=true;ui.reading=false;return;}
+    if(a=="prompt"&&!ui.working){ui.typing=true;ui.blurAnswers();return;}
     if(a=="resume-visuals"){
         s.dismissed=s.quiet=false;
         s.runtime.suppress(false);
@@ -425,11 +527,11 @@ void Session::dispatch(const string& a) {
         }
         submit(canvas::input::normalize(ui.prompt.draft,false));return;
     }
-    if(a=="clear"||a=="quiet")chat.stop();
+    if(a=="clear"||a=="quiet"){stopVoice();chat.stop();}
     if(a=="power")ui.panel=Panel::Power;
     if(a=="help")ui.panel=Panel::Help;
     if(a=="quiet")s.toggleQuiet();
-    if(a=="clear"){s.clear();ui.answer.clear();ui.reading=false;}
+    if(a=="clear"){s.clear();ui.clearAnswer();ui.reading=false;}
     if(a=="closeExplorer")s.close("explorer");
     for(int i=0;i<4;++i)if(a=="browse"+std::to_string(i))s.selectExplorer(i);
     if(a=="clock"){
@@ -462,7 +564,7 @@ void Session::dispatch(const string& a) {
 #include "key_dialog.hpp"
 
 void Session::keyboard(int key) {
-    if(key==KEY_ESC&&held.action=="prefs-move"){cancelGesture();return;}
+    if(key==KEY_ESC&&(held.action=="prefs-move"||held.window.kind==canvas::wm::Kind::Answer)){cancelGesture();return;}
     if(key==KEY_ESC&&(held.action=="drag"||held.target||ui.slider.target||BoardControls::owns(held))){
         cancelGesture();
         return;
@@ -508,16 +610,22 @@ void Session::keyboard(int key) {
         if(key==KEY_G){dispatch("layout");return;}
         if(key==KEY_K){dispatch("context");return;}
         if(ui.reading&&key!=KEY_TAB&&key!=KEY_ENTER&&key!=KEY_SPACE){
-            if(key==KEY_ESC)dispatch("close-chat");
-            if(key==KEY_UP||key==KEY_LEFT)dispatch("prev-page");
-            if(key==KEY_DOWN||key==KEY_RIGHT)dispatch("next-page");
+            auto& c=ui.transcript;
+            if(key==KEY_ESC)dispatch("answer/close");
+            if(key==KEY_UP||key==KEY_DOWN)c.scroll((key==KEY_UP?-1:1)*c.row);
+            if(key==KEY_LEFT||key==KEY_PAGEUP)c.scroll(c.row-c.viewport);
+            if(key==KEY_RIGHT||key==KEY_PAGEDOWN)c.scroll(c.viewport-c.row);
+            if(key==KEY_HOME)c.go(AnswerCard::Jump::First);
+            if(key==KEY_END)c.go(AnswerCard::Jump::End);
             return;
         }
     }
     if(key==KEY_TAB){
         ui.slider={};
         std::vector<string> choices;
-        for(auto& h:ui.hits)if(!h.action.empty()&&h.action.rfind("ime/",0)!=0&&h.action!="lib-edit"&&h.action.rfind("dock/",0)!=0&&h.action.rfind("linux/",0)!=0&&h.action!="drag"&&h.action!="prefs-move"&&!BoardControls::owns(h)&&
+        for(auto& h:ui.hits)if((!ui.reading||ui.panel!=Panel::None||h.window.kind==canvas::wm::Kind::Answer)&&
+                h.action!="answer/move"&&h.action!="answer/resize"&&h.action!="answer/bar"&&h.action!="answer/scroll"&&
+                !h.action.empty()&&h.action.rfind("ime/",0)!=0&&h.action!="lib-edit"&&h.action.rfind("dock/",0)!=0&&h.action.rfind("linux/",0)!=0&&h.action!="drag"&&h.action!="prefs-move"&&!BoardControls::owns(h)&&
 #ifdef AIOS_ORBIT
                 h.action!="surface"&&
 #endif
@@ -582,6 +690,7 @@ void Session::preview() {
     if(width>0)s.setWait(int(std::round(x*s.recent.ms[2]/width)));
 }
 void Session::release() {
+    listenAt={};
     s.runtime.busy(0);
     if(held.action.rfind("prefs-",0)==0){
         if(heldPreferences==ui.prefs.generation&&ui.panel==Panel::None){
@@ -629,9 +738,14 @@ void Session::release() {
     held={};ui.drag={};ui.slider={};
 }
 void Session::cancelGesture() {
+    listenAt={};
     ui.ime.reset();keys.reset();press.clear();selecting.clear();switchOrder.clear();
     repeatKey=-1;repeatOwner.clear();
     canvas::input::clipboard().cancelPaste();
+    if(ui.transcript.placing){
+        ui.transcript.box=ui.transcript.origin;
+        ui.transcript.placing=false;
+    }
     if(ui.prefs.dragging){
         ui.prefs.box=ui.prefs.origin;
         ui.prefs.dragging=false;
@@ -655,11 +769,13 @@ void Session::paint(canvas::Display& display) {
     spareHits.swap(ui.hits);
     sparePixels.swap(ui.pixels);
     ui.layoutPending=chat.previewAvailable();
+    ui.auxiliaryUndo=chat.auxiliaryUndoAvailable();
     ui.selectedView=chat.selectedView();
     // During a captured move/resize the frame and its hit map are live,
     // but no exit animation can start from an intermediate placement.
     // Refresh the motion cache on release, just as for native card drags.
-    bool placing=ui.folders.dragging||ui.dock.dragging;
+    if(std::exchange(ui.transcript.cleared,false))motion.reset();
+    bool placing=ui.folders.dragging||ui.dock.dragging||ui.transcript.placing;
 #ifdef AIOS_ORBIT
     placing|=app.placing()||linuxApps.placing();
 #ifdef AIOS_WEB_CARDS
@@ -735,8 +851,12 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
     if(ui.cloud)personal.readPreferences(ui);
     const bool unlockAtBoot=ui.credential.available&&!ui.enabled&&localKey.state()==ai::LocalKey::State::Saved;
     shelf.start(ui);
+    if(ui.cloud)startAnswers();
 #ifndef AIOS_CARDS
-    if(ui.cloud){desktop.open(s);folders.start();}
+    if(ui.cloud){
+        ui.organizer=&organizer;
+        desktop.open(s);folders.start();
+    }
 #endif
 #ifdef AIOS_ORBIT
     downloads.start();
@@ -760,6 +880,8 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
     for(;;){
         Input e;
         int wait=folders.timeout(motion.wait(Clock::now()));
+        if(audio.listening()||listenAt!=Clock::time_point{})wait=std::min(wait,20);
+        if(audio.speaking())wait=std::min(wait,80);
         if(file.reading()||ui.credential.busy)wait=std::min(wait,40);
 #ifdef AIOS_ORBIT
         if(downloads.busy())wait=std::min(wait,40);
@@ -823,6 +945,8 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                          question=="@context revoke"||question=="@context share off"||
                          question=="@context pause"||question=="@context cancel";
             if(ui.panel==Panel::Credential&&question=="@off")keyDiscarded=true;
+            if(privacy){stopVoice();detach();}
+            if(audio.listening()&&chat.isQuestion(question))return "Busy. Listening.";
             if(privacy&&(ui.panel==Panel::Context||ui.panel==Panel::Layout))ui.panel=Panel::None;
             if(!privacy&&(ui.panel!=Panel::None||ui.typing||!held.action.empty()||folders.captured()||folders.editor())){
                 if(chat.isQuestion(question))chat.discardPermission();
@@ -841,7 +965,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
             }
             auto answer=chat.command(question,&questions);
             if(ui.cloud&&ui.enabled&&!answer.empty()&&question[0]=='?'&&!ui.working){
-                ui.answer=answer;ui.page=0;ui.localReceipt=true;
+                ui.answerStatus(answer);
             }
             if(!s.notice.empty())noticeUntil=std::time(nullptr)+3;
             return answer;
@@ -861,6 +985,31 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
             if(e.type==Input::Key&&e.value==KEY_ESC)chat.stop();
         }else if(input&&ui.panel==Panel::Credential){
             keyInput(e);
+        }else if(input&&ui.preparingAttachment){
+            if(e.type==Input::Cancel||e.type==Input::Down||(e.type==Input::Key&&e.value==KEY_ESC)){
+                detach();
+                swallowRelease=e.type==Input::Down;
+                s.notice="附件已取消，未发送";noticeUntil=std::time(nullptr)+3;
+            }
+        }else if(input&&voiceInput(e)){
+            // A long press and its release must never fall through to an app.
+        }else if(input&&e.type==Input::Key&&e.value==KEY_ESC&&ui.working&&chat.mediaInFlight()&&
+                 ui.panel==Panel::None&&!ui.typing&&!ui.ime.active()&&!hasCapture()&&!folders.editor()&&
+                 !ui.dock.showing()){
+            // After submit the originating folder remains focused. Its
+            // selection must not absorb cancellation of a pending upload.
+            chat.stop();
+        }else if(input&&ui.organizer&&e.value==KEY_F8&&
+                 (e.type==Input::Key||e.type==Input::KeyUp||e.type==Input::KeyRepeat)){
+            // Consume the complete shortcut before forwarding input to clients.
+            if(e.type==Input::Key&&ui.panel==Panel::None&&!ui.working&&!ui.typing&&
+               !ui.ime.active()&&!hasCapture()){
+                // The modifier keys were already processed by textInput.
+                // This F8 edge is intercepted before e.mods is populated.
+                const int modifiers=keys.mods();
+                if(modifiers==2)dispatch("layout");
+                else if(modifiers==0||modifiers==1)dispatch(modifiers?"organize/undo":"organize/balanced");
+            }
         }else if(input&&textInput(e,redraw)){
             // Coalesce only adjacent prompt edits. Never cross an edge
             // which can change the owner, confirm an action or submit text.
@@ -920,7 +1069,8 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
 #endif
 #endif
         }else if(input&&(e.type==Input::KeyUp||e.type==Input::KeyRepeat)){
-            redraw=e.type==Input::KeyRepeat&&(e.value==KEY_LEFT||e.value==KEY_RIGHT);
+            redraw=e.type==Input::KeyRepeat&&(e.value==KEY_LEFT||e.value==KEY_RIGHT||
+                (ui.reading&&(e.value==KEY_UP||e.value==KEY_DOWN||e.value==KEY_PAGEUP||e.value==KEY_PAGEDOWN)));
             if(redraw)keyboard(e.value);
         }else if(input){
             if(e.type==Input::Key){
@@ -939,6 +1089,8 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                 if(e.type==Input::Down) {
                     ui.focus.clear();ui.slider={};
                     held=ui.hit(e.x,e.y);sx=e.x;sy=e.y;
+                    if(held.action=="prompt"&&ui.cloud&&!ui.working)
+                        listenAt=Clock::now()+std::chrono::milliseconds(480);
                     if(held.action.rfind("prefs-",0)==0){
                         heldPreferences=ui.prefs.generation;
                         heldPrefsRev=ui.prefs.state.revision;
@@ -948,11 +1100,6 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
                     // A focus click may precede the first tablet position.
                     // Do not drag a window from the synthetic initial centre.
                     if(!positioned&&(held.action=="drag"||BoardControls::owns(held)))held={};
-                    if(ui.panel==Panel::None){
-                        if(ui.reading&&held.action!="sheet"&&held.action!="prev-page"&&
-                            held.action!="next-page"&&held.action!="close-chat"&&
-                            held.action!="prompt"&&held.action!="stop")ui.reading=false;
-                    }
                     s.runtime.busy(held.owner);
                     if(held.target)ui.previewSlider(held.target,ui.mx);
                     if(held.action=="slider")preview();
@@ -982,6 +1129,7 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         }
         bool changed=shelf.tick(ui);
         changed|=file.tick(folders.takeOpen());
+        changed|=attachmentTick();
         changed|=folders.tick();
         if(folders.takePlacement()){chat.surfaceChanged();changed=true;}
 #ifdef AIOS_ORBIT
@@ -1013,6 +1161,12 @@ void Session::run(canvas::Display& display,Questions& questions,ai::KeyPort& por
         }
 #endif
         changed|=chat.tick();
+        changed|=voiceTick();
+        if(std::exchange(ui.cleanupWarning,false)){
+            s.notice="云端附件清理未确认，请检查账户文件";
+            noticeUntil=std::time(nullptr)+8;
+            changed=true;
+        }
         if(ui.prefs.visible()&&Clock::now()>=refreshPreferences&&
            (!ui.prefs.state.valid||std::find(ui.prefs.rows.begin(),ui.prefs.rows.end(),aios::settings::Network)!=ui.prefs.rows.end())){
             refreshPreferences=Clock::now()+std::chrono::seconds(3);
@@ -1061,8 +1215,16 @@ int main(){
     canvas::Display display;
     demo::Questions questions;
     if(!questions.open())std::fputs("Questions unavailable\n",stderr);
-    if(!display.open()||setgroups(0,nullptr)||setgid(1000)||setuid(1000))return 1;
-    demo::UI ui(display.width(),display.height());
+    if(!display.open())return 1;
+    // The web runtime has a separate device namespace with playback only.
+    // Use the existing trusted UI identity, never make capture world-readable.
+    if(boot.network)for(auto node:{"/dev/snd/controlC0","/dev/snd/pcmC0D0c","/dev/snd/pcmC0D0p","/dev/snd/timer"}){
+        struct stat st{};
+        if(!lstat(node,&st)&&S_ISCHR(st.st_mode)&&(chmod(node,0600)||chown(node,1000,1000)))
+            std::fputs("VOICE device unavailable\n",stderr);
+    }
+    if(setgroups(0,nullptr)||setgid(1000)||setuid(1000))return 1;
+    demo::UI ui(display.width(),display.height(),boot.network||boot.canvas02);
     ui.hostCursor=boot.hostCursor;
     ui.credential.available=boot.network;
     if(!ui.openType("/usr/share/aios/type.bin"))return 1;

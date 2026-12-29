@@ -16,7 +16,7 @@ using namespace ai::assist::sizing;
 void checkContract() {
     const auto mode=Presentation::Compose;
     // UTF-8 byte limits apply before parsing, independently of the DOM size.
-    static_assert(ai::maxToolArguments==32768);
+    static_assert(ai::maxToolArguments==65536);
     std::string bytes=R"({"q":"问"})";
     bytes.append(ai::maxToolArguments-bytes.size(), ' ');
     assert(ai::parseArguments(bytes).at("q")=="问");
@@ -61,10 +61,10 @@ void checkContract() {
     ai::Assistance a;
     const auto catalog=ai::execute(s,"canvas_discover",Json::object(),{},mode,&a);
     assert(catalog.at("limits").at("args_bytes")==ai::maxToolArguments);
-    assert(catalog.at("limits").at("batch_args_bytes")==65536);
+    assert(catalog.at("limits").at("batch_args_bytes")==ai::maxBatchArguments);
     assert(catalog.at("limits").at("definitions_bytes")==8192);
     for(const auto& prompt:{ai::adaptivePrompt({}),ai::systemPrompt(mode)}) {
-        assert(prompt.find("32768 UTF-8 bytes")!=std::string::npos);
+        assert(prompt.find(std::to_string(ai::maxToolArguments)+" UTF-8 bytes")!=std::string::npos);
         assert(prompt.find("8192 bytes for the definitions array")!=std::string::npos);
         assert(prompt.find("y=6..99")!=std::string::npos);
         assert(prompt.find("(80,95)")!=std::string::npos);
@@ -75,7 +75,7 @@ void checkContract() {
     assert(a.inspected && fit.at("layout")=="fit");
     const int w=area.at("w"),h=area.at("h");
     assert(w==160 && h==94 && area.at("y")==6);
-    assert(fit.at("max_vu")==Json::array({w*45/100,h*60/100}));
+    assert(fit.at("max_vu")==Json::array({w*45/100,canvas::workspace::up(h*60/100)}));
     assert(fit.at("max_area_vu2")==w*h*22/100);
     a.precise=true;
     const auto exact=ai::execute(s,"canvas_inspect",Json::object(),{},mode,&a);
@@ -149,15 +149,15 @@ void checkNarrowLayout(demo::UI& ui) {
         assert((limited>0)==(expectedWidth<44));
         const auto& graphic=root.children.at(1);
         const auto& line=graphic.marks.at(0);
-        const double scale=(expectedWidth-4)/40.;
+        const double scale=(std::min(44,expectedWidth)-4)/40.;
         assert(std::abs(line.x-12*scale)<1e-6&&std::abs(line.y2-2*scale)<1e-6);
         assert(line.px==line.x&&line.py==line.y&&graphic.marks.at(1).size>=1.75);
         assert(graphic.bindings.at("mark/spin/rotation")=="timeA.second");
     };
-    check({2,12,117,72},38); // Right gap after the surface and grid alignment.
-    check({2,12,117,72},38,2); // Both roots must fit and pass live pixel checks.
-    check({42,6,118,94},38); // A left gap is equally usable.
-    check({2,12,117,54},44); // Enough room underneath for the original design.
+    check({2,12,117,72},36); // Right gap after the surface and grid alignment.
+    check({2,12,117,72},36,2); // Both roots must fit and pass live pixel checks.
+    check({42,6,118,94},39); // A left gap is equally usable.
+    check({2,12,117,54},45); // Enough room underneath for the original design.
     check({2,12,137,72},0);  // Leave a very thin strip unused.
 }
 
@@ -188,7 +188,7 @@ void checkNarrowText(demo::UI& ui){
             if(pass==1){
                 if(width!=maxWidth)narrow.push_back(width);
                 else if(children.size()==13){
-                    assert(result=="assist_budget"&&node.box.w==72&&node.box.h==53);
+                    assert(result=="assist_budget"&&node.box.w==72&&node.box.h==54);
                 }else{
                     assert(result.empty()&&node.box.w==72&&node.box.h==45&&72*45>budget);
                 }
@@ -204,7 +204,7 @@ void checkNarrowText(demo::UI& ui){
         auto info=ai::execute(s,"canvas_inspect",Json::object(),{},mode,&a);
         assert(!info.contains("options")&&!info.contains("occupied"));
         Json node={{"type","column"},{"gap",1},{"children",children}};
-        if(expectedHeight==56){
+        if(expectedHeight==57){
             Json probe={{"draft",node}};
             auto hidden=ai::execute(s,"canvas_inspect",probe,{},mode,&a);
             assert(hidden.at("draft_fit").at("error")=="measurement_unavailable");
@@ -217,11 +217,11 @@ void checkNarrowText(demo::UI& ui){
                 return receipt.at("draft_fit");
             };
             auto fit=measure();
-            assert(fit.at("fits")==true&&fit.at("available_vu")==Json::array({38,56}));
-            assert(fit.at("measured_vu")==Json::array({38,56})&&fit.at("child_heights_vu")[1]==6);
+            assert(fit.at("fits")==true&&fit.at("available_vu")==Json::array({39,57}));
+            assert(fit.at("measured_vu")==Json::array({39,57})&&fit.at("child_heights_vu")[1]==6);
             probe["draft"]["children"].push_back({{"type","text"},{"text","多出一行"}});
             auto tooLarge=measure();
-            assert(tooLarge.at("fits")==false&&tooLarge.at("excess_h")==4);
+            assert(tooLarge.at("fits")==false&&tooLarge.at("excess_h")==3);
             probe["draft"]["children"][1]["text"]="换\n行";
             assert(measure().at("field")=="text");
             a.layout.shareGeometry=false;
@@ -237,18 +237,18 @@ void checkNarrowText(demo::UI& ui){
             return;
         }
         assert(reply.at("status")=="committed"&&reply.at("layout_pass")==1&&proofs==1);
-        assert(s.view.revision==1&&s.aiRoots.size()==1&&narrow.back()==38);
-        if(children.size()==11)assert(narrow.size()==2&&narrow.front()==41);
+        assert(s.view.revision==1&&s.aiRoots.size()==1&&narrow.back()==39);
+        if(children.size()==11)assert(narrow.size()==2&&narrow.front()==42);
         const auto& root=s.view.root.children.front();
         auto box=root.bounds;
-        assert(onGrid(box)&&box.w==38&&box.h==expectedHeight&&box.w*box.h<=budget);
+        assert(onGrid(box)&&box.w==39&&box.h==expectedHeight&&box.w*box.h<=budget);
         for(auto b:exclusions)assert(!close(box,b));
         assert(root.children.size()==children.size()&&root.children[1].bounds.h==6);
         for(size_t i=0;i<children.size();++i)assert(root.children[i].text==children[i].at("text").get<std::string>());
     };
-    check({{2,12,117,72},ui.answerPreview()},56); // Original area exceeds the per-view ceiling.
+    check({{0,12,117,72},ui.answerPreview()},57); // Original area exceeds the per-view ceiling.
     children.erase(children.end()-2,children.end());
-    check({{0,6,100,94},{100,68,60,32}},48); // 41 VU wraps, 38 VU fits the remaining area.
+    check({{0,6,100,94},{100,69,60,31}},48); // 42 VU wraps, 39 VU fits the remaining area.
     check({{0,6,100,94},{100,66,60,34}},0);  // No fitting width within the allowed range.
 }
 
@@ -333,7 +333,7 @@ void checkContent(demo::UI& ui){
 
 void checkManualEdits(demo::UI& ui){
     using namespace ai::layout;
-    demo::Workbench s;
+    demo::Workbench s({0,0,159,99},true);
     const auto mode=Presentation::Compose;
     const auto initial=Json::parse(R"({"base_rev":0,"viewport_rev":1,"catalog_rev":1,"ops":[
         {"kind":"create","node":{"type":"column","x":20,"y":18,"w":17,"h":13,"pad":2,"gap":1,
@@ -346,7 +346,7 @@ void checkManualEdits(demo::UI& ui){
     assert(ai::execute(s,"canvas_apply",initial,{},mode).at("status")=="committed");
     const auto clock=s.aiRoots.at(0),tile=s.aiRoots.at(1),spare=s.aiRoots.at(2);
     s.adaptedRoots=s.aiRoots;
-    assert(s.move(clock,59,87)&&s.move(tile,32,93));
+    assert(s.move(clock,54,84)&&s.move(tile,33,90));
     const auto before=s.view;
     const auto title=before.get(clock)->children.at(0).id;
     const auto digits=before.get(clock)->children.at(1).id;
@@ -363,7 +363,7 @@ void checkManualEdits(demo::UI& ui){
     a.inputEpoch=s.interactionSerial;
     a.layout.direct=true;
     a.layout.restrictEdits=true;
-    a.layout.exclusions={{2,12,117,72}};
+    a.layout.exclusions={{0,9,117,72}};
     a.active=[](){return true;};
     int proofs=0;
     a.proof=[&](const auto& candidate,const auto& roots,const auto& adapted){
@@ -401,7 +401,7 @@ void checkManualEdits(demo::UI& ui){
     assert(s.view.revision==before.revision+1&&s.runtime.manual(clock)&&s.runtime.manual(tile));
     for(auto id:s.aiRoots)assert(same(before.get(id)->bounds,s.view.get(id)->bounds));
     assert(s.view.get(label)->text=="OK"&&s.view.get(label)->style=="strong"&&s.view.get(spare)->text=="ok");
-    assert(s.view.get(title)->text=="JST Clock"&&s.view.get(title)->bounds.w==13);
+    assert(s.view.get(title)->text=="JST Clock"&&s.view.get(title)->bounds.w==14);
     assert(s.view.get(digits)->bindings.at("text")=="timeA.hms");
     assert(same(before.get(digits)->bounds,s.view.get(digits)->bounds));
     assert(inspect().at("scene_rev")==s.view.revision);
@@ -442,7 +442,7 @@ void checkManualEdits(demo::UI& ui){
     // pass a real proof even when the existing windows exhaust the budget.
     assert(s.move(spare,35,93));
     a.inputEpoch=s.interactionSerial;
-    a.layout.exclusions={{0,6,160,81},{0,87,30,13},{80,87,80,13}};
+    a.layout.exclusions={{0,6,159,78},{0,84,30,15},{78,84,81,15}};
     const auto stacked=s.view;
     assert(close(stacked.get(tile)->bounds,stacked.get(spare)->bounds,0));
     assert(!Planner(s,a).remaining());
@@ -452,7 +452,7 @@ void checkManualEdits(demo::UI& ui){
     for(auto id:s.aiRoots)assert(same(stacked.get(id)->bounds,s.view.get(id)->bounds));
     a.precise=true;
     a.measure=[](cp::Node&,int,int){return std::string{};};
-    const auto collision=Json::parse(R"({"kind":"create","node":{"type":"text","x":32,"y":93,"w":8,"h":7,"text":"no"}})");
+    const auto collision=Json::parse(R"({"kind":"create","node":{"type":"text","x":33,"y":90,"w":8,"h":7,"text":"no"}})");
     assert(apply(Json::array({collision})).at("status")=="suppressed");
     assert(s.view.revision==stacked.revision+1&&proofs==priorProofs+1);
     a.precise=false;
@@ -555,7 +555,9 @@ void checkExplicitViews(demo::UI& ui){
 
 void checkMetrics(double unit,const char* atlas) {
     demo::UI ui(int(160*unit),int(100*unit));
-    assert(ui.openType(atlas) && ui.unit==unit);
+    assert(ui.openType(atlas) && ui.unit==std::floor(unit));
+    unit=ui.unit;
+    ui.cloud=true;
     checkNarrowLayout(ui);
     checkNarrowText(ui);
     checkContent(ui);
@@ -662,9 +664,9 @@ struct Fixture {
     ai::Assistance a;
     cp::Id anchor;
     Fixture(){
-        // A 32x26 view fits to the left. A 40x30 view needs the anchor
+        // A 32x26 view (33x27) fits to the left. A 40x30 view (42x30) needs the anchor
         // shifted by the full allowed 12 VU to fit below the toolbar.
-        for(cp::Box b:std::array<cp::Box,3>{{{38,27,30,56},{71,36,18,30},{92,33,44,44}}}){
+        for(cp::Box b:std::array<cp::Box,3>{{{39,27,30,54},{72,36,18,30},{93,33,42,45}}}){
             cp::Request req;
             req.request=s.next++;
             req.base=s.view.revision;
@@ -718,23 +720,33 @@ void checkPlacement(){
     assert(clean.free==160*94 && clean.capacity==160*94/3);
     assert(clean.inside({0,6,160,94}) && !clean.inside({0,5,160,94}));
     assert(clean.inside({2,96,32,4}) && !clean.inside({2,96,32,5}));
-    assert(onGrid({2,6,32,4}) && onGrid({2,96,32,4}));
+    assert(!onGrid({2,6,32,4}) && !onGrid({3,96,32,4}));
+    assert(onGrid({3,6,33,6}) && onGrid({3,93,33,6}));
+    // A persistent answer window influences placement without making the
+    // workspace unusable when the user stretches it edge to edge.
+    a.layout.floatingPanel={41,27,78,60};
+    const auto beside=Planner(empty,a).find(30,16);
+    assert(beside&&!canvas::workspace::intersects(beside.box,a.layout.floatingPanel));
+    a.layout.floatingPanel={0,6,160,94};
+    assert(Planner(empty,a).find(30,16));
+    a.layout.floatingPanel={};
     // A tall surface leaves just enough room for one strip and its gap.
     // A permanent footer reservation would make this placement impossible.
-    a.layout.exclusions={{0,6,160,88}};
+    a.layout.exclusions={{0,6,160,85}};
     const Planner belowSurface(empty,a);
     const auto strip=belowSurface.find(32,4);
-    assert(strip && strip.box.y==96 && !belowSurface.find(32,5));
+    assert(strip && strip.box.y==93 && strip.box.h==6 && !belowSurface.find(32,7));
     assert(strip.box.x+strip.box.w<=77 || strip.box.x>=83);
     // When only the center gap is free the orb cannot block a placement.
-    a.layout.exclusions={{0,6,160,82},{0,88,63,12},{99,88,61,12}};
-    assert(same(Planner(empty,a).find(32,4).box,{65,90,32,4}));
+    a.layout.direct=true; // 33 x 6 fits half of the remaining 37 x 12 gap.
+    a.layout.exclusions={{0,6,160,82},{0,88,64,12},{101,88,59,12}};
+    assert(same(Planner(empty,a).find(32,4).box,{66,90,33,6}));
     Fixture t;
     const Planner p(t.s,t.a);
-    assert(p.used==4156&&p.remaining()==857&&p.nodes==16&&p.free==160*94-4156);
+    assert(p.used==4050&&p.remaining()==963&&p.nodes==16&&p.free==160*94-4050);
     assert(!p.find(40,30));
     const auto small=p.find(32,26);
-    assert(small.shifts.empty()&&same(small.box,{2,42,32,26}));
+    assert(small.shifts.empty()&&same(small.box,{3,39,33,27}));
     auto proposed=ai::layoutOptions(t.s,t.a);
     assert(proposed.at("nodes_left")==8&&proposed.at("options").size()<=3);
     for(auto& slot:proposed.at("options")) {
@@ -750,9 +762,9 @@ void checkPlacement(){
     assert(!Planner(t.s,t.a).find(40,30)); // An anchor alone grants no movement.
     t.movable();
     auto large=Planner(t.s,t.a).find(40,30);
-    assert(same(large.box,{29,6,40,30})&&large.displacement==12);
+    assert(same(large.box,{27,6,42,30})&&large.displacement==12);
     assert(large.shifts.size()==1&&!large.approval&&large.shifts.front().root==t.anchor);
-    assert(same(large.shifts.front().after,{38,39,30,56}));
+    assert(same(large.shifts.front().after,{39,39,30,54}));
     t.a.layout.exclusions={{0,12,160,24},{0,12,160,24}};
     Planner masked(t.s,t.a);
     assert(masked.capacity==5600&&!masked.find(40,30));
@@ -881,7 +893,7 @@ void checkTransactions(){
     };
     assert(t.apply().at("layout_pass")==1);
     assert(t.s.view.revision==4&&t.a.shiftedRoots.empty());
-    assert(Planner(t.s,t.a).used==4988&&t.s.view.get(t.anchor)->bounds.y==27);
+    assert(Planner(t.s,t.a).used==4941&&t.s.view.get(t.anchor)->bounds.y==27);
     assert(ai::undoLayout(t.s,t.history).empty()&&t.s.view.revision==5);
     assert(t.s.view.root.children.size()==3&&t.history.removed);
 
@@ -891,8 +903,8 @@ void checkTransactions(){
     const auto response=b.apply();
     assert(response.at("status")=="committed"&&b.s.view.revision==4);
     assert(b.a.confirmedRoots.size()==1&&b.a.shiftedRoots==std::vector<cp::Id>{b.anchor});
-    assert(!b.a.movedOnly&&Planner(b.s,b.a).used==5356);
-    assert(same(b.s.view.get(b.anchor)->bounds,{38,39,30,56}));
+    assert(!b.a.movedOnly&&Planner(b.s,b.a).used==5310);
+    assert(same(b.s.view.get(b.anchor)->bounds,{39,39,30,54}));
     for(auto id:std::vector<cp::Id>{b.s.aiRoots[0],b.s.aiRoots[1],b.s.aiRoots[2]}){
         auto* n=b.s.view.get(id);
         assert(n&&n->state.at("checked").value==1&&n->generation==old.get(id)->generation);
@@ -900,7 +912,7 @@ void checkTransactions(){
         if(id!=b.anchor)assert(same(n->bounds,old.get(id)->bounds));
     }
     assert(ai::undoLayout(b.s,b.history).empty()&&b.s.view.revision==5);
-    assert(Planner(b.s,b.a).used==4156&&b.s.view.get(b.anchor)->bounds.y==27);
+    assert(Planner(b.s,b.a).used==4050&&b.s.view.get(b.anchor)->bounds.y==27);
     assert(ai::undoLayout(b.s,b.history)=="nothing_to_undo");
 
     Fixture missing;
@@ -929,7 +941,7 @@ void checkConfirmation(){
         t.a.layout.previewable={t.anchor};
         assert(t.apply().at("issue")=="approval_required");
         assert(t.s.view.revision==3&&!t.history.undo&&t.history.preview);
-        assert(ai::layoutPreview(t.history).find("(38,27) -> (38,39)")!=std::string::npos);
+        assert(ai::layoutPreview(t.history).find("(39,27) -> (39,39)")!=std::string::npos);
         if(path==0){
             assert(ai::finishLayout(t.s,t.history,false).empty());
             assert(t.apply().at("issue")!="approval_required"&&!t.history.preview);

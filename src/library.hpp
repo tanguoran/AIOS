@@ -11,7 +11,7 @@ struct Library {
         {"","全部"},{"event","日程"},{"reminder","提醒"},{"alarm","闹钟"},
         {"timer","计时器"},{"stopwatch","秒表"},{"memo","备忘录"},{"check","清单"},
         {"contact","联系人"},{"journal","手记"},{"document","文稿"},
-        {"calculator","算式"},{"counter","计数器"}
+        {"calculator","算式"},{"counter","计数器"},{"drawing","画板"}
     };
     struct Row {std::string title,types;bool open=false,view=false;};
     std::vector<Row> rows;

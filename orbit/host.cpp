@@ -21,16 +21,9 @@ namespace orbit {
 namespace {
 using Rect = canvas::Rect;
 namespace workspace = canvas::workspace;
-constexpr cp::Box initial{2, 12, 117, 72};
+constexpr cp::Box initial{3, 12, 117, 72};
 bool sameBox(cp::Box a, cp::Box b) {
     return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
-}
-int snap(int value, int origin, int low, int high) {
-    // Keep the original grid phase in the interior and allow flush edges.
-    if (value <= low) return low;
-    if (value >= high) return high;
-    const int step = int(std::lround((value - origin) / 3.0));
-    return std::clamp(origin + 3*step, low, high);
 }
 int px(const demo::UI& ui, double value) {
     return std::max(1, int(std::lround(ui.unit * value)));
@@ -90,8 +83,8 @@ std::vector<std::string> Host::windowActions() const {
 cp::Box Host::minimumSize(const demo::UI& ui) const {
     if (launcher) return {0,0,bounds.w,bounds.h};
     const auto area = available(ui);
-    return {0,0,std::min(area.w,int(std::ceil(700/ui.unit))+1),
-                std::min(area.h,int(std::ceil(480/ui.unit))+6)};
+    return {0,0,std::min(area.w,workspace::up(int(std::ceil(700/ui.unit))+1)),
+                std::min(area.h,workspace::up(int(std::ceil(480/ui.unit))+6))};
 }
 void Host::finishPlacement(const demo::UI& ui, cp::Box previous) {
     if (sameBox(previous,bounds)) return;
@@ -131,7 +124,7 @@ std::string Host::manageWindow(demo::UI& ui, const std::string& action, cp::Box 
                 (action == "move" && (target.w != bounds.w || target.h != bounds.h)) ||
                 (action == "resize" && (target.w < minimum.w || target.h < minimum.h)))
                 return "invalid_bounds";
-            bounds = target;
+            bounds = workspace::frame(target,area);
             if (!launcher && !sameBox(previous,bounds)) maximized = false;
         } else {
             const bool full = action == "maximize";
@@ -320,6 +313,7 @@ void Host::collapse(const demo::UI& ui,bool startup){
     launcher.emplace();
     bounds.w=std::clamp(42,int(std::ceil(300/ui.unit)),int(std::ceil(480/ui.unit)));
     bounds.h=std::clamp(6,int(std::ceil(44/ui.unit)),int(std::ceil(72/ui.unit)));
+    bounds=workspace::frame(bounds,available(ui));
     visible=true;
     placementChanged=true;
     requestFocus=true;
@@ -424,15 +418,15 @@ bool Host::input(demo::UI& ui, const canvas::Input& ev, bool& redraw) {
         const int dy = int(std::lround((ev.y-sy)/ui.unit));
         if (capture == Capture::Drag) {
             const auto area=ui.model.runtime.discover().area;
-            bounds.x = snap(original.x+dx, initial.x, 0, area.w-bounds.w);
-            bounds.y = snap(original.y+dy, initial.y, workspace::top, area.h-bounds.h);
+            bounds.x = canvas::workspace::snap(original.x+dx, 0, area.w-bounds.w);
+            bounds.y = canvas::workspace::snap(original.y+dy, workspace::top, area.h-bounds.h);
         } else if (capture == Capture::Resize) {
             const auto limit = available(ui, bounds.x, bounds.y);
             const auto minimum = minimumSize(ui);
             const int loW = std::min(limit.w, minimum.w);
             const int loH = std::min(limit.h, minimum.h);
-            bounds.w = snap(original.w+dx, 0, loW, limit.w);
-            bounds.h = snap(original.h+dy, 0, loH, limit.h);
+            bounds.w = canvas::workspace::snap(original.w+dx, loW, limit.w);
+            bounds.h = canvas::workspace::snap(original.h+dy, loH, limit.h);
         } else if (capture == Capture::Content && (!onTop || !inside)) {
             cancel();
         } else if (capture == Capture::Content || (focused && capture == Capture::None)) {

@@ -16,9 +16,8 @@ Json sample() {
             {"area_vu",{0,6,160,94}},{"grid_vu",{2,6,3}},
             {"positions",Json::array({{{"direction","left"},{"vu",{32,26}}}})}};
 }
-Json request(ContextEngine& engine,const string& question,long long now) {
+Json request(const string& question) {
     auto list=Json::array({{{"role","system"},{"content","fixed rule"}}});
-    for (const auto& msg : engine.history(now)) list.push_back(msg);
     list.push_back({{"role","user"},{"content",question}});
     return list;
 }
@@ -51,7 +50,9 @@ void permissions() {
     remote.command("share next",25);
     assert(!remote.begin(string(ContextEngine::maxQuestion+1,'z'),3,26));
     assert(remote.begin("safe",4,27) && !remote.shared());
-    assert(remote.prepare(sample(),"first",120027).is_null());
+    assert(!remote.prepare(sample(),"first",120027).is_null());
+    assert(!remote.prepare(sample(),"last",26+ai::turnTimeoutMs).is_null());
+    assert(remote.prepare(sample(),"expired",27+ai::turnTimeoutMs).is_null());
 }
 
 void historyAndRecovery() {
@@ -59,26 +60,33 @@ void historyAndRecovery() {
     for (unsigned i=1; i<=4; ++i) {
         string q="question "+std::to_string(i);
         e.begin(q,i,i);
-        auto msgs=request(e,q,i);
-        assert(e.allowMessages(msgs,i));
+        auto msgs=request(q);
+        assert(e.allowMessages(msgs,i,e.history(i)));
         e.remember(q,"approved",i);
         e.finish(i);
     }
-    assert(e.historySize()==3);
+    assert(e.historySize()==4);
     e.command("share once",6);
     e.begin("turn",5,7);
-    auto msgs=request(e,"turn",7);
-    assert(msgs.size()==8 && msgs[1]["content"]=="question 2");
+    auto msgs=request("turn");
+    const auto prior=e.history(7);
+    assert(prior.size()==4 && prior.front()->wire().find("question 1")!=string::npos);
+    auto forged=prior;
+    forged[0]=std::make_shared<const ai::DialogueTurn>("question 1","approved");
+    assert(!e.allowMessages(msgs,7,forged));
+    auto gap=prior;
+    gap.erase(gap.begin()+1);
+    assert(!e.allowMessages(msgs,7,gap));
     auto changed=msgs;
     changed[1]["content"]="replaced";
     assert(!e.allowMessages(changed,7));
     changed[0]["role"]=true;
     assert(!e.allowMessages(changed,7));
     auto first=e.prepare(sample(),"first",7);
-    assert(e.allowMessages(msgs,7));
+    assert(e.allowMessages(msgs,7,prior));
     msgs.push_back({{"role","assistant"},{"content","draft"}});
     msgs.push_back({{"role","user"},{"content","[AIOS visual review] Local presentation check"}});
-    assert(e.allowMessages(msgs,8));
+    assert(e.allowMessages(msgs,8,ai::Dialogue(prior.begin()+1,prior.end())));
     auto review=e.prepare(sample(),"review",8);
     assert(first["snapshot"]!=review["snapshot"]);
     Json call={{"id","c1"},{"function",{{"name","canvas_inspect"},{"arguments","{}"}}}};
@@ -99,13 +107,14 @@ void historyAndRecovery() {
     assert(msgs==before && e.allowMessages(msgs,12));
     assert(e.prepare(layout,"closing",12)["snapshot"]!=resume["snapshot"]);
     e.command("revoke",13);
-    assert(!e.allowMessages(msgs,14) && e.prepare(layout,"tools",14).is_null());
+    assert(!e.allowMessages(msgs,14,prior) && e.prepare(layout,"tools",14).is_null());
     assert(!e.canvasAllowed() && !e.covered() && !e.shared() && !e.historySize());
     e.remember("turn","late",14);
     e.finish(15);
     e.begin("text only",6,16);
     assert(!e.canvasAllowed() && e.history(17).empty());
-    auto blocked=request(e,"text only",17);
+    auto blocked=request("text only");
+    assert(!e.allowMessages(blocked,17,prior));
     assert(e.allowMessages(blocked,17));
     auto controls=call;
     controls["function"]["name"]="canvas_layout";
@@ -116,7 +125,7 @@ void historyAndRecovery() {
     e.command("default",19);
     assert(e.canvasAllowed());
     e.begin("turn",7,20);
-    auto stale=request(e,"turn",20);
+    auto stale=request("turn");
     stale.push_back({{"role","assistant"},{"tool_calls",Json::array({call})}});
     stale.push_back({{"role","tool"},{"tool_call_id","c1"},{"content","retired"}});
     assert(!e.allowMessages(stale,20));
@@ -125,8 +134,60 @@ void historyAndRecovery() {
     e.remember("fresh","answer",21);
     e.finish(22);
     e.begin("later",9,23);
-    assert(e.history(24).size()==2);
-    assert(e.history(1800025).empty());
+    assert(e.history(24).size()==1);
+    assert(e.history(1800025).empty()); // The active request itself has timed out.
+    assert(e.begin("next day",10,86400000));
+    assert(e.history(86400001).size()==1);
+}
+
+void sessionHistory() {
+    ContextEngine e;
+    const string prompt(ContextEngine::maxQuestion,'q');
+    assert(e.begin(prompt,1,1));
+    e.remember(prompt,"start\n"+string(32768,'x'),2);
+    e.finish(3);
+    // Many identical follow-ups, well past both the former three-pair
+    // limit and the number of live canvas task records.
+    for(unsigned i=2;i<=1000;++i){
+        auto now=static_cast<long long>(i)*3600000;
+        assert(e.begin("继续",i,now));
+        assert(e.historySize()==i-1);
+        e.remember("继续","第 "+std::to_string(i)+" 次",now+1);
+        e.finish(now+2);
+    }
+    const long long now=1001LL*3600000;
+    assert(e.begin("继续",1001,now));
+    auto h=e.history(now);
+    assert(h.size()==1000 && e.allowMessages(request("继续"),now,h));
+    assert(h.front()->wire().find(prompt)!=string::npos);
+    assert(h.back()->wire().find("第 1000 次")!=string::npos);
+    e.remember("继续",string(ai::maxAnswerBytes+1,'x'),now);
+    e.remember("继续","\xff",now);
+    assert(e.historySize()==1000);
+    e.observePrompt({1,500,400,100},now);
+    e.limitPrompt({1,500,400,0},true,now);
+    assert(e.historyWindow().byteLimit==499);
+    e.forget();
+    assert(!e.historySize() && e.historyWindow().byteLimit==ai::maxDialogueBytes);
+    assert(!e.historyWindow().sampleTokens);
+    assert(e.begin("继续",1002,now+1) && !e.allowMessages(request("继续"),now+1,h));
+
+    // Force the in-memory byte guard, including JSON escapes. Eviction
+    // must happen at a full, most-recent pair boundary.
+    const string large(ai::maxAnswerBytes,'"');
+    for(unsigned i=1;i<=40;++i){
+        auto q="large-"+std::to_string(i);
+        assert(e.begin(q,i,now+i));
+        e.remember(q,large,now+i);
+    }
+    assert(e.begin("verify",50,now+51));
+    h=e.history(now+52);
+    size_t bytes=0;
+    for(const auto& p:h)bytes+=p->wire().size();
+    assert(bytes<=ai::maxDialogueBytes && bytes+large.size()*2+100>ai::maxDialogueBytes);
+    assert(h.back()->wire().find("large-40")!=string::npos && h.size()<40);
+    assert(e.allowMessages(request("verify"),now+52,h));
+    std::cout<<"PASS 1000 dialogue turns, long answers, session reset and byte eviction\n";
 }
 
 void referencesAndVersions() {
@@ -161,7 +222,7 @@ void referencesAndVersions() {
     assert(e.read(ref,"role").is_null());
     e.begin("Tokyo time",2,9);
     assert(e.shared() && e.task()==firstTask && e.repeatRoot()==71);
-    assert(e.history(10).size()==2 && e.alias(71)!=ref);
+    assert(e.history(10).size()==1 && e.alias(71)!=ref);
     e.finish(11);
     e.begin("Where is Tokyo in Japan?",3,12);
     assert(e.task()!=firstTask && !e.related(71) && !e.owns(71) && !e.anchor());
@@ -247,14 +308,15 @@ void busyBoard() {
     auto layout=sample();
     Json board={{"complete",true},{"frame_ready",true},{"revision",8},{"windows",Json::array()}};
     assert(e.begin("What windows are visible?",1,1));
-    for (int i=0;i<24;++i) {
+    for (int i=0;i<96;++i) {
         auto ref="d1_0_"+std::to_string(i+1);
         board["windows"].push_back({{"role","content"},{"ref",ref},{"title","笔记 \""+std::to_string(i)+"\""},
             {"bounds",{(i%6)*26,6+(i/6)*22,25,21}},{"manual",true},{"position_locked",true},{"editable",true}});
-        if (i!=11 && i!=23) continue;
+        if (i!=11 && i!=23 && i!=95) continue;
         auto out=e.prepare(layout,"decision",2,true,board);
         assert(out["coverage"]=="board" && out["board"]==board && !out.contains("layout"));
-        assert(out.dump().size()>ContextEngine::budget && e.read(ref,"role").is_null());
+        if(i==95)assert(out.dump().size()>8192);
+        assert(e.read(ref,"role").is_null());
         checkBoardBudget(out);
     }
     e.finish(3);
@@ -306,7 +368,7 @@ void liveBoard() {
     assert(compact.at("board").at("complete")==true&&rows.size()==2);
     assert(rows[0].at("actions")==busy["windows"][0]["actions"]&&rows[0].at("ref")=="w1_3"&&
            !rows[0].contains("scene")&&rows[0].at("scene_omitted")==true&&rows[1].at("ref")=="d1_1_2");
-    for(int i=0;i<200;++i)board["windows"].push_back(window);
+    for(int i=0;i<600;++i)board["windows"].push_back(window);
     auto clipped=e.prepare(layout,"tool",4,true,board);
     auto& list=clipped["board"]["windows"];
     checkBoardBudget(clipped);
@@ -426,7 +488,7 @@ void interruptAndRegrant() {
     e.observeNetwork(2,3,true);
     auto grant=e.prepare(sample(),"tool",3);
     assert(grant["service"]["state"]=="ready" && !grant["service"].contains("pressure"));
-    auto messages=request(e,"first",4);
+    auto messages=request("first");
     e.command("pause",4);
     assert(!e.covered() && !e.allowMessages(messages,5));
     e.finish(6);
@@ -473,7 +535,7 @@ void limits() {
     e.command("share session",0);
     e.begin("sizing",1,1);
     for (unsigned i=0;i<128;++i) e.record("rejected",i+1,0,i+1);
-    assert(e.command("explain",129).find("event_peak=32")!=string::npos);
+    assert(e.command("explain",129).find("event_peak=64")!=string::npos);
     auto layout=sample();
     for (int i=0;i<80;++i)
         layout["views"].push_back({{"ref",i},{"bounds",{1,2,3,4}},{"protected",true}});
@@ -550,6 +612,7 @@ int main() {
     }
     permissions();
     historyAndRecovery();
+    sessionHistory();
     referencesAndVersions();
     movedWindow();
     liveBoard();

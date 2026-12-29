@@ -108,10 +108,11 @@ inline cp::Box largest(cp::Box area,const std::vector<cp::Box>& occupied){
         std::set<int> ends{area.w};
         for(auto b:occupied)if(b.x>=x)ends.insert(b.x);
         for(int end:ends){
-            const int w=end-x;
+            const int w=workspace::down(end-x);
             if(w<minWidth)continue;
             int bottom=area.y+area.h;
             for(auto b:occupied)if(b.x<end&&b.x+b.w>x&&b.y+b.h>y)bottom=std::min(bottom,b.y);
+            bottom=workspace::down(bottom);
             if(bottom-y<minHeight+bar)continue;
             if(w*(bottom-y-bar)>best.w*(best.h-bar))best={x,y,w,bottom-y};
         }
@@ -145,6 +146,7 @@ struct Document {
             const auto at=services.keypads.find(id);
             return at!=services.keypads.end()&&at->second.count(key);
         }
+        if(drawingButton(action)&&!aios::personal::drawingEdit(action))return false;
         return routes.count({action,id});
     }
 
@@ -288,6 +290,8 @@ struct Document {
             }
         }
         if(!buttons.empty())return false;
+        for(const auto& [id,props]:plan.reads)
+            if(props.count("surface")&&!targets.count({"drawing.stroke",id}))return false;
         routes=std::move(targets);
         services=std::move(plan);
         fields=msg.at("fields");

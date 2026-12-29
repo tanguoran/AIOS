@@ -51,8 +51,27 @@ bool CardsHost::storeBatch(UI& ui){
                     expected.push_back({kind,item.key()});
             }
         }
+        // Every producer has finished validating its bindings by now.
+        // Copy only the missing declarations before abort destroys the
+        // staged views. A patch, a saved object or an unrelated plain
+        // card can never gain a write from another card's refusal.
+        Json required=Json::array();
+        if(error=="invalid_data"){
+            for(size_t n=0;n<pending.size();++n){
+                const auto& d=*cards[pending[n]].next;
+                if(!d.created||d.remove||d.attach||d.resuming||d.legacy||!d.data.is_null()||
+                   !d.view.object.empty()||d.view.document.fields.empty())continue;
+                Json ids=Json::array();
+                for(const auto& f:d.view.document.fields)ids.push_back({f[0],f[1]});
+                required.push_back({{"op_index",n},{"binding_ids",std::move(ids)}});
+            }
+        }
         abort(ui,error.c_str());
         receipt["op_index"]=index;
+        if(!required.empty()){
+            receipt["data_required"]=std::move(required);
+            receipt["data_detail"]="missing";
+        }
         if(error=="invalid_data"||error=="invalid_bindings"){
             receipt["binding_ids"]=std::move(expected);
             receipt["hint"]="For a NEW record provide data outside HTML with one {kind,id,value} per [kind,id] binding. "
@@ -62,6 +81,7 @@ bool CardsHost::storeBatch(UI& ui){
             receipt["stored_ids"]=std::move(expected);
             receipt["hint"]="Rebind to the existing [kind,id] pairs. A UI edit may omit fields but cannot create, replace or rename data.";
         }
+        if(error=="invalid_drawing")receipt["hint"]="A new drawing field requires value as the empty string. No stroke data.";
         if(error=="invalid_label")receipt["hint"]="Use a single-line checklist label of at most 512 UTF-8 bytes.";
         if(error=="object_limit")receipt["hint"]="This object exceeds the local state budget. Split new content into separate cards.";
         return false;
@@ -194,6 +214,22 @@ bool CardsHost::finishInput(UI& ui,int i){
     return true;
 }
 
+// The WebView can only page the current displayed range of a sheet that
+// was bound by this version's checked markup. It never supplies an object
+// key, revision or access to a sibling field. observe() checks the stamp.
+void CardsHost::drawingPage(UI& ui,Card& c,const View& v,const Json& msg){
+    const auto id=field(msg,"id");
+    if(!ports||!c.connected||!safeKey(v.object)||!v.document.canWrite("drawing.stroke",id)||
+       !keys(msg,{"event","version","id","from"})||!msg.contains("from")||
+       !number(msg.at("from"),0,INT32_MAX))return;
+    auto page=service({{"op","drawing.page"},{"key",v.object},{"rev",rev(v.values)},
+                       {"field",id},{"from",msg.at("from")}});
+    Json answer={{"type","drawing.page"},{"version",v.stamp},{"id",id},{"from",msg.at("from")}};
+    if(page.value("ok",false))answer["items"]=std::move(page.at("items"));
+    else ui.model.notice="画板读取失败，请重新打开";
+    if(!send(c,answer))c.server->disconnect();
+}
+
 void CardsHost::act(UI& ui,int i,const Json& msg){
     auto& c=cards[i];
     if(!ports||c.next||!c.shown.ready||!c.measured||!c.document.compiled||!c.connected||
@@ -203,7 +239,8 @@ void CardsHost::act(UI& ui,int i,const Json& msg){
     if(serial<=c.lastCommand)return;
     c.lastCommand=serial;
     const auto action=field(msg,"action"),id=field(msg,"id");
-    const bool input=c.draining()&&millis()<c.inputDeadline;
+    const bool input=c.draining()&&millis()<c.inputDeadline&&
+                     (action!="drawing.stroke"||c.clicksInFlight);
     if(!input||!c.document.canWrite(action,id,action=="calculator.press"?field(msg,"value"):"")||!c.group.focused()||
        (!c.blurring&&(active!=i||blocked(ui)))){
         readState(c,serial,false);
@@ -221,6 +258,15 @@ void CardsHost::act(UI& ui,int i,const Json& msg){
     }
     auto response=service(op);
     if(!response.value("ok",false)){
+        if(aios::personal::drawingEdit(action)){
+            const auto error=field(response,"error");
+            if(error=="drawing_limit")ui.model.notice="当前画板已满，请新建一张画板继续";
+            else if(error!="nothing_to_undo"&&error!="nothing_to_redo"&&error!="already_empty")
+                ui.model.notice="画板修改未保存，已恢复上次记录";
+            c.closing=false;
+            readState(c,serial,false);
+            return;
+        }
         if(action=="calculator.press"){
             if(const char* notice=calculatorNotice(field(response,"error"))){
                 ui.model.notice=notice;

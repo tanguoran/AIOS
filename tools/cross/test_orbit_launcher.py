@@ -28,6 +28,17 @@ class OrbitLauncher(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("test")
 
+    @patch("sys.platform", "win32")
+    def test_only_assistant_profiles_offer_guest_capture(self):
+        for arch in vm.ARCHES:
+            for mode in vm.ORBIT_MODES:
+                cmd = vm.command(arch, self.root / "objects.img", orbit=mode)
+                voice = mode in ("WA","WB")
+                self.assertEqual(cmd[cmd.index("-audiodev")+1], f"sdl,in.voices={int(voice)},id=sound")
+                self.assertIn(f"virtio-sound-pci,audiodev=sound,streams={3 if voice else 1}", cmd)
+            probe = vm.command(arch, self.root / "probe.img", orbit="A", test_port=12345)
+            self.assertEqual(probe[probe.index("-audiodev")+1], "none,id=sound")
+
     def test_object_regressions_stay_separate_from_daily_launch(self):
         import dev
         for args, arch, profile in ((["all"], "all", "all"),
@@ -102,7 +113,9 @@ class OrbitLauncher(unittest.TestCase):
             ["tools/cross/local_services_test.py", "aarch64"],
             ["tools/cross/service_power_test.py", "aarch64"],
             *[["tools/cross/" + name + ".py", "aarch64", "--mode", "WB", "--reboot"]
-              for name in ("service_cards_test", "service_ports_test", "keypad_test", "settings_test")],
+              for name in ("service_cards_test", "service_ports_test", "keypad_test")],
+            ["tools/cross/drawing_test.py", "aarch64", "--mode", "WB"],
+            ["tools/cross/settings_test.py", "aarch64", "--mode", "WB", "--reboot"],
         ])
         self.deepseek.assert_not_called()
         self.provision.assert_not_called()
@@ -251,7 +264,8 @@ class OrbitLauncher(unittest.TestCase):
                     self.assertEqual("aios.net=1" in flags, mode.startswith("W"))
                     self.assertEqual("aios.scene=1" in flags, mode.endswith("-scene"))
                     self.assertNotIn("-chardev", cmd)
-                    self.assertIn("virtio-sound-pci,audiodev=sound,streams=1", cmd)
+                    streams = 3 if mode.removesuffix("-scene") in ("WA", "WB") else 1
+                    self.assertIn(f"virtio-sound-pci,audiodev=sound,streams={streams}", cmd)
                     drives = [v for k, v in zip(cmd, cmd[1:]) if k == "-drive"]
                     self.assertEqual(len(drives), 2)
                     self.assertIn("id=objects", drives[0])

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from compile_guest import BUILD, CACHE, LIBS, MACHINES, PROGRAMS as BASE, ZIG, verify_elf
+from compile_guest import BUILD, CACHE, LIBS, MACHINES, PROGRAMS as BASE, ZIG, unit_flag, verify_elf
 
 
 def units(folder, names):
@@ -89,8 +89,8 @@ def compile_orbit(arch, *, cards=False, check_only=False):
             raise RuntimeError(f"Stale Orbit objects ({src}). Run AIOS.cmd orbit-build {arch} before injecting faults.")
         print("CXX", arch, src, flush=True)
         staged = target.with_suffix(".tmp.o")
-        includes = ["-idirafter", BUILD/arch/"usr/include"] if unit == "src/local_key" else []
-        subprocess.run([*cxx, *includes, "-c", src, "-o", staged], check=True, env=env)
+        includes = ["-idirafter", BUILD/arch/"usr/include"] if unit in ("src/local_key","src/inference") else []
+        subprocess.run([*cxx, *includes, unit_flag(key), "-c", src, "-o", staged], check=True, env=env)
         staged.replace(target)
         stamp.write_text(key.hexdigest())
 

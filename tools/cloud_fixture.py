@@ -70,6 +70,9 @@ def require(condition, message):
 
 
 class Handler(BaseHTTPRequestHandler):
+    max_request_bytes = 1024 * 1024
+    chat_path = "/chat/completions"
+
     def finish(self):
         super().finish()
         # A connection-delimited HTTP response needs TLS close_notify. Simply
@@ -101,13 +104,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         fixture = self.server.fixture
         try:
-            require(self.path == "/chat/completions", "Unexpected POST path")
+            require(self.path == self.chat_path, "Unexpected POST path")
             require(hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + fixture.key),
                     "Incorrect authorization header")
             require(self.headers.get_content_type() == "application/json", "Expected JSON")
             require("text/event-stream" in self.headers.get("Accept", ""), "Expected SSE")
             size = int(self.headers.get("Content-Length", 0))
-            require(0 < size <= 1024 * 1024, "Invalid request length")
+            require(0 < size <= self.max_request_bytes, "Invalid request length")
             request = json.loads(self.rfile.read(size))
             require(request["stream"] is True, "Expected streaming request")
             messages = request["messages"]

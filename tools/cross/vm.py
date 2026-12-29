@@ -17,6 +17,10 @@ PROJECT = HERE if STANDALONE else HERE.parents[1]
 ARCHES = ("x86_64", "aarch64")
 ORBIT_MODES = ("C", "A", "B", "W", "WA", "WB")
 GTK_KEYBOARD = "aios-gtk-keyboard.dll"
+# DirectSoundCapture can abort QEMU before boot on playback-only Windows
+# machines, even with in.voices=0. SDL opens only the requested stream.
+WINDOWS_AUDIO = "sdl,in.voices=0"
+VOICE_AUDIO = "sdl,in.voices=1"
 BASE_RESOURCES = (2, 1024)
 ORBIT_RESOURCES = (2, 3072)
 DEFAULT_RESOLUTION = (1280, 800)
@@ -275,14 +279,19 @@ def command(arch, disk, *, mode="canvas02", test_port=None, debug=False, termina
         web = str(root / "web.img").replace(",", ",,")
         args += ["-drive", "if=none,id=web,format=raw,readonly=on,file=" + web,
                  "-device", "virtio-blk-pci,drive=web"]
-        backend = {"win32": "dsound", "darwin": "coreaudio"}.get(sys.platform, "sdl")
+    # QEMU assigns streams=3 as two outputs and one input. Only the
+    # trusted AIOS UI gets the capture node. Keep manual Orbit output-only.
+    voice = mode == "canvas02" and bool(deepseek or network and orbit not in ("W", "C"))
+    if orbit or voice:
+        backend = {"win32": VOICE_AUDIO if voice else WINDOWS_AUDIO,
+                   "darwin": "coreaudio"}.get(sys.platform, "sdl")
         if audio_file:
             backend = ("wav,out.frequency=48000,out.channels=2,out.format=s16,path=" +
                        str(Path(audio_file).resolve()).replace(",", ",,"))
         elif test_port:
             backend = "none"
         args += ["-audiodev", backend + ",id=sound",
-                 "-device", "virtio-sound-pci,audiodev=sound,streams=1"]
+                 "-device", f"virtio-sound-pci,audiodev=sound,streams={3 if voice else 1}"]
     if network or deepseek:
         if mode != "canvas02":
             raise ValueError("--network requires Canvas 0.2")

@@ -11,7 +11,8 @@ def exercise_windows(console, monitor, fixture, ask, recipe, recipe_box, type_dr
     body = (124, 29, 32, 48)
     recipe_pixels = window_pixels(monitor, frame(monitor), body)
     start = console.serial.offset()
-    full = [0, 6, 160, 94]
+    from grid import Grid
+    full = Grid.of(monitor).usable()
     normal = [0, 6, 117, 69]
     refs = []
 
@@ -121,7 +122,7 @@ def exercise_windows(console, monitor, fixture, ask, recipe, recipe_box, type_dr
     require(window_pixels(monitor, rgb, (6, 8, 27, 2)).count(b"\xff\xff\xff") > 2200
             and window_pixels(monitor, rgb, (37, 7, 4, 4)).count(bytes.fromhex("c8d6f5")) > 500,
             "Expected an empty address launcher and disabled submit button")
-    launcher = [11, 15, 42, 6]
+    launcher = [12, 15, 42, 6]
     operate("Move the address bar.", "move", "collapsed", launcher)
     operate("Hide the address bar.", "minimize", "closed")
     operate("Restore the address bar.", "restore", "collapsed", launcher)

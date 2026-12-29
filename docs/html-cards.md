@@ -21,6 +21,7 @@
 ## 实施顺序
 
 1. 扩展现有 `system.canvas` 目录。`canvas_web_apply` 的创建和补丁允许携带 HTML 片段与样式表。复用窗口引用、尺寸、批处理、局部修改、撤权和反馈流程。`canvas_web_inspect` 只返回获准源文件与勾选 ID，不采集运行时 DOM。
+   同批创建多个持久视图时，每项单列 `data` 数组。缺少初值的视图按已核验的控件依次列在 `data_required` 中。修复只放行被指出的字段或缺失的绑定，不授权改写其他业务值。见[能力全集](capabilities.md)和[双卡回归](../tools/cross/grid_test.py)。
 2. 在每张卡已有的离线 WebView 中解析片段与样式。只把通过规则的节点和属性装入隔离的显示区域。内联 SVG、渐变、网格、响应式布局、CSS 动画和表单由 WebKit 处理。模型不能执行脚本或发起外部资源请求。
 3. 由 WidgetSDK 将 `data-bind` 和 `data-action` 接到[系统对象服务](system-objects.md)。真实输入触发自动保存。仅声明控件不能修改已有业务值。整批试绘失败会保留旧画面，错误码回传 Agent 修正。
 4. 在两种架构的独立临时来宾复核首帧、真实键鼠、尺寸变化、非法输入、跨卡隔离、恢复和旧格式兼容。单独用已授权的真实模型生成和编辑界面，检查实际像素及提交次数。
@@ -102,6 +103,7 @@ flowchart TD
 | 用途 | 声明 | 本机行为 |
 | --- | --- | --- |
 | 布局与视觉 | HTML 片段、内联样式、样式表、SVG 图形与渐变 | Flex、Grid、媒体查询、关键帧动画和滚动。`html`、`body`、`:root` 作用于卡片自身 |
+| [手绘白板](capabilities.md#可擦写白板) | `<canvas id="pad" data-bind="drawing.surface"></canvas>`，新建时另给空的 `drawing` 字段 | 系统处理连续画笔、局部擦除、撤销、重做和自动保存。用 `data-target="pad"` 绑定工具按钮。尺寸使用 CSS，外框 `resizable=true` |
 | 表单 | `input type="checkbox"`、文本框、`textarea`，均有唯一 `id` | 勾选自动保存，未绑定的文本草稿留在当前 WebView |
 | 正文与条目 | `data-bind="memo.body"`、`data-bind="check.label"` | 初值单独放入 `data` 数组里的 `value`。条目编辑框的 `data-target` 指向复选框 ID。详见[业务绑定示例](system-objects.md#例子) |
 | 进度 | `checks.done`、`checks.total`、`checks.percent` | 用 `data-bind` 更新文字或进度条，百分比也可驱动 SVG 路径 |
@@ -131,4 +133,4 @@ flowchart TD
 
 ## 交付边界
 
-继续使用 WPE WebKit 和现有窗口合成路径。HTML 片段服务不继承 Orbit 的会话、网络与网页读取权限。原生应用能力、控件预制件和工具目录保持独立。任意 JavaScript、Canvas 2D 脚本、外部网页和第三方安装不在这一步开放。
+继续使用 WPE WebKit 和现有窗口合成路径。HTML 片段服务不继承 Orbit 的会话、网络与网页读取权限。原生应用能力、控件预制件和工具目录保持独立。手绘控件的 Canvas 2D 代码只来自镜像自带的 [WidgetSDK](../orbit/widget-drawing.hpp)。模型不能提交 JavaScript、调用任意绘图脚本、加载外部网页或安装第三方代码。

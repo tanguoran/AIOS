@@ -84,6 +84,7 @@ struct Catalog {
     std::vector<string> types, ops, styles, data, actions;
     unsigned maxOps=64, maxDepth=16, maxNodes=512, maxBytes=65536;
     bool composition=false;
+    bool gridFrames=false; // Living Canvas root windows only
 };
 struct Snapshot {
     Id revision=0, viewport=1;
@@ -109,6 +110,9 @@ public:
     // Local grant for an exact set of displayed whiteboard roots. Not a
     // request field. User-directed changes preserve pin and placement flags.
     Receipt applySelected(const Request&,const std::vector<Id>& selected);
+    // Local, geometry-only operation for explicit desktop arrangement. The
+    // caller supplies the positions of complete direct roots, never children.
+    bool arrangeFrames(const std::vector<Shift>&);
     bool markManual(Id root);
     bool manual(Id root) const {return manual_.count(root)!=0;}
     void turn(Id current); // invalidate earlier turns

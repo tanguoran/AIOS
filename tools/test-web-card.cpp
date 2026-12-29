@@ -118,6 +118,17 @@ static void markupTests(){
     invalid(import);  // A normal renderer cannot supply a business value.
     auto previous=d;
     assert(previous.acceptBindings(import,true));
+    auto pad=d;
+    auto pen=Json::parse(R"({"event":"bindings","version":9,"checks":[],"time":false,
+        "fields":[["drawing","p"]],"reads":[["drawing.surface","p"]],
+        "actions":["drawing.stroke","drawing.eraser","drawing.undo"],
+        "routes":[["drawing.stroke","p"],["drawing.eraser","p"],["drawing.undo","p"]]})");
+    assert(pad.acceptBindings(pen)&&pad.canWrite("drawing.stroke","p")&&pad.canWrite("drawing.undo","p"));
+    assert(!pad.canWrite("drawing.pen","p")&&!pad.canWrite("drawing.eraser","p")&&
+           !pad.canWrite("drawing.clear","p")&&!pad.canWrite("drawing.stroke","other"));
+    auto missing=pen;missing["routes"].erase(0);missing["actions"].erase(0);invalid(missing);
+    auto crossed=pen;crossed["fields"][0][0]="document";invalid(crossed);
+    auto leaked=pen;leaked["reads"][0][0]="drawing.steps";invalid(leaked);
     auto keypad=d;
     auto keys=Json::parse(R"({"event":"bindings","version":9,"checks":[],"time":false,
         "fields":[["calculator","a"],["calculator","b"]],
@@ -417,6 +428,10 @@ static void desktopTests(){
     constexpr auto size=aios::desktop::chunk;
     const string original=R"({"items":[],"v":1})";
     const string large=Json{{"items",Json::array({string(size+37,'z')})},{"v",1}}.dump();
+    const string answer=R"({"items":[{"auto":false,"h":66,"w":90,"x":53,"y":18}],"v":1})";
+    auto preference=[](const string& doc){
+        return "write answer 0 "+std::to_string(doc.size())+" "+doc;
+    };
     auto part=[&](const string& data,size_t offset=0){
         return "write native "+std::to_string(offset)+" "+std::to_string(data.size())+" "+data.substr(offset,size);
     };
@@ -424,6 +439,19 @@ static void desktopTests(){
         aios::PersonalStore store(path);
         assert(store.desktop(1000,"read web 0")=="empty");
         assert(store.desktop(1000,part(original))=="saved");
+        assert(store.desktop(1000,"read answer 0")=="empty");
+        assert(store.desktop(1000,preference(answer))=="saved");
+        auto repeated=answer;
+        repeated.insert(repeated.find("\"x\""),R"("x":"private",)");
+        assert(store.desktop(1000,preference(repeated))=="saved");
+        assert(store.desktop(1000,"read answer 0")=="done "+answer);
+        auto extra=Json::parse(answer);
+        extra["items"][0]["prompt"]="private";
+        assert(store.desktop(1000,preference(extra.dump()))=="invalid");
+        assert(store.desktop(1000,preference(string(513,'a')))=="invalid");
+        assert(store.desktop(1000,"read answer 1")=="invalid");
+        assert(store.desktop(1001,"read answer 0")=="empty");
+        assert(store.desktop(1000,"read dock 0")=="empty");
         assert(store.desktop(1000,part(large))=="more");
         assert(store.desktop(1001,part(large,size))=="stale");
         assert(store.desktop(1000,"read native 0")=="done "+original);
@@ -431,6 +459,7 @@ static void desktopTests(){
     }
     {
         aios::PersonalStore store(path);
+        assert(store.desktop(1000,"read answer 0")=="done "+answer);
         assert(store.desktop(1000,part(large,size))=="stale");
         assert(store.desktop(1000,"read native 0")=="done "+original);
         assert(store.desktop(1000,part(R"({"items":[],"v":2})"))=="invalid");
@@ -466,6 +495,7 @@ static void progressTests(){
         for(auto* peer:{&card,&other}){
             assert(core.dispatch(*peer,"2 widget.progress list",0).reply=="ERR 2 denied\n");
             assert(core.dispatch(*peer,"2 system.desktop read web 0",0).reply=="ERR 2 denied\n");
+            assert(core.dispatch(*peer,"2 system.desktop read answer 0",0).reply=="ERR 2 denied\n");
             assert(core.dispatch(*peer,"2 system.objects {\"op\":\"list\"}",0).reply=="ERR 2 denied\n");
             assert(core.dispatch(*peer,"2 system.settings {\"op\":\"get\"}",0).reply=="ERR 2 denied\n");
         }
@@ -536,6 +566,7 @@ int main(){
     service_test::missedBacklog();
     service_test::records();
     service_test::keypad();
+    service_test::drawing();
     service_test::settingsCard();
     service_test::utilities();
 }

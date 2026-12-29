@@ -108,7 +108,7 @@ def check_window(serial, state, bounds=None):
 
 def check_drag(monitor, serial):
     # Keep the fixture's original position for the remaining pixel checks.
-    origin, moved, corner = [2, 12, 117, 72], [29, 18, 117, 72], [0, 6, 117, 72]
+    origin, moved, corner = [3, 12, 117, 72], [30, 18, 117, 72], [0, 6, 117, 72]
     start = serial.offset()
     check_window(serial, "visible", origin)
     check_unavailable(serial.command, "what is on whiteboard")
@@ -134,8 +134,8 @@ def check_named_widgets(monitor, serial):
     # Only the trusted fixture and pointer events may change this offline scene.
     serial.command("ai status", "net=offline ip=- cloud=off key=missing")
     cards = [
-        dict(type="text", x=122, y=9, w=27, h=12, text="Clock"),
-        dict(type="window", x=125, y=48, w=27, h=24, children=[
+        dict(type="text", x=123, y=9, w=27, h=12, text="Clock"),
+        dict(type="window", x=126, y=48, w=27, h=24, children=[
             dict(type="title", x=2, y=2, w=23, h=5, text="MEMO"),
             dict(type="text", x=2, y=9, w=23, h=5, text="Sample body"),
             dict(type="text", x=2, y=16, w=23, h=5, bindings={"text": "timeA.hms"})]),
@@ -160,7 +160,7 @@ def check_named_widgets(monitor, serial):
         serial.wait("CP move view-", offset, timeout=10)
         bounds = dict(x=node["x"]+6, y=node["y"]+12, w=node["w"], h=node["h"])
         reserved.append(dict(kind="reserved", bounds=bounds, pinned=False))
-        scene = check_window(serial, "visible", [2, 12, 117, 72])
+        scene = check_window(serial, "visible", [3, 12, 117, 72])
         if len(scene["occupied"]) != len(reserved) or any(r not in scene["occupied"] for r in reserved):
             raise RuntimeError("Manual placement missing from the displayed workspace")
     if scene["ai_nodes"]:
@@ -243,17 +243,17 @@ def test(arch):
             trial.vm, trial.monitor = process, monitor
             check_drag(monitor, serial)
             trial.close()
-            check_window(serial, "collapsed", [2, 12, 42, 6])
+            check_window(serial, "collapsed", [3, 12, 42, 6])
             start = serial.offset()
             orbit.submit_launcher(monitor, serial.path, start, "127.0.0.1:8777/")
             serial.wait("Orbit WPE started mode=C", start, timeout=90)
             serial.wait("Orbit submit id=1 op=navigate", start)
             trial.wait(orbit.page_visible, "new-session", timeout=90)
             orbit.check_fresh_visit(serial.path.read_bytes()[start:], "C")
-            check_window(serial, "visible", [2, 12, 117, 72])
+            check_window(serial, "visible", [3, 12, 117, 72])
             check_named_widgets(monitor, serial)
             trial.close()
-            check_window(serial, "collapsed", [2, 12, 42, 6])
+            check_window(serial, "collapsed", [3, 12, 42, 6])
             serial.command("ai status", "cloud=off key=missing")
     print("PASS", arch, "offline Orbit C, sandbox and fresh session", flush=True)
 

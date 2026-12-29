@@ -6,9 +6,10 @@
 #include "folder_view.hpp"
 #include "ime.hpp"
 #include "window_manager.hpp"
+#include "answer_card.hpp"
 #include "system_settings.hpp"
 #include <chrono>
-namespace canvas { class BoardMotion; }
+namespace canvas { class BoardMotion; namespace arrange {class Service;} }
 namespace aios { class PersonalClient; }
 
 #ifdef AIOS_ORBIT
@@ -54,7 +55,7 @@ struct Hit {
     bool overlaps(Rect other) const;
 };
 struct UI : canvas::Raster {
-    explicit UI(int width,int height);
+    explicit UI(int width,int height,bool gridFrames=true);
     cp::Box answerPreview() const;
 #ifdef AIOS_WEB_CARDS
     orbit::CardsHost* cardsHost=nullptr;
@@ -103,11 +104,45 @@ struct UI : canvas::Raster {
 #endif
     Workbench model;
     canvas::wm::Windows windows;
+    canvas::arrange::Service* organizer=nullptr;
+    bool arrangementUndo=false,auxiliaryUndo=false,arrangementResize=true;
     canvas::wm::Dock dock;
+    // Reading is keyboard focus. Visibility is independent so a persistent
+    // card never takes input away from the editor or another application.
     bool cloud=false,connected=false,enabled=false,working=false,typing=false,reading=false;
     bool localReceipt=false,offlineCanvas=false;
     bool expandAnswer=false;
     string answer,modelName,answerNotice;
+    string speechText,heard,mediaStatus;
+    bool transcribing=false,listening=false,speaking=false;
+    int micLevel=0;
+    string attachmentName;
+    bool preparingAttachment=false,cleaningUpload=false,cleanupWarning=false;
+    AnswerCard transcript;
+    void clearAnswer(){answer.clear();}
+    void clearConversation(){
+        transcript.clear();
+        speechText.clear();heard.clear();mediaStatus.clear();attachmentName.clear();
+        expandAnswer=reading=localReceipt=false;
+        answer.clear();answerNotice.clear();
+        if(focus.rfind("answer/",0)==0)focus.clear();
+    }
+    void answerStatus(const string& text){
+        answer=text;answerNotice.clear();localReceipt=true;
+        transcript.status(text);
+    }
+    void readAnswers(){
+        transcript.show(model.runtime.discover().area);
+        windows.raise(transcript.key());
+        typing=false;reading=true;
+        focus.clear();
+    }
+    void blurAnswers(bool close=false){
+        reading=false;
+        if(close||transcript.autoHide)transcript.hide();
+        if(focus.rfind("answer/",0)==0)focus.clear();
+    }
+    cp::Box placeCard(cp::Box origin,int dx,int dy,bool resize,int minW,int minH)const;
     canvas::input::Editor prompt, searchBox;
     canvas::input::Method ime;
     int imeX=0,imeY=0;
@@ -119,7 +154,6 @@ struct UI : canvas::Raster {
     std::vector<cp::Shift> previewMoves;
     std::vector<cp::Box> previewAdds;
     Id lastControlOwner=0,selectedView=0;
-    int page=0;
     Alarm alarm, pending;
     std::vector<Hit> hits;
     Panel panel=Panel::None;
@@ -156,6 +190,7 @@ struct UI : canvas::Raster {
     string proof(const cp::Runtime& candidate,const std::vector<Id>& changedRoots,bool requireEffect,
                  const std::vector<Id>& adapted,const string& spatialQuestion={},const ai::ResultGoal& goal={});
 private:
+    void paintAnswers();
     // Only the private trial renderer may advance a source independently.
     const char* trialSource=nullptr;
     int timeSample(const string& source) const;

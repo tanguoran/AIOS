@@ -44,7 +44,7 @@ class AgentKnowledge {
         return keys;
     }
 public:
-    static constexpr size_t maxBytes=2048,maxResults=5;
+    static constexpr size_t maxBytes=8192,maxResults=10;
     void add(const Text& source,std::uint64_t revision,const Text& text){
         if(text.empty())return;
         for(const auto& key:terms(source+" "+text))index[key].push_back(docs.size());

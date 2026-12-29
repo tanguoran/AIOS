@@ -1,6 +1,7 @@
 #pragma once
 // Private AIOS display <-> installer channel. Only Probe takes a descriptor.
 // Every other message refers to the installer's one frozen candidate by token.
+#include "app_info.hpp"
 #include "linux_wire.h"
 #include "received_fd.hpp"
 #include <cerrno>
@@ -10,14 +11,9 @@
 
 namespace apps {
 constexpr unsigned magic=0x53495001;
-constexpr unsigned capacity=GUI_COUNT-GUI_USER;
 constexpr uint64_t maxBytes=512ull<<20;
 enum class Op:unsigned {Probe=1,Confirm,Cancel,Catalog,Preview,Done,Failed,Progress,Existing};
 enum class Error:unsigned {None,Invalid,Arch,Large,Unsupported,Already,Full,Storage,Changed,Library,Timeout,Unflushed};
-struct Info {
-    char name[65]{},version[65]{},arch[16]{};
-    uint64_t bytes=0;
-};
 struct Message {
     unsigned tag=magic;
     Op op=Op::Failed;

@@ -24,6 +24,7 @@ struct LayoutPolicy {
     std::vector<cp::Id> movable, previewable, frozen, editable, removable;
     std::set<cp::Id> rendered;
     std::vector<cp::Box> exclusions;
+    cp::Box floatingPanel{}; // avoid if possible, does not consume the workspace budget
 };
 struct LayoutRecord;
 struct LayoutHistory {

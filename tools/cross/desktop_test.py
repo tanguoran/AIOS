@@ -51,7 +51,7 @@ def base(arch):
             monitor.move(16, 16)
             time.sleep(.4)
             expected = bounds(run)
-            require((14, 24, 30, 15) in expected, "Manual card not moved " + str(expected))
+            require((15, 24, 30, 15) in expected, "Manual card not moved " + str(expected))
             box = (124, 29, 28, 49)
             steady = wc.ctx.window_pixels(monitor, wc.frame(monitor), box)
         with open_guest("after") as (_, monitor, serial):
@@ -59,12 +59,12 @@ def base(arch):
             require(bounds(run) == expected, "Lost manual placement")
             require(wc.ctx.window_pixels(monitor, wc.frame(monitor), box) == steady,
                     "Native recipe did not repaint")
-            monitor.move(42*8, 26*8)
+            monitor.move(43*8+4, 26*8+4)
             time.sleep(.3)
-            monitor.click(42*8, 26*8)
+            monitor.click(43*8+4, 26*8+4)
             monitor.move(16, 16)
             time.sleep(.6)
-            require(bounds(run) == expected - {(14, 24, 30, 15)}, "Restored close button did not work")
+            require(bounds(run) == expected - {(15, 24, 30, 15)}, "Restored close button did not work")
         print("PASS", arch, "offline base, manual drag, restart, pixels and close", flush=True)
 
 
@@ -84,8 +84,9 @@ def folder_projection(ask, run, monitor, serial):
 
     def frame_only(cards, board, names, replies):
         views = [w for w in board["windows"] if w["role"] == "folder"]
-        require(views == [dict(role="folder", title="文件夹", state="visible",
-                               bounds=[0,15,75,66], maximized=False)],
+        require(len(views)==1 and views[0].get("arrange_ref") and views == [
+                    dict(role="folder", title="文件夹", state="visible", bounds=[0,15,75,66],
+                         maximized=False, arrange_ref=views[0]["arrange_ref"], arrange_min_vu=[60,48])],
                 "Unexpected public folder projection")
         require(not any(n.startswith(("files_", "system_files")) for n in names), "File tool exposed")
     ask("which windows are on this whiteboard", frame_only)
@@ -107,7 +108,7 @@ def exercise(ask, run, monitor, serial):
             return "canvas_apply", transaction(replies[0], dict(kind="create", node=selective_cards()[0]))
         require(replies[-1].get("status") == "committed", "Clock not committed " + str(replies[-1]))
     ask("show a clock", draw, "slash")
-    require(wc.ctx.scene_summary(inspect_canvas(run))[1] == {(125, 9, 30, 15)}, "Missing native clock")
+    require(wc.ctx.scene_summary(inspect_canvas(run))[1] == {(126, 9, 30, 15)}, "Missing native clock")
 
     def create(cards, board, names, replies):
         if not replies:
@@ -142,8 +143,12 @@ def exercise(ask, run, monitor, serial):
         require(replies[-1].get("verified"), "Edit failed " + str(replies[-1]))
     ask("Rename the heading in the desk note", update)
 
-    drag(monitor, 5*8+116, 21*8+6, 24, 24)
-    wait(run, monitor, lambda d: any(c[3][:2] == [8, 24] for c in d["cards"]),
+    g = wc.Grid.of(monitor)
+    anchor = g.point(6+36//2, 21+1)
+    monitor.move(*anchor)
+    time.sleep(.24)
+    drag(monitor, *anchor, 3*g.unit, 3*g.unit)
+    wait(run, monitor, lambda d: any(c[3][:2] == [9, 24] for c in d["cards"]),
          "Drag not presented")
     monitor.move(64*8, 35*8)
     time.sleep(.2)
@@ -155,7 +160,7 @@ def exercise(ask, run, monitor, serial):
 
     def scrolled(data):
         nonlocal previous
-        offset = next(c for c in data["cards"] if c[3][0] == 53)[6]
+        offset = next(c for c in data["cards"] if c[3][0] == 54)[6]
         stable = offset > 0 and offset == previous
         previous = offset
         return stable and all(c[4] for c in data["cards"])
@@ -180,11 +185,11 @@ def exercise(ask, run, monitor, serial):
     drag(monitor, 8, 72, 48, 24)
     monitor.move(16, 16)
     time.sleep(.4)
-    run("ai orbit status", "window=collapsed", "bounds=5,9,42,6", "actions=0", "document=0")
+    run("ai orbit status", "window=collapsed", "bounds=6,9,42,6", "actions=0", "document=0")
     snapshot(monitor, "shutdown")
 
     def restart(run, guest, serial, rows):
-        require(wc.ctx.scene_summary(inspect_canvas(run))[1] == {(125, 9, 30, 15)}, "Missing native clock after restart")
+        require(wc.ctx.scene_summary(inspect_canvas(run))[1] == {(126, 9, 30, 15)}, "Missing native clock after restart")
         require([c[3] for c in before] == [c[3] for c in rows], "Order or placement changed")
         require([c[6] for c in before] == [c[6] for c in rows], "Scroll changed")
         require(stable(guest) == expected, "Restored heading or edited note pixels differ")
@@ -210,16 +215,16 @@ def exercise(ask, run, monitor, serial):
             require(time.monotonic()<end, "Clock updates [native, web] " + str(changes))
         print("PASS native and WebView tick counts", changes, flush=True)
         # Close a native clock and a pure card, then maximize the other.
-        for x, y in [(153,11), (42,58.5), (82.5,19.5)]:
-            guest.move(round(x*8), round(y*8))
+        for x, y in [(154.5,11), (43.5,58.5), (85.5,19.5)]:
+            guest.move(*wc.Grid.of(guest).point(x,y))
             time.sleep(.22)
-            guest.click(round(x*8), round(y*8))
+            guest.click(*wc.Grid.of(guest).point(x,y))
             time.sleep(.65)
         guest.move(16,16)
         snapshot(guest, "after-closure")
         remaining = settled(run, guest, 3)
         require(not wc.ctx.scene_summary(inspect_canvas(run))[1] and
-                any(c[7] and c[3]==[0,6,160,94] for c in remaining), "Close or maximize failed")
+                any(c[7] and c[3]==wc.Grid.of(guest).usable() for c in remaining), "Close or maximize failed")
         print("PASS mixed restore, title, order, scroll, clock ticks and timer revision", flush=True)
     return restart
 
@@ -227,8 +232,8 @@ def exercise(ask, run, monitor, serial):
 def third(run, monitor, serial):
     rows = settled(run, monitor, 3)
     require(not wc.ctx.scene_summary(inspect_canvas(run))[1], "Closed native clock reappeared")
-    require([r[3] for r in rows if r[7]] == [[0,6,178,94]], "Fullscreen did not adapt to resolution")
-    require(all(c[3][:2]!=[8,57] for c in rows), "Closed passive card reappeared")
+    require([r[3] for r in rows if r[7]] == [wc.Grid.of(monitor).usable()], "Fullscreen did not adapt to resolution")
+    require(all(c[3][:2]!=[9,57] for c in rows), "Closed passive card reappeared")
     run("ai orbit status", "window=collapsed", "bounds=0,6,42,6", "actions=0", "document=0")
     snapshot(monitor, "maximized")
     monitor.move(1561, 67)
@@ -236,7 +241,7 @@ def third(run, monitor, serial):
     monitor.click(1561, 67)
     monitor.move(16,16)
     rows = wait(run, monitor, lambda d: all(not c[7] for c in d["cards"]), "Restore window size")["cards"]
-    require(any(c[3]==[53,18,34,37] for c in rows), "Lost normal size")
+    require(any(c[3]==[54,18,36,39] for c in rows), "Lost normal size")
     require(b"Orbit submit" not in serial.path.read_bytes(), "Unexpected navigation")
     snapshot(monitor, "resized")
     print("PASS second reboot, closures, maximized area and normal rectangle at 1600x900", flush=True)

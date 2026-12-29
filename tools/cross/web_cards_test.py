@@ -1,12 +1,14 @@
 """Model-tool, WPE and pointer integration. Uses a blank temporary disk and a loopback TLS fixture."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
 import tempfile
 import time
 
+from grid import Grid, up
 import context_test as ctx
 from cloud_fixture import Fixture, Handler, require
 from orbit_test_vm import frame, guest
@@ -127,7 +129,7 @@ class CardsHandler(Handler):
         if call:
             calls = []
             for i, (name, args) in enumerate(call if isinstance(call, list) else [call]):
-                expired = name == "aios_retrieve" and f.events == ["aios_retrieve"]*2
+                expired = name == "aios_retrieve" and f.events == ["aios_retrieve"]*4
                 require(name in names or expired, "Missing " + name)
                 calls.append(dict(index=i, id=f"step_{len(f.events)}", type="function",
                                   function=dict(name=name, arguments=json.dumps(args, ensure_ascii=False))))
@@ -137,7 +139,7 @@ class CardsHandler(Handler):
         else:
             f.last = cards
             if replies and any(event in f.events for event in ("canvas_web_apply", "canvas_dismiss", "system_object_apply", "system_settings_show", "terminal_style",
-                                                               "linux_app", "dock_card")):
+                                                               "linux_app", "dock_card", "canvas_arrange")):
                 require(not names and data["phase"] == "final", "Write reopened after terminal result")
             self.headers_for(200, "text/event-stream")
             self.event({"content": "Verified."}, "stop")
@@ -161,7 +163,8 @@ def state(run):
 
 
 def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog_probe=None,
-          expand=True, third_boot=None, terminal=False, installed_browser=None):
+          expand=True, third_boot=None, terminal=False, installed_browser=None, file_volume=False,
+          resolution=vm.DEFAULT_RESOLUTION, host_cursor=False):
     openssl = vm.PROJECT / ".cache/win/debug/mingw64/bin"
     if (openssl / "openssl.exe").is_file() and str(openssl) not in os.environ["PATH"].split(os.pathsep):
         os.environ["PATH"] = str(openssl) + os.pathsep + os.environ["PATH"]
@@ -187,6 +190,13 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
                 out.write(b"\0" * (-out.tell() % 4))
                 out.write(test_overlay)
         options = dict(scratch=scratch, accelerate=True, resources=None if fixture.base else (6, 8192))
+        if file_volume:
+            import file_disk
+            require(terminal and mode == "WA" and installed_browser is None, "Expected isolated WA file volume")
+            objects = file_disk.state_disk(Path(tmp), arch, mode)
+            vm.provision(arch, objects, root=image)
+            file_disk.create(objects, arch, mode)
+            options["files"] = "mock-apps"
         if installed_browser is not None:
             import apps_test
             require(terminal and not expand and installed_browser in ("netsurf", "chrome"),
@@ -196,7 +206,7 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
             apps_test.prepare(arch, Path(tmp), online=True, chrome=installed_browser == "chrome")
             options["files"] = "mock-apps"
         with guest(arch, mode, initrd=initrd, logs=tmp, expand=expand, terminal_fixture=terminal_fixture,
-                   **options) as (_, monitor, serial):
+                   resolution=resolution, host_cursor=host_cursor, **options) as (_, monitor, serial):
             console = ctx.Console(serial, fixture)
             console.wait(0, b"AIOS: eth0 ready ip=", cloud.PROMPT, timeout=50)
             run = console.command
@@ -221,7 +231,8 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
                 fixture.last = None
                 if gesture:
                     if gesture == "orb":
-                        monitor.click(640, 760)
+                        g = Grid.of(monitor)
+                        monitor.click(*g.point(g.width // 2, g.height - 5))
                     else:
                         monitor.key("slash")
                     if type_text is not None:
@@ -269,7 +280,8 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
         elif reboot:
             # Boot the ordinary rootfs, without the model fixture's test CA
             # or any injected credential. Only open persistent views resume.
-            with guest(arch, mode, logs=Path(tmp)/"restart", **options) as (_, monitor, serial):
+            with guest(arch, mode, logs=Path(tmp)/"restart", resolution=resolution,
+                       host_cursor=host_cursor, **options) as (_, monitor, serial):
                 run = ctx.Console(serial, fixture).command
                 run("ai status", "cloud=off key=missing")
                 deadline = time.monotonic()+max(50,20*len(before))
@@ -296,7 +308,12 @@ def check(arch, mode, reboot=False, *, scenario=None, test_overlay=None, catalog
                     require(len(rows)==1 and rows[0][5]==2 and rows[0][8] and rows[0][9],
                             "Saved progress did not survive a clean reboot")
                 require(b"WIDGET_SAVE " not in serial.path.read_bytes(), "Reopening replayed a save")
-                run("ai orbit status", "actions=0", "document=0", "window=collapsed", "bounds=0,6,42,6")
+                # QuickBar clamps its initial size in physical pixels (Host::collapse).
+                unit = Grid.of(monitor).unit
+                width = min(max(42, math.ceil(300 / unit)), math.ceil(480 / unit))
+                height = min(max(6, math.ceil(44 / unit)), math.ceil(72 / unit))
+                run("ai orbit status", "actions=0", "document=0", "window=collapsed",
+                    f"bounds=0,6,{up(width)},{up(height)}")
                 print("PASS", arch, mode, "reboot, restored geometry and no save replay", flush=True)
             if third_boot:
                 with guest(arch, mode, logs=Path(tmp)/"third", resolution=(1600,900), **options) as (_, monitor, serial):
@@ -357,7 +374,7 @@ def exercise(ask, run, monitor, serial):
     require(recipe == pair["回锅肉"]["bounds"] and timer == pair["倒计时"]["bounds"], "Wrong geometry")
     require(not views[0][8] and not views[0][5] and b"WIDGET_SAVE" not in serial.path.read_bytes(),
             "Trial or first paint saved data")
-    x, y = recipe[0]*8, recipe[1]*8
+    x, y = Grid.of(monitor).point(*recipe[:2])
     initial, running = views[1][12][0]
     require(running and 0 < initial <= 1200, "Timer did not start in Core")
     digits = sample_area(timer, 4, 6)
@@ -486,7 +503,7 @@ def exercise(ask, run, monitor, serial):
         w = cards["回锅肉"]
         if not replies:
             return "canvas_web_apply", dict(ops=[dict(op="layout", target=w["ref"], revision=2, mode="window")])
-        require(w["mode"] == "window" and w["bounds"] == [0, 6, 160, 94] and replies[-1]["verified"],
+        require(w["mode"] == "window" and w["bounds"] == Grid.of(monitor).usable() and replies[-1]["verified"],
                 "Missing maximized viewport")
     ask("Expand the recipe.", expand)
     enlarged = wait_state(lambda v: v[0][7] and v[0][4], "Maximized viewport failed")

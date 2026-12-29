@@ -20,7 +20,7 @@ inline constexpr ServicePort ports[]={
     {"contact.name","contact.name"},{"contact.phone","contact.phone"},{"contact.email","contact.email"},
     {"contact.organization","contact.organization"},{"contact.address","contact.address"},{"contact.birthday"},
     {"journal.date"},{"journal.body","journal.set"},{"document.body","document.set"},
-    {"calculator.expression","calculator.set"},{"calculator.result"},{"calculator.error"}
+    {"calculator.expression","calculator.set"},{"calculator.result"},{"calculator.error"},{"drawing.surface"}
 };
 inline constexpr const char* watchButtons[]={"stopwatch.start","stopwatch.pause","stopwatch.reset","stopwatch.lap"};
 inline bool watchButton(const string& action){
@@ -38,8 +38,17 @@ inline bool recordKind(const string& kind){
     for(const auto& p:ports)if(string(p.property).rfind(kind+".",0)==0)return true;
     return false;
 }
+// Selection and brush style are ephemeral editor state. Only actual
+// strokes and history gestures may enter the Core action channel.
+inline constexpr const char* drawingButtons[]={
+    "drawing.pen","drawing.eraser","drawing.color","drawing.width","drawing.undo","drawing.redo","drawing.clear"
+};
+inline bool drawingButton(const string& action){
+    return std::find(std::begin(drawingButtons),std::end(drawingButtons),action)!=std::end(drawingButtons);
+}
 inline bool serviceRoute(const string& action){
-    return watchButton(action)||serviceEditor(action)||action=="calculator.press";
+    return watchButton(action)||serviceEditor(action)||action=="calculator.press"||
+           drawingButton(action)||action=="drawing.stroke";
 }
 struct ServiceBindings {
     std::set<string> zones;

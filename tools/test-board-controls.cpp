@@ -84,7 +84,7 @@ void checkPreviewAndSelection() {
     assert(ui.hit(bubble.cx(),bubble.cy()).action=="read");
     assert(s.move(id,11,15));
     present(ui);
-    assert(ui.answerPreview().x==86 && ui.frame().views.at(id).clear);
+    assert(ui.answerPreview().x==s.runtime.discover().area.w/2+6 && ui.frame().views.at(id).clear);
 }
 
 void exercise(int width,int height) {

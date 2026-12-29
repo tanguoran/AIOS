@@ -1,4 +1,5 @@
 #include "protocol.hpp"
+#include "workspace.hpp"
 #include "text.hpp"
 
 #include <algorithm>
@@ -282,9 +283,26 @@ bool arrange(Node& n, Box bounds) {
     return true;
 }
 
-bool layout(Node& root, Box area) {
+bool layout(Node& root, Box area, bool gridFrames) {
     root.box = area;
-    return measure(root, true) && arrange(root, area);
+    if(!measure(root,true))return false;
+    // Do this before collision/budget checks and publication. A restored
+    // scene, a precise patch and a freshly measured tree take the same path.
+    // Intrinsic and fill remain symbolic. Never quantize child geometry.
+    if(gridFrames)for(auto& n:root.children){
+        if(!n.visible)continue;
+        auto& b=n.box;
+        const Box requested{b.x,b.y,b.w==-1?area.w-b.x:n.bounds.w,
+                                     b.h==-1?area.h-b.y:n.bounds.h};
+        if(b.x<0||b.y<canvas::workspace::top||requested.w<=0||requested.h<=0||
+           b.x+requested.w>area.w||b.y+requested.h>area.h)return false;
+        const auto outer=canvas::workspace::frame(requested,canvas::workspace::usable(area));
+        b.x=outer.x;b.y=outer.y;
+        n.bounds.w=outer.w;n.bounds.h=outer.h;
+        if(b.w>0)b.w=outer.w;
+        if(b.h>0)b.h=outer.h;
+    }
+    return arrange(root,area);
 }
 
 bool equal(const Node&,const Node&);
@@ -531,18 +549,46 @@ std::vector<Id> Runtime::restore(std::vector<Node> roots) {
         Scope scope;
         if(!read(read,root,next,1)||(catalog_.composition&&!linked(root,scope)))continue;
         candidate.children.push_back(std::move(root));
-        if(!Validation{catalog_}.tree(candidate).empty()||!layout(candidate,catalog_.area)){
+        if(!Validation{catalog_}.tree(candidate).empty()||!layout(candidate,catalog_.area,catalog_.gridFrames)){
             candidate.children.pop_back();
             continue;
         }
         ids[i]=candidate.children.back().id;
         next_=next;
     }
-    if(!candidate.children.empty()&&layout(candidate,catalog_.area)){
+    if(!candidate.children.empty()&&layout(candidate,catalog_.area,catalog_.gridFrames)){
         scene_.root=std::move(candidate);
         ++scene_.revision;
     }
     return ids;
+}
+
+bool Runtime::arrangeFrames(const std::vector<Shift>& shifts) {
+    if(shifts.empty())return true;
+    if(busy_||!catalog_.gridFrames||shifts.size()>scene_.root.children.size())return false;
+    const auto area=catalog_.area;
+    Node candidate=scene_.root;
+    std::map<Id,Box> targets;
+    for(const auto& shift:shifts){
+        const auto b=shift.after;
+        if(!canvas::workspace::aligned(b)||b.w<=0||b.h<=0||b.x<0||b.x>area.w-b.w||
+           b.y<canvas::workspace::top||b.y>area.h-b.h||
+           !targets.emplace(shift.root,b).second)return false;
+        auto p=std::find_if(candidate.children.begin(),candidate.children.end(),
+                            [&](const Node& n){return n.id==shift.root;});
+        if(p==candidate.children.end()||!p->visible||p->pinned||!same(p->bounds,shift.before)||
+           b.w!=p->bounds.w||b.h!=p->bounds.h)return false;
+        p->box.x=b.x;p->box.y=b.y;
+    }
+    if(!layout(candidate,area,true))return false;
+    for(size_t i=0;i<candidate.children.size();++i){
+        const auto& n=candidate.children[i];
+        const auto it=targets.find(n.id);
+        if(!same(n.bounds,it==targets.end()?scene_.root.children[i].bounds:it->second))return false;
+    }
+    scene_.root=std::move(candidate);
+    ++scene_.revision;
+    return true;
 }
 
 bool Runtime::markManual(Id root) {
@@ -701,7 +747,7 @@ Receipt Runtime::commit(const Request& req,const std::vector<Shift>& shifts,Id n
         // event can be retargeted without publishing a partially bound control.
         Scope scope;
         if(catalog_.composition&&!linked(candidate,scope))return reject("type_mismatch");
-        if (!layout(candidate, catalog_.area)) return reject("layout_unsatisfied");
+        if (!layout(candidate, catalog_.area,catalog_.gridFrames)) return reject("layout_unsatisfied");
         if (busy_) {
             auto* before = scene_.get(busy_);
             auto* after = byId(candidate, busy_);
@@ -807,7 +853,7 @@ bool Runtime::resize(Box area) {
     if (same(area, catalog_.area)) return true;
     if (busy_) return false;
     Node candidate = scene_.root;
-    if (!layout(candidate, area)) return false;
+    if (!layout(candidate, area,catalog_.gridFrames)) return false;
     scene_.root = std::move(candidate);
     catalog_.area = area;
     scene_.viewport = ++catalog_.viewport;

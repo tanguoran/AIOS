@@ -11,8 +11,8 @@ cloud = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cloud)
 
 LOOKUP = "How does AIOS display a live clock?"
-CONTEXT_BUDGET = 1200
-BOARD_BUDGET = 8192
+CONTEXT_BUDGET = 4096
+BOARD_BUDGET = 32768
 
 
 def prepare_context(fixture):
@@ -65,8 +65,17 @@ class ContextHandler(Handler):
             require(test.pending is None or more or correction, "Decision repeated before execution")
             require(system.count("[AIOS decision]") == 1 and request.get("response_format") == {"type": "json_object"}
                     and not tools and not request.get("tools"), "Decision must return JSON without tool calls")
-            users = [m["content"] for m in messages if m["role"] == "user"]
-            require(users[-1] == prompt and users.count(prompt) == 1, "Rewritten or repeated decision question")
+            # Identical follow-ups are separate turns. Only a complete pair
+            # from an earlier question may precede the one live user message.
+            prior = messages[1:-1]
+            require(messages[-1] == {"role": "user", "content": prompt} and len(prior) % 2 == 0,
+                    "Rewritten decision question or incomplete dialogue pair")
+            earlier = iter(test.decisions)
+            for user, reply in zip(prior[::2], prior[1::2]):
+                require(set(user) == set(reply) == {"role", "content"} and user["role"] == "user"
+                        and reply["role"] == "assistant" and isinstance(reply["content"], str)
+                        and any(prev == user["content"] for prev, _ in earlier),
+                        "Invented, reordered or repeated decision history")
             require(system.count("[AIOS knowledge]") == int(more), "Missing or leaked retrieval evidence")
             if more:
                 evidence = json.loads(system.split("[AIOS knowledge]")[1].strip().splitlines()[0])

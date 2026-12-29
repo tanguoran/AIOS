@@ -28,11 +28,6 @@ constexpr uint32_t flagMask=GUI_X11|GUI_POPUP|GUI_FIXED|GUI_MAXIMIZED|GUI_HAS_PA
 // Reserve just the height of the movable tab above the client.
 constexpr int header=3,buttonWidth=5;
 int px(const UI& ui,double vu){return int(std::lround(vu*ui.unit));}
-int snap(int value,int phase,int low,int high){
-    if(value<=low)return low;
-    if(value>=high)return high;
-    return std::clamp(phase+3*int(std::lround((value-phase)/3.)),low,high);
-}
 Key identity(int slot,uint32_t id){
     return id?Key{Kind::Linux,(cp::Id(slot)<<32)|id,1}:Key{};
 }
@@ -223,8 +218,8 @@ struct LinuxHost::Impl {
             if(auto parent=find(w.parent)){
                 const Rect r=body(ui,parent->window);
                 const auto& frame=parent->frame;
-                const int x=int(std::lround((r.x+double(m.offsetX)*parent->density*r.w/frame.width)/ui.unit));
-                const int y=int(std::lround((r.y+double(m.offsetY)*parent->density*r.h/frame.height)/ui.unit));
+                const int x=int(std::lround((r.x-ui.left+double(m.offsetX)*parent->density*r.w/frame.width)/ui.unit));
+                const int y=int(std::lround((r.y-ui.top+double(m.offsetY)*parent->density*r.h/frame.height)/ui.unit));
                 w.box.w=std::clamp(int(std::ceil(double(width)*r.w/frame.width)),1,a.w);
                 w.box.h=std::clamp(int(std::ceil(double(height)*r.h/frame.height)),1,a.h);
                 w.box.x=std::clamp(x,0,a.w-w.box.w);
@@ -250,8 +245,7 @@ struct LinuxHost::Impl {
                 }
             }
         }
-        b.x=snap(b.x,workspace::gridX,0,a.w-b.w);
-        b.y=snap(b.y,a.y,a.y,a.y+a.h-b.h);
+        b=workspace::frame(b,a);
     }
     void reposition(UI& ui){
         for(auto& m:items)if(m.window.popup)place(ui,m,false);
@@ -479,20 +473,20 @@ struct LinuxHost::Impl {
         const int dx=int(std::lround((x-held.x)/ui.unit)),dy=int(std::lround((y-held.y)/ui.unit));
         auto b=held.origin;
         if(held.action=="linux/drag"){
-            b.x=snap(b.x+dx,workspace::gridX,0,a.w-b.w);
-            b.y=snap(b.y+dy,a.y,a.y,a.y+a.h-b.h);
+            b.x=canvas::workspace::snap(b.x+dx,0,a.w-b.w);
+            b.y=canvas::workspace::snap(b.y+dy,a.y,a.y+a.h-b.h);
         }else if(held.action=="linux/resize"&&!w.fixedSize){
             int edge=held.edges;
             if(!edge)edge=10;
-            if(edge&8)b.w=snap(b.w+dx,0,30,a.w-b.x);
-            if(edge&2)b.h=snap(b.h+dy,0,10,a.y+a.h-b.y);
+            if(edge&8)b.w=canvas::workspace::snap(b.w+dx,30,a.w-b.x);
+            if(edge&2)b.h=canvas::workspace::snap(b.h+dy,10,a.y+a.h-b.y);
             if(edge&4){
                 int end=b.x+b.w;
-                b.x=snap(b.x+dx,workspace::gridX,0,end-30);b.w=end-b.x;
+                b.x=canvas::workspace::snap(b.x+dx,0,end-30);b.w=end-b.x;
             }
             if(edge&1){
                 int end=b.y+b.h;
-                b.y=snap(b.y+dy,a.y,a.y,end-10);b.h=end-b.y;
+                b.y=canvas::workspace::snap(b.y+dy,a.y,end-10);b.h=end-b.y;
             }
             m.resized=true;
         }else return;
@@ -561,6 +555,20 @@ bool LinuxHost::syncFocus(UI& ui,Key previous){
     const auto before=s.focused;
     s.focus(top.kind==Kind::Linux?top:Key{});
     return s.focused&&s.focused!=before;
+}
+bool LinuxHost::arrangementFrame(Key key,Placement& p) const{
+    auto m=state?state->find(key):nullptr;
+    if(!m||m->closeRequested||m->window.minimized||m->window.popup||
+       m->window.modal||!m->shown.body.w)return false;
+    p={m->window.box,m->normal,m->window.maximized};
+    return true;
+}
+void LinuxHost::arrangeFrame(UI& ui,Key key,Placement p){
+    auto& m=*state->find(key); // validated on the same display thread
+    m.window.box=p.box;m.normal=p.normal;m.window.maximized=p.full;
+    m.positioned=m.resized=true;
+    state->configure(ui,m);
+    state->reposition(ui);
 }
 bool LinuxHost::takePlacementChange(){
     if(!state||!state->placement)return false;

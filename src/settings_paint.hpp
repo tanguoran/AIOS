@@ -11,7 +11,7 @@ void UI::applyPreferences(const aios::settings::Snapshot& next){
 
 void UI::openPreferences(std::vector<aios::settings::Item> rows,bool full){
     namespace s=aios::settings;
-    if(full)rows={s::Dark,s::Grid,s::Reduce,s::Wireless,s::Network};
+    if(full)rows={s::Dark,s::Grid,s::Reduce,s::Wireless,s::Network,s::Search,s::ReadAloud};
     if(rows.empty())return;
     if(std::find(rows.begin(),rows.end(),s::Wireless)!=rows.end()&&
        std::find(rows.begin(),rows.end(),s::Network)==rows.end())rows.push_back(s::Network);
@@ -27,10 +27,11 @@ void UI::openPreferences(std::vector<aios::settings::Item> rows,bool full){
     for(const auto& n:model.view.root.children)
         if(n.visible&&!n.internal)occupied.push_back(n.bounds);
     const auto area=model.runtime.discover().area;
+    if(transcript.open)occupied.push_back(transcript.box);
     occupied.push_back(work::prompt(area.w,area.h));
     if(dock.enabled)occupied.push_back(work::launcher(area.w,area.h));
-    const int width=full?44:rows.size()==1&&s::catalog[rows.front()].editable?30:39;
-    const int height=full?(credential.available?67:54):int(rows.size())*7+2;
+    const int width=full?45:rows.size()==1&&s::catalog[rows.front()].editable?30:39;
+    const int height=work::up(full?(credential.available?82:74):int(rows.size())*7+2);
     auto next=work::place(width,height,work::usable(area),occupied);
     if(full&&!next.w)next=work::place(38,height,work::usable(area),occupied);
     // Keep a user's position until resizing would cover another window.
@@ -46,7 +47,7 @@ void UI::openPreferences(std::vector<aios::settings::Item> rows,bool full){
     if(!next.w)next={work::gridX+((area.w-width-2*work::gridX)/6)*3,
                      work::top+((area.h-height-work::top)/6)*3,width,height};
     prefs.rows=std::move(rows);
-    prefs.box=next;
+    prefs.box=work::frame(next,work::usable(area));
     prefs.full=full;
     prefs.dragging=false;
     ++prefs.generation;
@@ -91,9 +92,10 @@ void UI::paintPreferences(){
         label("网络",r.x+px(2.6),r.y+px(36),1.7,soft,0,true);
         box({r.x+px(1.5),r.y+px(11),r.w-2*px(1.5),px(21)},paper,px(1.5));
         box({r.x+px(1.5),r.y+px(38),r.w-2*px(1.5),px(14)},paper,px(1.5));
+        label("个人 AI",r.x+px(2.6),r.y+px(56),1.7,soft,0,true);
+        box({r.x+px(1.5),r.y+px(58),r.w-2*px(1.5),px(14)},paper,px(1.5));
         if(credential.available){
-            label("个人 AI",r.x+px(2.6),r.y+px(56),1.7,soft,0,true);
-            const Rect key{r.x+px(1.5),r.y+px(58),r.w-2*px(1.5),px(7)};
+            const Rect key{r.x+px(1.5),r.y+px(73),r.w-2*px(1.5),px(7)};
             const bool over=key.contains(mx,my)||focus=="prefs-key";
             box(key,over?(dark?0x293e60:0xe4edff):paper,px(1.5));
             label("DeepSeek API Key",key.x+px(2.1),key.cy(),1.94,main,0,true);
@@ -106,14 +108,15 @@ void UI::paintPreferences(){
         const auto id=prefs.rows[i];
         const auto& opt=s::catalog[id];
         const auto& state=prefs.state;
-        const double y=prefs.full?(i<3?11:17):1;
+        const double y=prefs.full?(i<3?11:i<5?17:23):1;
         const int cy=r.y+px(y+7*i+3.5);
         const int cx=r.x+px(prefs.full?5.6:3.8);
         const int end=r.x+r.w-px(prefs.full?3.5:4.2);
         const int leftText=cx+px(3.2);
-        if(i&&(!prefs.full||i!=3))
+        if(i&&(!prefs.full||(i!=3&&i!=5)))
             box({leftText,cy-px(3.5),end-leftText,1},rule);
-        const RGB accents[]={0x5e60ce,0x397dd9,0x108379,0x2e73dc,0x178571};
+        const RGB accents[]={0x5e60ce,0x397dd9,0x108379,0x2e73dc,0x178571,0x4072d8,0x7650cb};
+        static_assert(sizeof(accents)/sizeof(*accents)==s::Count);
         const auto color=accents[id];
         box({cx-px(2),cy-px(2),2*px(2),2*px(2)},color,px(1.12));
         auto stroke=[&](double x1,double y1,double x2,double y2){
@@ -128,6 +131,15 @@ void UI::paintPreferences(){
             stroke(-1.2,0,1.2,0);
             stroke(-.9,-.75,.6,-.75);
             stroke(-.55,.75,.65,.75);
+        }else if(id==s::Search){
+            dotAt(cx-px(.27),cy-px(.27),2.1,white);
+            dotAt(cx-px(.27),cy-px(.27),1.54,color);
+            stroke(.44,.44,1.16,1.16);
+        }else if(id==s::ReadAloud){
+            for(int k=-2;k<=2;++k){
+                const double d=k==0?1.16:k%2?.72:.31;
+                stroke(.54*k,-d,.54*k,d);
+            }
         }else if(id==s::Wireless){
             for(double d:{1.2,1.92}){
                 for(int j=-4;j<4;++j){

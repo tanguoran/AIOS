@@ -60,6 +60,7 @@ _CASES = {
     "tools/test-planning": (),
     "tools/test-agent": (),
     "tools/test-inference": (),
+    "tools/test-voice": ("src/voice",),
     "tools/test-prefab": (),
     "tools/test-result": _UI,
     "tools/test-ai-tools": (*_PROTOCOL, "src/ai_tools"),
@@ -86,7 +87,8 @@ def shared(arch):
         def compile_unit(unit):
             if unit not in objects:
                 obj = tmp / (Path(unit).name + ".o")
-                subprocess.run([*cxx, "-c", unit + ".cpp", "-o", obj], env=env, check=True)
+                includes = ["-idirafter", BUILD / arch / "usr/include"] if unit == "tools/test-inference" else []
+                subprocess.run([*cxx, *includes, "-c", unit + ".cpp", "-o", obj], env=env, check=True)
                 objects[unit] = obj
             return objects[unit]
 

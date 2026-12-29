@@ -160,7 +160,8 @@ void bridgeSize(int w,int h,double scale,int screenWidth,int screenHeight){
     if(w!=b.w||h!=b.h||scale!=b.scale)++b.interaction;
     b.scale=scale;
     b.screen={screenWidth,screenHeight};
-    b.desktop={int(std::lround(screenWidth/scale)),int(std::lround(screenHeight/scale))};
+    const auto grid=canvas::workspace::extent(screenWidth,screenHeight);
+    b.desktop={grid.w,grid.h};
     b.w=w;b.h=h;
     // The initial or restored viewport can be smaller than the resize
     // handle's floor on a small display. Keep that bound while maximized.

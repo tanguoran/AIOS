@@ -8,7 +8,10 @@ orbit-build: out/images/.built
 	@bash tools/orbit-build.sh
 	@touch out/orbit/.built
 
-out/orbit/.built: out/images/.built $(wildcard orbit/*) tools/orbit-build.sh
+out/orbit/.built: out/images/.built $(wildcard orbit/*) tools/orbit-build.sh \
+	tools/cross/voice.py tools/cross/voice-arm64.lock tools/cross/mandarin.py \
+	tools/cross/voice_mandarin.cpp tools/cross/compile_guest.py \
+	tools/cross/orbit_web.py tools/cross/orbit_deps.py tools/cross/orbit_root.py tools/cross/image.py
 	@$(MAKE) orbit-build
 
 .PHONY: test-orbit-policy test-orbit-web test-orbit-intent utm-orbit-web
@@ -112,7 +115,7 @@ test-capability-guide:
 	@python3 -B tools/check-capabilities.py --check
 	@python3 -B tools/test-capability-guide.py
 
-test-host: test-input test-window-manager test-capability-guide test-protocol-cli test-ai test-planning test-mcp test-web-card
+test-host: test-input test-window-manager test-arrange test-capability-guide test-protocol-cli test-ai test-planning test-mcp test-web-card
 	@python3 -B tools/test-utm-text.py
 	@$(MAKE) -C src test OUT="$(CURDIR)/out/host"
 
@@ -141,7 +144,7 @@ test-ai: test-composition
 	@python3 -B tools/test-ai-start.py
 	@bash tools/setup-json.sh
 	@mkdir -p out/host
-	$(CXX) $(AI_CXXFLAGS) tools/test-inference.cpp -lcurl -o out/host/test-inference
+	$(CXX) $(AI_CXXFLAGS) tools/test-inference.cpp -lcurl $$(pkg-config --cflags --libs libcrypto 2>/dev/null || echo -lcrypto) -o out/host/test-inference
 	$(CXX) $(AI_CXXFLAGS) src/ai_tools.cpp src/protocol.cpp src/protocol_scenes.cpp tools/test-ai-tools.cpp -o out/host/test-ai-tools
 	@out/host/test-inference
 	@out/host/test-ai-tools
@@ -162,6 +165,12 @@ test-assist:
 	@mkdir -p out/host
 	$(CXX) $(AI_CXXFLAGS) src/ai_tools.cpp src/protocol.cpp src/protocol_scenes.cpp src/protocol_ui.cpp src/raster.cpp tools/test-assist.cpp -o out/host/test-assist
 	@out/host/test-assist
+
+.PHONY: test-arrange
+test-arrange:
+	@mkdir -p out/host
+	$(CXX) $(AI_CXXFLAGS) tools/test-arrange.cpp src/protocol.cpp -o out/host/test-arrange
+	@out/host/test-arrange
 
 .PHONY: test-planning test-context-guest
 test-planning:

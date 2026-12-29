@@ -3,6 +3,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import lzma
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -58,7 +59,7 @@ def fetch(dest, sha, url):
             urls.append("https://snapshot.debian.org/archive/debian/20261221T113000Z/" +
                         url.removeprefix(DEBIAN))
         for i, source in enumerate(urls):
-            cmd = ["curl.exe", "-4", "--proto", "=https", "--proto-redir", "=https",
+            cmd = ["curl.exe" if os.name == "nt" else "curl", "-4", "--proto", "=https", "--proto-redir", "=https",
                    "-fsSL", "--retry", "2", "--connect-timeout", "12",
                    "--max-time", "240", "-o", str(part), source]
             if not subprocess.run(cmd, check=i+1 == len(urls),

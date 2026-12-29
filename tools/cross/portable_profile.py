@@ -3,6 +3,11 @@ import os
 import plistlib
 import uuid
 
+if __package__:
+    from . import vm
+else:
+    import vm
+
 
 def app_nics(restrict=False):
     # Each unprivileged app gets only its dedicated outbound adapter.
@@ -36,8 +41,8 @@ def qemu(arch, accel, disk, fw, nvram=None, *, apps=True, test=False, usb=False)
         yield "-device", "virtio-gpu-pci,xres=1440,yres=900"
         yield "-device", "virtio-tablet-pci"
         yield "-device", "virtio-keyboard-pci"
-    yield "-audiodev", ("none" if test else "dsound") + ",id=sound"
-    yield "-device", "virtio-sound-pci,audiodev=sound,streams=1"
+    yield "-audiodev", ("none" if test else vm.VOICE_AUDIO) + ",id=sound"
+    yield "-device", "virtio-sound-pci,audiodev=sound,streams=3"
     yield "-netdev", "user,id=nat,ipv6=off"
     yield "-device", "virtio-net-pci,netdev=nat,romfile="
     if arm and not usb:
@@ -108,8 +113,9 @@ def utm(disk):
     """A new bundle. Never import the identity, drives or ports of a daily VM."""
     def identifier():
         return str(uuid.uuid4()).upper()
-    extra = ["-audiodev coreaudio,id=orbitout", "-device virtio-sound-pci,audiodev=orbitout,streams=1"]
-    extra += [flag + " " + value for flag, value in app_nics()]
+    # Let UTM connect the guest sound device to its SPICE backend.
+    # Forcing CoreAudio here silently disables microphone capture.
+    extra = [flag + " " + value for flag, value in app_nics()]
     profile = {
         "Backend": "QEMU", "ConfigurationVersion": 4,
         "Information": {"Name": "AIOS Preview 1", "UUID": identifier(), "IconCustom": False},
@@ -130,7 +136,7 @@ def utm(disk):
         "Network": [{"Mode": "Shared", "Hardware": "virtio-net-pci",
                      "MacAddress": "02:" + os.urandom(5).hex(":").upper(),
                      "IsolateFromHost": True, "PortForward": []}],
-        "Sound": [], "Serial": [{"Mode": "Ptty", "Target": "Auto"}],
+        "Sound": [{"Hardware": "virtio-sound-pci"}], "Serial": [{"Mode": "Ptty", "Target": "Auto"}],
         "Drive": [{"ImageName": disk, "ImageType": "Disk", "Identifier": identifier(),
                    "Interface": "VirtIO", "InterfaceVersion": 1, "ReadOnly": False}],
     }

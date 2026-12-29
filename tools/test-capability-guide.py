@@ -41,6 +41,15 @@ class GuideTest(unittest.TestCase):
             self.assertEqual(tool["function"]["parameters"]["type"], "object")
         self.assertNotRegex(json.dumps(data), r"\b[wdaf]\d+_\d+|\b[a-f0-9]{24}\b")
 
+    def test_mcp_guide_counts(self):
+        size = len(self.catalog["MCP 函数"])
+        providers = len(self.catalog["MCP 提供方"])
+        for phrase, actual in (("{} 个进程内 MCP 提供方", providers), ("合计 {} 个函数", size),
+                               ("{} 份函数说明和 JSON Schema", size)):
+            stale = self.text.replace(phrase.format(actual), phrase.format(actual+1))
+            with self.assertRaisesRegex(ValueError, "stale MCP count"):
+                guide.check_tables(stale, self.catalog)
+
     def test_key_controls_are_local(self):
         actions = {"connect-key", "prefs-key", "key-submit", "key-cancel", "key-lock",
                    "key-forget", "key-remove", "key-field-0", "key-field-1", "key-field-2"}
@@ -75,6 +84,17 @@ class GuideTest(unittest.TestCase):
                              ("程序坞配色", slot["properties"]["tone"])):
             self.assertEqual(param["enum"], self.catalog[group])
 
+    def test_media_and_tool_boundaries(self):
+        self.assertEqual(set(self.catalog["推理后端服务"]), {"Search","Transcribe","Prepare","Erase"})
+        self.assertIn("web_search", self.catalog["MCP 函数"])
+        self.assertTrue(set(self.catalog["推理后端服务"]).isdisjoint(self.catalog["MCP 函数"]))
+        formats = [ext for k, v in self.catalog.items() if k.startswith("所选附件 · ") for ext in v]
+        self.assertEqual(len(formats), len(set(formats)))
+        self.assertTrue({"png","docx","txt"}.issubset(formats))
+        self.assertNotIn("deb", formats)
+        with self.assertRaises(ValueError):
+            guide.checked_guide(self.text.replace(chr(96)+"Erase"+chr(96),"Erase only"), self.catalog)
+
     def test_live(self):
         self.assertEqual(guide.checked_guide(self.text, self.catalog), self.text)
 
@@ -83,6 +103,7 @@ class GuideTest(unittest.TestCase):
                              ("MCP 函数", "calendar_export"),
                              ("MCP 提供方", "app.calendar"),
                              ("字段与通知动作", "memo.export"),
+                             ("仅本机画板动作", "drawing.export"),
                              ("Orbit 私有下载事件", "NewTransferEvent"),
                              ("本机应用安装消息", "NewInstallMessage"),
                              ("终端外观私有消息", "GUI_TERMINAL_DEMO"),

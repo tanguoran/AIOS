@@ -99,7 +99,7 @@ def exercise(ask, run, monitor, serial):
         if len(replies)==2:
             r=replies[-1]
             require(not cards and r.get("error")=="invalid_graphic_bounds" and r.get("op_index")==1 and
-                    r.get("viewport_px")==[272,192] and r.get("graphic_px")==[180,600] and
+                    r.get("viewport_px")==[288,192] and r.get("graphic_px")==[180,600] and
                     names=={"canvas_web_apply"}, "Incorrect SVG repair feedback "+str(r))
             return write(weekly, dict(make("Focus", DIAL, DIAL_CSS, 24), data=timer))
         require(replies[-1].get("verified") and set(cards)=={"Weekly", "Focus"},
@@ -114,7 +114,8 @@ def exercise(ask, run, monitor, serial):
     require(wc.state(run)["html_count"] == 2 and ink(plan,"f8f6ec")>500 and ink(dial,"103544")>500,
             "Card-local html, body or :root styles missing")
     require(b"WIDGET_SAVE" not in serial.path.read_bytes(), "Implicit save")
-    x, y = plan[0]*8, plan[1]*8
+    grid = wc.Grid.of(monitor)
+    x, y = grid.point(*plan[:2])
     monitor.click(x+48,y+94)
     monitor.click(x+48,y+134)
     monitor.move(16,16)
@@ -131,18 +132,26 @@ def exercise(ask, run, monitor, serial):
     def digits():
         # Exclude the SVG ring. Vector antialiasing on its inner edge can
         # differ by one subpixel after a WebKit repaint of the same value.
-        return pixels(dial,11,6,12,4)
+        return pixels(dial,dial[2]//2-5,6,10,4)
 
     live = digits()
     time.sleep(1.5)
     require(digits()!=live, "Timer did not advance")
-    monitor.click((dial[0]+17)*8, dial[1]*8+150)
+    tx, ty = grid.point(dial[0]+dial[2]//2, dial[1])
+    require(views[1][12][0][1], "Timer has no live deadline")
+    monitor.click(tx, ty+150)
     monitor.move(16,16)
+    # Wait for the user action to reach Core before comparing the two
+    # visible frames. The previous value may still be in WPE's frame queue.
+    stopped = wait(lambda v: v[1][4] and v[1][12] and not v[1][12][0][1], "Pause did not reach Core")
+    remaining = stopped[1][12][0][0]
+    require(0 < remaining < 900, "Invalid paused time")
     time.sleep(.4)
     paused=digits()
     wc.capture(monitor,"html-paused")
     time.sleep(1.5)
-    require(digits()==paused, "Pause was ignored")
+    require(digits()==paused and wc.state(run)["cards"][1][12][0]==stopped[1][12][0],
+            "Paused frame or saved time changed")
     print("PASS pointer, keyboard, countdown and stylesheet isolation",flush=True)
 
     def revise(cards, board, names, replies):
@@ -275,20 +284,21 @@ def exercise(ask, run, monitor, serial):
     require(serial.path.read_bytes().count(b"WIDGET_SAVE ")==1,"Progress was replayed")
     def expired_lookup(cards,board,names,replies):
         n=len(replies)
-        if n<2:
+        queries = ["widget", "timer", "canvas controls", "clock"]
+        if n<len(queries):
             require("aios_retrieve" in names,"Lost retrieval")
-            return "aios_retrieve",dict(query=["widget", "timer"][n])
-        if n==2:
+            return "aios_retrieve",dict(query=queries[n])
+        if n==len(queries):
             require("aios_retrieve" not in names and replies[-1].get("remaining_lookups")==0,
                     "Expired lookup still offered")
             return "aios_retrieve",dict(query="stale lookup")
-        if n==3:
+        if n==len(queries)+1:
             require(replies[-1].get("error")=="lookup_limit" and not replies[-1].get("committed") and
                     "aios_retrieve" not in names, "Stale catalog call was not rejected")
             return write(patch(cards["Focus"],append_css="button{background:#fce144}"))
         require(replies[-1].get("verified") and cards["Focus"]["revision"]==3,"Replanning failed")
     ask("make my focus controls yellow",expired_lookup)
-    run("ai status","retrievals=2","catalog_issue=lookup_limit","last_commits=1","mcp_calls=3")
+    run("ai status","retrievals=4","catalog_issue=lookup_limit","last_commits=1","mcp_calls=5")
     require(ink(dial,"fce144")>100,"Missing new button")
     run("ai orbit status","actions=0","document=0")
     print("PASS rollback, repair, CSS, HTML, resize, revoke and save/reopen",flush=True)

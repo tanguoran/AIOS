@@ -12,6 +12,7 @@ import tempfile
 import time
 
 import cards_web
+from grid import Grid
 from image import Archive
 from orbit_compile import CARD_OVERLAY, compile_orbit
 from orbit_test_vm import frame, guest
@@ -19,7 +20,8 @@ from smoke import inspect_canvas
 import vm
 
 RESOLUTION = (1600, 900)
-UNIT = 9
+GRID = Grid.screen(*RESOLUTION)
+UNIT = GRID.unit
 RED, GREEN = bytes.fromhex("ff0000"), bytes.fromhex("00ff00")
 LAYOUT = re.compile(rb"CARDS_LAYOUT (\d+) (\d+) (\d+) (\d+) (\d+)\r?\n")
 EVENTS = re.compile(rb"CARDS_(?:POINTER|MARK) (\d+) (up|down|red|green) ms=\d+\r?\n")
@@ -170,7 +172,7 @@ def overview_page(monitor, serial):
     wait_until(lambda: visible_markers() == 1, "a single card above Orbit from page two")
     if EVENTS.search(serial.path.read_bytes()[begin:]):
         raise RuntimeError("Switching windows sent a click to a card")
-    monitor.click(round(65 * UNIT), round(8.5 * UNIT))
+    monitor.click(*GRID.point(65, 8.5))
     wait_until(lambda: visible_markers() == 0, "Orbit to regain focus over the selected card")
     print("PASS Dock overview paged through 11 windows, raised one WebView, returned to Orbit", flush=True)
 
@@ -184,14 +186,14 @@ def orbit_resizes(monitor, serial):
 
     expect("hidden")
     monitor.key("f1")
-    original = [2, 12, 117, 72]
+    original = [3, 12, 117, 72]
     expect("visible", original)
     for cycle in range(2):
-        monitor.click(round(105.5 * UNIT), round(14.5 * UNIT))
-        expect("visible", [0, 6, 178, 94])
+        monitor.click(*GRID.point(original[0]+original[2]-13.5, original[1]+2.5))
+        expect("visible", GRID.usable())
         if not cycle:
             overview_page(monitor, serial)
-        monitor.click(RESOLUTION[0] - round(13.5 * UNIT), round(8.5 * UNIT))
+        monitor.click(*GRID.point(GRID.width-13.5, 8.5))
         expect("visible", original)
     monitor.key("f2")
     expect("hidden")
@@ -222,7 +224,7 @@ def card_actions(monitor, serial, boxes):
         x, y, w, _ = box
         return update(2, lambda: monitor.click(x+w-round(4.5*UNIT), y+13))
     full = toggle(resized)
-    if full[2] < RESOLUTION[0] - UNIT or full[3] < RESOLUTION[1] - 10*UNIT:
+    if full != GRID.rect(*GRID.usable()):
         raise RuntimeError(f"Maximized card did not fill the workspace: {full}")
     check_pixels(monitor, [full], GREEN)
     if toggle(full) != resized:
@@ -275,6 +277,9 @@ def test(arch):
                        "all WebViews presented", timeout=240)
             shown = layouts(serial)
             boxes = [shown[index] for index in range(10)]
+            if any(v % (3*UNIT) for x, y, w, h in boxes
+                   for v in (x-GRID.left, y-GRID.top, w, h)):
+                raise RuntimeError(f"Fixture not on workspace grid: {boxes}")
             if {(w > h) - (w < h) for _, _, w, h in boxes} != {-1, 0, 1}:
                 raise RuntimeError(f"Missing portrait, square or landscape viewport: {boxes}")
             check_pixels(monitor, boxes, RED)

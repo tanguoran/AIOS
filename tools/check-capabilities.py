@@ -84,6 +84,13 @@ def catalog():
     files = read("src/file_store.cpp").split("FileStore::dispatch(",1)[1].split("FileStore::call(",1)[0]
     data["system.files 操作"] = sorted(set(re.findall(r'\bop\s*==\s*"([a-z_.]+)"',files)))
     data["文件变更动作"] = array(read("src/file_operations.cpp"),"actions_allowed")
+    media = read("src/cloud_media.hpp")
+    operations = capture(media, r"enum Kind\s*\{([^{}]*)\}")
+    data["推理后端服务"] = [v.strip() for v in operations.split(",")]
+    routes = re.findall(r"case MediaInput::(\w+)\s*:", read("src/inference.cpp"))
+    equivalent("media service dispatch", data["推理后端服务"], routes)
+    for kind, label in (("image","图片"), ("layout","版面文档"), ("text","其他文档")):
+        data["所选附件 · "+label] = array(media, kind+"Extensions")
     modes = read("src/system_settings.hpp")
     option_table = capture(modes, r"Option\s+catalog\[\]\s*=\s*\{(.*?)\};")
     options = re.findall(r'\{\s*"(\w+)"\s*,\s*"[^"]+"\s*,\s*(true|false)\s*\}', option_table)
@@ -110,7 +117,7 @@ def catalog():
     data["程序坞配色"] = array(desktop, "tones")
     data["system.settings 操作"] = sorted(set(re.findall(r'\bop\s*[!=]=\s*"(\w+)"',
         store.split("PersonalStore::preferences(", 1)[1].split("PersonalStore::call(", 1)[0])))
-    data["system.objects 操作"] = sorted(set(re.findall(r'\bop\s*[!=]=\s*"(\w+)"',
+    data["system.objects 操作"] = sorted(set(re.findall(r'\bop\s*[!=]=\s*"([\w.]+)"',
         store.split("PersonalStore::call(", 1)[1])))
     data["widget.progress 操作"] = sorted(set(re.findall(r'\bverb\s*[!=]=\s*"(\w+)"', core)))
     nav = core.split("case Operation::web_access:",1)[1].split("#endif",1)[0]
@@ -153,6 +160,9 @@ def catalog():
                ["GUI_"+s.upper() for s in data["本机文本事件"]+["Selection"]])
     data["业务字段类型"] = array(services, "kinds")
     data["字段与通知动作"] = array(services, "actions")
+    data["仅本机画板动作"] = array(services, "drawingEdits")
+    if set(data["仅本机画板动作"]).intersection(data["字段与通知动作"]):
+        raise ValueError("local drawing edits must not become model actions")
     meta = read("src/personal_tools.hpp")
     data["对象管理动作"] = strings(capture(meta,r'auto actions=Json::array\(\{(.*?)\}\)')) + re.findall(
         r'actions\.push_back\("([^"]+)"\)',meta)
@@ -198,7 +208,7 @@ def catalog():
         capture(web,r"for\(auto op:\{(.*?)\}\)kindsOffered"))
     data["兼容元素"] = array(read("src/web_card.hpp"),"kinds")
     data["兼容按钮绑定"] = array(read("src/web_card.hpp"),"actions")
-    equivalent("button bindings", data["按钮动作"], data["兼容按钮绑定"]+array(bindings,"watchButtons")+["calculator.press"])
+    equivalent("button bindings", data["按钮动作"], data["兼容按钮绑定"]+array(bindings,"watchButtons")+array(bindings,"drawingButtons")+["calculator.press"])
 
     data["Canvas 0.2 场景操作"] = array(composition,"operations")
     data["Canvas 0.2 节点"] = array(composition,"types")
@@ -275,10 +285,17 @@ def check_tables(head, data):
         functions.extend(names[1])
     equivalent("MCP tools in guide", functions, data["MCP 函数"])
     equivalent("MCP providers in guide", providers, data["MCP 提供方"])
+    # The quick reference and the schema link are outside the generated
+    # index. Keep any counts they quote in sync with the actual table.
+    for pattern, total in ((r"(\d+) 个进程内 MCP 提供方", len(providers)),
+                           (r"合计 (\d+) 个函数", len(functions)),
+                           (r"(\d+) 份函数说明和 JSON Schema", len(functions))):
+        if any(int(value) != total for value in re.findall(pattern, head)):
+            raise ValueError("stale MCP count in the guide, expected " + str(total))
     fields = [value for names, cells in entries("本机系统应用") for value in names[1]]
     actions = [value for names, cells in entries("本机系统应用") for value in names[2]]
     equivalent("service fields in guide", fields, data["业务字段类型"])
-    equivalent("service actions in guide", actions, data["字段与通知动作"])
+    equivalent("service actions in guide", actions, data["字段与通知动作"]+data["仅本机画板动作"])
     options = [key for names, cells in entries("设置") for key in names[0]]
     equivalent("settings in guide", options, data["设置可切换项"]+data["设置只读项"])
 
@@ -289,7 +306,8 @@ def checked_guide(original, data):
         raise ValueError("missing capability index boundaries in "+str(DOC))
     _, _, foot = tail.partition(END)
     written = set(re.findall(r"`([^`\n]+)`",head+foot))
-    mandatory = ("Core IPC", "system.files 操作", "文件变更动作", "system.objects 操作", "MCP 提供方", "MCP 函数",
+    mandatory = ("推理后端服务", "所选附件 · 图片", "所选附件 · 版面文档", "所选附件 · 其他文档",
+                 "Core IPC", "system.files 操作", "文件变更动作", "system.objects 操作", "MCP 提供方", "MCP 函数",
                  "业务字段类型", "字段与通知动作", "设置可切换项", "设置只读项", "本机密钥界面动作",
                  "system.settings 操作", "system.desktop 操作", "system.desktop 分区", "Linux 兼容入口",
                  "程序坞视图动作", "Linux 应用动作", "程序坞页签", "程序坞预制件", "程序坞槽位样式", "程序坞配色",

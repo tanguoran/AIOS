@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from dock_test import Lab, key as sendkeys, region, until
+from dock_test import Lab, gtk_bounds, key as sendkeys, region, until
 from input_latency import key
 from orbit_test_vm import frame, guest
 from cloud_fixture import require
@@ -408,18 +408,13 @@ def wayland(arch, tmp):
         extended = seat.expected("ky")
         sendkeys(m, "f7", "ret", "down", "down", "ret")
         lab.presented("gtk")
-        # The first font pass can yield a narrower, centered window.
-        # Locate the teal title icon even if GTK never resizes to full width.
-        def ready():
-            rgb = seat.pixels((0, 53, 170, 14))
-            cols = [i//3 % 170 for i in range(0, len(rgb), 3)
-                    if rgb[i]<35 and rgb[i+1]>90 and rgb[i+2]>90]
-            if len(cols)>110:
-                return min(cols)
-        until(ready, "GTK title not visible", 45)
+        # The title controls float above the centre of the native surface.
+        # Anchor the entry to its actual frame, including after a resize.
+        until(lambda: gtk_bounds(m), "GTK frame not visible", 45)
         time.sleep(.65)
         def focus():
-            m.click(175, 139)
+            left, _ = until(lambda: gtk_bounds(m), "GTK frame not visible")
+            m.click(left+175, lab.lattice.top+139)
             time.sleep(.45)
         focus()
         seat.press("ctrl+a")
@@ -432,19 +427,77 @@ def wayland(arch, tmp):
         seat.from_client(expected, "GTK", append="k")
         focus()
         seat.press("ctrl+a", "backspace")
-        def ink():
-            left = ready()
-            if left is None:
+        def gtk_entry():
+            bounds = gtk_bounds(m)
+            if not bounds:
                 return None
-            return sum(c < 105 for c in seat.pixels((left+5, 130, 180, 20))[1::3])
-        until(lambda: (amount:=ink()) is not None and amount < 40, "GTK did not clear")
+            rgb = seat.pixels((bounds[0]+5, lab.lattice.top+130, 180, 20))
+            # White glyphs on the blue selection also have no dark ink.
+            # Distinguish this intermediate frame from a completed deletion.
+            selected = sum(b > r+80 for r,b in zip(rgb[::3],rgb[2::3])) > 120
+            if selected:
+                return "selected"
+            ink = sum(g<105 for g in rgb[1::3])
+            return "empty" if ink<40 else "text" if ink>95 else None
+        until(lambda: gtk_entry()=="empty", "GTK did not clear")
         seat.press("ctrl+v")
-        until(lambda: (ink() or 0)>95, "GTK failed to paste")
+        until(lambda: gtk_entry()=="text", "GTK failed to paste")
         # Both editors append a different suffix. The previous contents of
         # either clipboard cannot make this round-trip pass.
         seat.press("end", "y")
         time.sleep(.35)
         seat.from_client(extended, "GTK pasted text")
+        # Build 16 KiB using ordinary selection/append gestures. A byte
+        # beyond the limit turns the prompt border red, and backspace
+        # must clear it. No submission, clipboard or text logging.
+        def overflow():
+            g = lab.lattice
+            cx, y = g.point(g.width//2, g.height-9)
+            top = seat.pixels((cx-85, y-1, 170, 3))
+            return sum(r > g+25 and r > b+25 for r, g, b in
+                       zip(top[::3], top[1::3], top[2::3])) > 100
+
+        def full_prompt(source):
+            seat.press("end", "q")
+            until(overflow, "Less than 16 KiB from " + source)
+            seat.press("backspace")
+            until(lambda: not overflow(), "Prompt didn't recover after backspace")
+
+        seat.open()
+        seat.press("ctrl+a", *"abcdefgh")
+        for _ in range(11):
+            seat.press("ctrl+a", "ctrl+c", "end", "ctrl+v")
+        full_prompt("orb")
+        seat.press("h")
+        time.sleep(.45)
+        pattern = seat.prompt()
+        seat.press("ctrl+a", "ctrl+c", "esc")
+        time.sleep(.4)
+        focus()
+        seat.press("ctrl+a", "backspace")
+        until(lambda: gtk_entry()=="empty", "GTK still has its old selection")
+        seat.press("ctrl+v")
+        # Changing focus earlier would revoke the pending paste before
+        # the app requested the text on slower, emulated architectures.
+        until(lambda: gtk_entry()=="text", "GTK did not render the large paste")
+        # Replace the local clipboard so a stale copy cannot pass, then
+        # read the text the Wayland client actually received.
+        seat.open()
+        seat.press("ctrl+a", "x", "ctrl+a", "ctrl+c", "esc")
+        time.sleep(.4)
+        focus()
+        seat.press("ctrl+a")
+        until(lambda: gtk_entry()=="selected", "GTK did not select the pasted text")
+        seat.press("ctrl+c")
+        time.sleep(.65)
+        seat.open()
+        seat.press("ctrl+a", "ctrl+v")
+        until(lambda: sum(a!=b for a,b in zip(pattern, seat.prompt())) <= 6,
+              "No matching GTK text in the empty prompt")
+        full_prompt("Wayland GTK")
+        seat.press("esc")
+        time.sleep(.4)
+        print("PASS", arch, "16 KiB orb -> GTK -> orb and exact overflow boundary", flush=True)
         # Refocus the Linux window. Traverse to the Orbit strip and back.
         focus()
         time.sleep(.35)
@@ -474,16 +527,18 @@ def wechat(arch, tmp):
         lab.client(box, .855, .365)
         # The Qt settings window can re-center when it gains or loses
         # focus. Find the enabled switch again before each interaction.
+        left, top, width, height = lab.lattice.rect(*box)
         def locate():
-            rgb = seat.pixels((box[0]*8+238, 264, 1, 155))
-            rows = [264+i//3 for i in range(0, len(rgb), 3)
+            y = top + height//8
+            rgb = seat.pixels((left+round(width*.84), y, 1, height//2))
+            rows = [y+i//3 for i in range(0, len(rgb), 3)
                     if rgb[i]<20 and rgb[i+1]>150 and rgb[i+2]<155]
             if len(rows)>8:
                 return (rows[0]+rows[-1])//2+99
         def focus():
             time.sleep(.5)
             y = until(locate, "Proxy options did not expand")
-            x = box[0]*8+60
+            x = left+60
             m.click(x, y)
             time.sleep(.35)
             return (x-20, y-10, 102, 21)

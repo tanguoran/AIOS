@@ -18,7 +18,7 @@ PROGRAMS = {
     "aios-files": "file_volume home_agent file_home file_store file_bytes file_queries file_operations file_mutations file_transfer",
     "aios-shell": "shell",
     "aios-canvas": "canvas raster media display",
-    "aios-protocol": ("protocol_main local_key inference ai_tools conversation conversation_context conversation_mcp "
+    "aios-protocol": ("protocol_main arrange_service local_key voice inference ai_tools conversation conversation_context conversation_mcp "
                       "protocol protocol_scenes protocol_ui folder_cards folder_jobs file_open personal_client raster display"),
 }
 LIBS = ("ssl", "crypto", "z")
@@ -106,6 +106,13 @@ def compile_windows_keyboard():
                     "-o", BUILD / vm.GTK_KEYBOARD], check=True, env=env)
 
 
+def unit_flag(stamp):
+    # Zig also caches the compiled object. Pass our complete source/header
+    # fingerprint through that layer: a cache hit for an older class layout
+    # can otherwise leave a caller allocating less than its constructor uses.
+    return "-DAIOS_UNIT_FINGERPRINT=h" + stamp.hexdigest()
+
+
 def compile_guest(arch):
     from sqlite_guest import compile_sqlite
     root = BUILD / arch
@@ -134,8 +141,8 @@ def compile_guest(arch):
         stamp = obj.with_suffix(".hash")
         if not (obj.exists() and stamp.exists() and stamp.read_text() == key.hexdigest()):
             print(f"CXX {arch} {src}", flush=True)
-            includes = ["-idirafter", root/"usr/include"] if unit == "local_key" else []
-            subprocess.run([*base, *includes, "-c", src, "-o", obj], check=True)
+            includes = ["-idirafter", root/"usr/include"] if unit in ("local_key","inference") else []
+            subprocess.run([*base, *includes, unit_flag(key), "-c", src, "-o", obj], check=True)
             stamp.write_text(key.hexdigest())
 
     with concurrent.futures.ThreadPoolExecutor(8) as pool:

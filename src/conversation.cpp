@@ -27,7 +27,6 @@
 namespace ai {
 using std::string;
 namespace {
-constexpr long long turnTimeoutMs=120000;
 constexpr unsigned repeatedBatchLimit=3;
 
 long long ms(){
@@ -44,7 +43,7 @@ bool validSecret(std::string_view key){
     return !key.empty()&&key.size()<=256&&std::all_of(key.begin(),key.end(),
         [](unsigned char c){return c>32&&c<127;});
 }
-size_t boundary(const string& text,size_t n){
+size_t boundary(std::string_view text,size_t n){
     if(n>=text.size())return text.size();
     while(n&&(text[n]&0xc0)==0x80)--n;
     return n;
@@ -95,7 +94,19 @@ Conversation::Conversation(demo::UI& u,Boot& boot,IInferenceBackend& api)
 Conversation::~Conversation(){
     stop();
     if(workerRunning)pthread_join(worker,nullptr);
-    if(peer>=0)close(peer);
+    // A normal shutdown can preempt mediaTick after the POST completed.
+    // Only the receipt of this turn's own upload authorizes one DELETE.
+    if(!media.removing){
+        string id=media.attachment?media.attachment->fileId:string{};
+        if(media.running&&media.task.kind==MediaInput::Prepare&&media.reply.error.empty()&&
+           media.reply.message.contains("id")&&media.reply.message.at("id").is_string())
+            id=media.reply.message.at("id").get<string>();
+        if(!id.empty()){
+            const std::atomic_bool cleanup{false};
+            backend.service(cfg,{MediaInput::Erase,std::move(id),{}},cleanup);
+        }
+    }
+    closePeer();
     wipe(cfg.key);
 }
 bool Conversation::readyForDeepSeek() const {
@@ -120,8 +131,7 @@ void Conversation::forget(){
     dismissal={};
     agent={};
     verification={};
-    ui.localReceipt=false;
-    ui.answerNotice.clear();
+    ui.clearConversation();
     assistance=Assistance{};
     wipe(upload);uploadSize=0;wipe(saveData);saveName.clear();expires=0;
     if(ui.model.prefabs){ui.model.prefabs.reset();++ui.model.catalogRev;}
@@ -132,15 +142,43 @@ void Conversation::forget(){
     layouts={};
     aliases=ViewAliases{};
     selection=0;
-    ui.answer.clear();
-    ui.expandAnswer=ui.reading=share=granted=false;
-    ui.page=0;
+    share=granted=false;
+}
+void Conversation::closePeer(){
+    if(peer>=0)close(peer);
+    peer=-1;
+    terminalPackets.clear();
+    drainUntil=0;
+}
+bool Conversation::flushPackets(){
+    while(!terminalPackets.empty()){
+        const auto& part=terminalPackets.front();
+        const auto n=send(peer,part.data(),part.size(),MSG_DONTWAIT|MSG_NOSIGNAL);
+        if(n<0&&errno==EINTR)continue;
+        if(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK))return true;
+        if(n!=ssize_t(part.size()))return false;
+        terminalPackets.pop_front();
+    }
+    return true;
 }
 bool Conversation::sendPacket(const string& part){
-    return peer<0||send(peer,part.data(),part.size(),MSG_DONTWAIT|MSG_NOSIGNAL)==ssize_t(part.size());
+    if(peer<0)return true;
+    // SOCK_SEQPACKET sends each packet atomically. Coalesce only adjacent
+    // stream fragments, never the terminal status. Bound even a stalled peer.
+    constexpr size_t packet=demo::Questions::maxAnswer;
+    if(part.empty()||part.size()>packet)return false;
+    if(!terminalPackets.empty()&&part.front()=='+'&&terminalPackets.back().front()=='+'&&
+       terminalPackets.back().size()+part.size()-1<=packet)
+        terminalPackets.back().append(part,1);
+    else{
+        if(terminalPackets.size()>=2*maxAnswerBytes/(packet-1)+4)return false;
+        terminalPackets.push_back(part);
+    }
+    return flushPackets();
 }
 void Conversation::stop(){
     if(ui.working)cancel=true;
+    if(drainUntil)closePeer();
 }
 
 bool Conversation::active(){
@@ -278,7 +316,7 @@ bool Conversation::isQuestion(const string& line){
            line.rfind("@json ",0)==0||line.rfind("@verify-recovery ",0)==0;
 }
 
-string Conversation::command(const string& line,demo::Questions* terminal){
+string Conversation::command(const string& line,demo::Questions* terminal,MediaInput input){
 #ifdef AIOS_ORBIT
     if(terminal&&line=="@orbit status"){
         auto status=orbit::bridgeStatus();
@@ -339,10 +377,12 @@ string Conversation::command(const string& line,demo::Questions* terminal){
           " tool_policy=deadline turn_ms="+std::to_string(turnTimeoutMs)+
           (compat?" visuals=compat":" visuals=adaptive")+
           (compat||staged?" agent=staged":" agent=mcp")+
+          " voice="+(ui.listening?"listening":ui.transcribing?"transcribing":ui.speaking?"playing":"idle")+
           " args_bytes="+std::to_string(maxToolArguments)+
           (ui.working?" turn=active":lastDiagnostic);
     }
     if(ui.working)return "Busy. Cancel the active turn first.";
+    if(drainUntil)return "Busy. Waiting for the terminal to read the last answer.";
     if(ui.panel!=demo::Panel::None||s.runtime.captured()||ui.drag.owner)
         return "Busy. Finish the current interaction first.";
     if(approvedRoot&&!settleApproval(ms()))return "Awaiting the approved layout frame.";
@@ -393,8 +433,8 @@ string Conversation::command(const string& line,demo::Questions* terminal){
         if(cmd=="timeout"){
             long n=0;
             auto p=std::from_chars(value.data(),value.data()+value.size(),n);
-            if(p.ec!=std::errc{}||p.ptr!=value.data()+value.size()||n<500||n>120000)
-                return "Use 500..120000 ms.";
+            if(p.ec!=std::errc{}||p.ptr!=value.data()+value.size()||n<500||n>maxRequestTimeoutMs)
+                return "Use 500.."+std::to_string(maxRequestTimeoutMs)+" ms.";
             cfg.timeoutMs=n;
             return "Timeout updated.";
         }
@@ -403,8 +443,10 @@ string Conversation::command(const string& line,demo::Questions* terminal){
         else if(cmd=="json"&&!value.empty()&&ui.enabled){structured=true;text=value;}
         else return "Invalid AI command or cloud disabled. Type ai help.";
     }else if(line[0]!='?')return "Invalid request.";
+    const bool attached=input.kind==MediaInput::Prepare;
+    if(attached&&(terminal||control||!mediaAvailable()||input.data.empty()))return "Attachment unavailable.";
     if(!probing&&(!ui.enabled||cfg.key.empty()))return "Cloud disabled.";
-    if(!demo::Questions::valid(text,256))return "Invalid question.";
+    if(!demo::Questions::valid(text,demo::Questions::maxQuestion))return "Invalid question.";
     if(firstLine("/run/aios-net")!="ready")return "Network not ready. Use ai status.";
     if(!cfg.key.empty()&&text.find(cfg.key)!=string::npos)return "Credential in question. Not sent.";
     ContactInputs inputs;
@@ -420,6 +462,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
     dropPreview();
     s.cancel();
     turn=s.turn;
+    media={};
     granted=permitted&&!structured&&!probing&&!verify;
     recovery=TurnRecovery{};
     recovery.verify=verify;
@@ -461,7 +504,7 @@ string Conversation::command(const string& line,demo::Questions* terminal){
         if(ui.appHost&&ui.appHost->placing())return false;
 #endif
         return active()&&ui.enabled&&context.covered()&&attentionEpoch==startAttention&&
-            !ui.model.runtime.captured()&&!ui.drag.owner&&!ui.reading&&ui.panel==demo::Panel::None;
+            !ui.model.runtime.captured()&&!ui.drag.owner&&!ui.transcript.placing&&ui.panel==demo::Panel::None;
     };
     reviewed=false;
     startRevision=s.view.revision;
@@ -484,13 +527,17 @@ string Conversation::command(const string& line,demo::Questions* terminal){
         }
         request.messages.push_back({{"role","user"},{"content",text}});
     }
-    rounds=calls=repetitions=0;
+    rounds=calls=repetitions=historyRetries=0;
     deadline=ms()+turnTimeoutMs;
-    ui.localReceipt=false;ui.expandAnswer=ui.reading=false;ui.page=0;ui.answer.clear();ui.answerNotice.clear();s.notice.clear();
+    ui.localReceipt=false;ui.expandAnswer=false;ui.blurAnswers();
+    ui.clearAnswer();ui.answerNotice.clear();s.notice.clear();
+    // Keep the accepted user text local, including the original spelling of
+    // any site or contact. Inference still uses only the redacted "current".
+    if(!control)ui.transcript.begin(line.substr(1));
     cancel=false;
     if(terminal)peer=terminal->take();
     if(!sendPacket("+"))finish("AI error: terminal_write");
-    else if(!launch())finish(cancel?interrupted():"AI error: worker");
+    else if(attached?!startMedia(std::move(input)):!launch())finish(cancel?interrupted():"AI error: worker");
     return {};
 }
 
@@ -518,12 +565,9 @@ void Conversation::systemTools(){
 }
 
 void Conversation::appendHistory(){
-    const auto history=context.history(ms());
-    // History must be an approved whole sequence. A repeated request is
-    // still a new instruction with fresh evidence and a single user turn.
-    for(const auto& msg:history)
-        if(msg.at("role")=="user"&&msg.at("content")==current)return;
-    for(const auto& msg:history)request.messages.push_back(msg);
+    // Repeated prompts ("continue") are distinct exchanges. Keep the live
+    // instruction and its receipts separate from all completed pairs.
+    request.history=context.history(ms());
 }
 
 void Conversation::startDecision(){
@@ -625,8 +669,14 @@ const char* Conversation::acceptDecision(){
     return nullptr;
 }
 
+#include "conversation_media.hpp"
+
 bool Conversation::launch(){
     if(!active())return false;
+    if(!media.searches.empty()){
+        if(!searchAllowed()){cancel=true;return false;}
+        return startMedia({MediaInput::Search,media.searches.front().second,{}});
+    }
     if(toolOp.waiting)return true;
     if(windowOp.waiting)return true;
 #ifdef AIOS_WEB_CARDS
@@ -644,7 +694,7 @@ bool Conversation::launch(){
     const bool waitingForControls=agent.action=="canvas_layout"&&recovery.commits&&!layoutPresented();
     // Submitting from the orb closes the composer before its old hit map
     // is replaced. Wait for the clean frame, including for text questions.
-    const bool closingInput=(ui.frame().typing&&!ui.typing)||(ui.frame().sheet&&!ui.reading);
+    const bool closingInput=(ui.frame().typing&&!ui.typing)||(ui.frame().sheet&&!ui.transcript.open);
     if(!probing&&!compat&&(!request.jsonMode||agent.deciding)&&context.canvasAllowed()&&
        (closingInput||waitingForControls||((agent.deciding||mode==Presentation::Compose||dismissal.requested)&&!boardReady()))){
         const auto now=ms();
@@ -663,6 +713,7 @@ bool Conversation::launch(){
     }
     awaitFrameUntil=0;
     if(!probing&&!prepareRequest(ms())){cancel=true;return false;}
+    request.attachment=media.attachment;
     // Opt-in serial experiment, armed for exactly one real post-commit response.
     request.testDropDone=recovery.verify&&recovery.commits>0;
     if(request.testDropDone)recovery.verify=false;
@@ -672,8 +723,13 @@ bool Conversation::launch(){
         verification.action()||(!compat&&(planning.primary||reviewed||
         recovery.used.count("canvas_inspect")||recovery.used.count("canvas_discover")));
     if(agent.action=="canvas_layout")holdResponse=true;
-    done=false;
     result=Result{};
+    if(!startWorker())return false;
+    ++rounds;
+    return true;
+}
+bool Conversation::startWorker(){
+    done=false;
     pthread_attr_t attr;
     if(pthread_attr_init(&attr))return false;
     // musl's small default stack is insufficient for TLS and bounded JSON parsing.
@@ -683,11 +739,18 @@ bool Conversation::launch(){
     },this);
     pthread_attr_destroy(&attr);
     workerRunning=ui.working=!err;
-    if(!err)++rounds;
     return !err;
 }
 
 void Conversation::work(){
+    if(media.running){
+        // A DELETE is bounded to six seconds, including when a user has
+        // cancelled inference. It can target only this turn's upload.
+        const std::atomic_bool cleanup{false};
+        media.reply=backend.service(cfg,media.task,media.task.kind==MediaInput::Erase?cleanup:cancel);
+        done=true;
+        return;
+    }
     auto append=[this](const string& text){
         if(holdResponse||cancel)return;
         std::lock_guard<std::mutex> guard(lock);
@@ -714,10 +777,15 @@ void Conversation::work(){
 }
 
 void Conversation::publish(string text){
-    ui.answer.append(text,0,boundary(text,16384-ui.answer.size()));
+    if(ui.answer.size()<maxAnswerBytes)
+        ui.answer.append(text,0,boundary(text,maxAnswerBytes-ui.answer.size()));
+    terminalText(text);
+}
+void Conversation::terminalText(string& text){
+    if(peer<0)return;
     singleLine(text);
     for(size_t i=0;i<text.size();){
-        size_t len=boundary(text.substr(i),demo::Questions::maxAnswer-1);
+        size_t len=boundary(std::string_view(text).substr(i),demo::Questions::maxAnswer-1);
         if(!len||!sendPacket("+"+text.substr(i,len))){stop();break;}
         i+=len;
     }
@@ -725,7 +793,7 @@ void Conversation::publish(string text){
 
 void Conversation::checkPresentation(long long now){
     const auto& s=ui.model;
-    const bool ready=s.frameReady&&ui.reading==ui.frame().sheet&&!ui.drag.owner&&
+    const bool ready=s.frameReady&&ui.transcript.open==ui.frame().sheet&&!ui.transcript.placing&&!ui.drag.owner&&
                      !s.runtime.captured()&&ui.panel==demo::Panel::None;
     verification.check(s.view,ui.frame(),s.interactionSerial,ready,now,deadline-100,current);
 }
@@ -733,7 +801,7 @@ void Conversation::checkPresentation(long long now){
 bool Conversation::presentationProgress(long long now){
     if(waitingNotice||verification.outcome!="pending"||now-verification.since<500)return false;
     waitingNotice=true;
-    ui.answer.clear();
+    ui.clearAnswer();
     ui.localReceipt=true;
     publish(verification.feedback());
     return true;
@@ -774,8 +842,7 @@ bool Conversation::finishPresentation(const string& status){
         presentationProgress(now);
         return false;
     }
-    ui.answer.clear();
-    ui.page=0;
+    ui.clearAnswer();
     if(!sendPacket("+[presentation="+presentationOutcome()+" evidence="+verification.reason+"] ")){
         cancel=true;
         return true;
@@ -807,6 +874,12 @@ bool Conversation::finishPresentation(const string& status){
 }
 
 void Conversation::finish(const string& message){
+    if(media.attachment&&!media.attachment->fileId.empty()&&!media.removing){
+        media.removing=true;
+        media.finishing=message;
+        if(startMedia({MediaInput::Erase,media.attachment->fileId,{}}))return;
+        media.cleanupUnknown=true;
+    }
     if(!finishPresentation(message))return;
 #ifdef AIOS_ORBIT
     orbit::discardOrbit();
@@ -826,9 +899,15 @@ void Conversation::finish(const string& message){
                    ui.model.view.revision==startRevision&&active();
     if(recovered)publish(std::move(provisional));
     provisional.clear();
-    sendPacket(status);
-    if(peer>=0)close(peer);
-    peer=-1;
+    if(cancel)terminalPackets.clear();
+    const bool answerOk=!cancel&&!ui.localReceipt&&!probing&&!ui.answer.empty()&&status.rfind("AI done",0)==0;
+    if(answerOk){
+        if(ui.prefs.state.values[aios::settings::ReadAloud])ui.speechText=ui.answer;
+        auto sources=citations();
+        if(!sources.empty())terminalText(sources);
+    }
+    if(!sendPacket(status)||terminalPackets.empty()||cancel)closePeer();
+    else drainUntil=ms()+30000;
     if(status.rfind("AI done",0)!=0&&status.rfind("AI recovered.",0)!=0){
         if((recovered||ui.localReceipt)&&!cancel)ui.answer+="  "+status;
         else {ui.localReceipt=true;ui.answer=status;}
@@ -850,6 +929,10 @@ void Conversation::finish(const string& message){
             " local_receipt="+(ui.localReceipt?"1":"0")+
             " dropped_done="+(result.testDropped?"1":"0")+
             " last_outcome="+outcome+" last_http="+std::to_string(result.status);
+        if(!probing)lastDiagnostic+=" history_sent="+std::to_string(result.prompt.pairs)+
+            " history_retries="+std::to_string(historyRetries)+
+            " prompt_bytes="+std::to_string(result.prompt.bytes)+
+            " prompt_tokens="+std::to_string(result.prompt.tokens);
         if(recovery.textRecovery)lastDiagnostic+=ui.answerNotice.empty()?" text_recovery=failed":" text_recovery=shown";
         if(agent.action=="canvas"||agent.action=="canvas_layout"||agent.action=="orbit_open"||
             agent.action=="web_card"||agent.action=="system_object")lastDiagnostic+=
@@ -883,7 +966,7 @@ void Conversation::finish(const string& message){
     if(toolOp.receipt.is_object()){
         if(toolOp.tool=="system_settings_show")
             lastDiagnostic+=toolOp.receipt.value("verified",false)?" settings_display=verified":" settings_display=unverified";
-        else if(toolOp.tool=="dock_card"||toolOp.tool=="linux_app")
+        else if(toolOp.tool=="dock_card"||toolOp.tool=="linux_app"||toolOp.tool=="canvas_arrange")
             lastDiagnostic+=" desktop_result="+toolOp.receipt.value("status",string("unconfirmed"))+
                 " desktop_verified="+(toolOp.receipt.value("verified",false)?"1":"0");
         else if(toolOp.tool=="terminal_style")
@@ -896,7 +979,29 @@ void Conversation::finish(const string& message){
         }
     }
     if(!toolOp.issues.empty())lastDiagnostic+=(toolOp.tool=="system_settings_show"?" settings_issues=":toolOp.tool=="terminal_style"?" style_issues=":
-            toolOp.tool=="linux_app"||toolOp.tool=="dock_card"?" desktop_issues=":" web_issues=")+toolOp.issues;
+            toolOp.tool=="linux_app"||toolOp.tool=="dock_card"||toolOp.tool=="canvas_arrange"?" desktop_issues=":" web_issues=")+toolOp.issues;
+    if(media.cleanupUnknown)ui.cleanupWarning=true;
+    if(ui.transcript.pending){
+        // Copy only the final public text and a checked disposition. Never
+        // store deltas, tool payloads, reasoning or intermediate attempts.
+        auto notice=ui.answerNotice;
+        if(!cancel&&!ui.localReceipt&&notice.empty()){
+            if(verification.action())notice=verification.feedback();
+            else if(toolOp.receipt.is_object()&&toolOp.receipt.value("verified",false))
+                notice="操作已核实";
+            else if(agent.action=="canvas_layout"&&recovery.commits&&layoutPresented())
+                notice="窗口布局已更新";
+        }
+        if(media.cleanupUnknown&&!cancel){
+            if(!notice.empty())notice+=" · ";
+            notice+="云端附件清理未确认，请检查账户文件";
+            ui.answerNotice=notice;
+        }
+        // Keep evidence separate from assistant text. A model-generated
+        // link or a look-alike heading must not mint a trusted source hit.
+        if(!answerOk)media.sources.clear();
+        ui.transcript.finish(ui.answer,cancel?string{}:notice,ui.localReceipt,std::move(media.sources));
+    }else if(cancel)ui.clearAnswer();
     if(!probing)retireContext(ms());
     toolOp={};settingsOp={};
     registry={};latestProjection={};frameOffer=nullptr;
@@ -904,9 +1009,9 @@ void Conversation::finish(const string& message){
     windowOp={};
     ui.working=false;
     if(std::exchange(ui.expandAnswer,false)&&!cancel&&!ui.answer.empty()&&
-       ui.enabled&&ui.panel==demo::Panel::None&&!ui.typing)ui.reading=true;
+       ui.enabled&&ui.panel==demo::Panel::None&&!ui.typing)ui.readAnswers();
     current.clear();granted=false;delta.clear();wipe(lastBatch);
-    request=Request{};result=Result{};
+    request=Request{};result=Result{};media={};
 }
 
 bool Conversation::localReceipt(const string& issue){
@@ -918,11 +1023,10 @@ bool Conversation::localReceipt(const string& issue){
     // more tools, or claim that the display has already scanned out the frame.
     recovery.issue=issue;
     if(!verification.action()){
-        ui.answer.clear();
-        ui.page=0;
+        ui.clearAnswer();
         if(toolOp.tool=="system_settings_show")
             publish(recovery.commits?"设置卡片已更新，云端回复未完成。":"设置卡片未核实。");
-        else if(toolOp.tool=="dock_card"||toolOp.tool=="linux_app")
+        else if(toolOp.tool=="dock_card"||toolOp.tool=="linux_app"||toolOp.tool=="canvas_arrange")
             publish(recovery.commits?"窗口操作已核实，云端回复未完成。":"窗口操作未核实，未自动重试。");
         else if(toolOp.tool=="terminal_style")
             publish(recovery.commits?"已更新本次开机的终端外观，云端回复未完成。":"终端外观未核实。");
@@ -955,7 +1059,38 @@ bool Conversation::localReceipt(const string& issue){
 bool Conversation::recover(){
     auto& s=ui.model;
     recovery.issue=result.detail.empty()?result.error:result.detail;
-    if(!active()||!ui.enabled||probing||request.jsonMode)return false;
+    if(!active()||!ui.enabled||probing)return false;
+    // A size rejection precedes generation. Retry only that exact pending
+    // step, through launch() and all normal authorization checks. Never
+    // replay a business action or retry an ambiguous transport failure.
+    if(result.error=="http"&&result.detail=="context_limit"&&result.prompt.pairs&&
+       result.prompt.pairs<=request.history.size()&&
+       historyRetries<4&&!recovery.applies&&ui.answer.empty()&&provisional.empty()&&
+       ms()+1000<deadline&&s.view.revision==startRevision&&s.interactionSerial==assistance.inputEpoch&&
+       ui.panel==demo::Panel::None&&!s.runtime.captured()&&!ui.drag.owner&&
+       context.covered()&&attentionEpoch==startAttention){
+        const bool transport=result.status==413;
+        context.limitPrompt(result.prompt,transport,ms());
+        auto& prior=request.history;
+        const auto sent=result.prompt.pairs;
+        // Try a small adjustment at the edge before backing off further for
+        // compatible servers which give us no usable token usage.
+        constexpr unsigned divisors[]={64,8,2,1};
+        const auto divisor=divisors[historyRetries++];
+        size_t cut=prior.size()-sent;
+        size_t remaining=0;
+        for(size_t i=cut;i<prior.size();++i)
+            remaining+=transport?prior[i]->wire().size():prior[i]->weight;
+        remaining=(remaining+divisor-1)/divisor;
+        while(cut<prior.size()&&remaining){
+            const auto& pair=*prior[cut++];
+            remaining-=std::min(remaining,transport?pair.wire().size():pair.weight);
+        }
+        prior.erase(prior.begin(),prior.begin()+cut);
+        if(!launch())finish(cancel?interrupted():"AI error: worker");
+        return true;
+    }
+    if(request.jsonMode)return false;
     // Some providers render tool syntax in the final prose. The operation
     // is spent. A clean reporting round carries only the trusted receipt,
     // the current observation and the original question. No tool history.
@@ -995,7 +1130,7 @@ bool Conversation::recover(){
         return true;
     }
     granted=false;
-    ui.answer.clear();
+    ui.clearAnswer();
     reviewPending=false;
     recovery.resume(request,!compat&&mode==Presentation::Compose&&assistance.inspected&&
                     result.malformedCanvas&&planning.primary&&boardReady());
@@ -1008,7 +1143,7 @@ bool Conversation::canRevise(){
     const bool viewOnly=toolOp.attaching()&&toolOp.tool=="canvas_web_apply"&&
                         recovery.commits==1&&recovery.lastApply=="rejected";
     return !compat&&(agent.action=="canvas"||agent.action=="web_card"||agent.action=="system_object"||
-        agent.action=="settings"||agent.action=="dock_card"||agent.action=="terminal_style"||canvasLayout())&&!recovery.resumed&&(!recovery.commits||viewOnly)&&
+        agent.action=="settings"||agent.action=="dock_card"||agent.action=="canvas_arrange"||agent.action=="terminal_style"||canvasLayout())&&!recovery.resumed&&(!recovery.commits||viewOnly)&&
         !recovery.textRecovery&&!request.tools.empty()&&!layouts.preview&&ms()+1000<deadline&&
         assistance.active()&&ui.model.view.revision==startRevision&&boardReady()&&
         ui.model.interactionSerial==assistance.inputEpoch&&
@@ -1183,6 +1318,17 @@ const char* Conversation::dispatchCalls(){
     // An otherwise usable write may have arrived alongside a lookup. Never
     // dispatch a prefix. Return a rejection for every call ID and offer only
     // the original single write, with the exact same decoded arguments.
+    if(direct&&count("web_search")&&(count("canvas_apply")||count("canvas_web_apply")||
+       count("canvas_layout")||count("canvas_window")||count("canvas_dismiss")||count("canvas_arrange")||count("system_object_apply")||
+       count("orbit_open")||count("system_settings_show")||count("terminal_style")||count("linux_app")||count("dock_card"))){
+        request.messages.push_back(result.message);
+        for(const auto& call:operations)
+            request.messages.push_back({{"role","tool"},{"tool_call_id",call.at("id")},
+                {"content",R"({"status":"rejected","error":"search_before_write","committed":false})"}});
+        calls+=operations.size();
+        if(++media.mixed>2)return "AI error: tool_loop";
+        return nullptr;
+    }
     if(direct&&!toolOp.isolatedWrite.is_null()){
         const auto& fn=operations.front().at("function");
         if(operations.size()!=1||fn.at("name")!=toolOp.tool||
@@ -1222,9 +1368,9 @@ const char* Conversation::dispatchCalls(){
             }
         }
     }
-    if(direct&&(count("system_settings_show")||count("terminal_style")||count("linux_app")||count("dock_card"))){
+    if(direct&&(count("canvas_arrange")||count("system_settings_show")||count("terminal_style")||count("linux_app")||count("dock_card"))){
         if(!active())return interrupted();
-        toolOp.tool=count("linux_app")?"linux_app":count("dock_card")?"dock_card":
+        toolOp.tool=count("canvas_arrange")?"canvas_arrange":count("linux_app")?"linux_app":count("dock_card")?"dock_card":
             count("terminal_style")?"terminal_style":"system_settings_show";
         agent.action=toolOp.tool=="system_settings_show"?"settings":toolOp.tool;
         plannedWrite=reviewPending=false;
@@ -1242,6 +1388,7 @@ const char* Conversation::dispatchCalls(){
         ++mcpCalls;
         auto reply=registry.invoke(toolOp.tool,args);
         if(reply.value("status","")!="pending")return toolReceipt(std::move(reply));
+        if(toolOp.tool=="canvas_arrange")toolOp.arrangementUntil=ms()+7000;
         if(toolOp.tool=="terminal_style")toolOp.styleUntil=ms()+4000;
         toolOp.waiting=true;
         return nullptr;
@@ -1423,7 +1570,6 @@ const char* Conversation::dispatchCalls(){
         }else if((tag!="canvas_inspect"&&tag!="canvas_discover")||status!="ok")recovery.textBlocked=true;
         if(tag=="canvas_apply"||status!="ok"||(!compat&&tag=="canvas_inspect"))reviewPending=false;
         if(tag=="canvas_apply"&&status=="committed"){
-            ui.reading=false;
             agent.edits.clear();
         }
         if(!compat&&tag=="canvas_apply"&&status=="rejected"&&reply.value("error",string{})=="invalid_request")
@@ -1566,6 +1712,10 @@ const char* Conversation::toolReceipt(Json reply){
        toolOp.issues.size()<128){
         if(!toolOp.issues.empty())toolOp.issues+="_";
         toolOp.issues+=issue;
+        if(issue=="invalid_data"){
+            for(const auto* tag:{"envelope","field","missing","legacy","count","source"})
+                if(reply.contains("data_detail")&&reply.at("data_detail")==tag)toolOp.issues+=string("_")+tag;
+        }
     }
     const bool repair=issue.rfind("invalid_",0)==0||issue=="no_space"||
         issue=="document_limit"||issue=="unknown_element"||issue=="empty_group"||
@@ -1579,8 +1729,11 @@ const char* Conversation::toolReceipt(Json reply){
         (issue=="invalid_arguments"||issue=="invalid_items"||issue=="invalid_action"||issue=="invalid_move");
     const bool styleRepair=toolOp.tool=="terminal_style"&&issue=="invalid_arguments";
     const bool dockRepair=toolOp.tool=="dock_card"&&toolOp.scope=="show"&&repair&&issue!="invalid_batch";
+    const bool arrangeRepair=toolOp.tool=="canvas_arrange"&&toolOp.scope.is_object()&&
+        (issue=="invalid_share"||issue=="invalid_resize"||issue=="invalid_style"||
+         issue=="invalid_side"||issue=="focus_style_required");
     const bool isolate=issue=="mixed_read_write"&&toolOp.isolatedWrite.is_object();
-    recovery.revisionPending=(isolate||fieldRepair||uiRepair||settingsRepair||styleRepair||dockRepair)&&status=="rejected"&&
+    recovery.revisionPending=(isolate||fieldRepair||uiRepair||settingsRepair||styleRepair||dockRepair||arrangeRepair)&&status=="rejected"&&
         recovery.applies<maxCanvasAttempts&&canRevise();
     // Recording a result advances the task revision. Check authority against
     // the just-consumed snapshot first, then project the receipt for retry.
@@ -1597,6 +1750,11 @@ const char* Conversation::toolReceipt(Json reply){
             reply["next"]="The whole batch was rejected. No read or write ran. If the original write stands "
                 "alone without the missing lookup, submit ONLY "+toolOp.tool+" with identical arguments "
                 "(including HTML and data). Otherwise ask the user. Never combine reads and writes.";
+        }else if(arrangeRepair){
+            reply["next"]="No windows changed. Resubmit canvas_arrange correcting only "+
+                toolOp.scope.at("field").get<string>()+". Keep every other argument identical. "
+                "Use style=focus for a focus, side or share. Share is an integer 35..75. "
+                "If that would change the user's intention, ask instead.";
         }else if(dockRepair){
             reply["next"]="Repair only this Dock design. Use action=show and unique board.dock.keys. "
                 "Fit non-overlapping slots within 80x36. Tile min 12x13, row min 19x7. A grid or compact "
@@ -1619,6 +1777,9 @@ const char* Conversation::toolReceipt(Json reply){
                 "Return one canvas_web_apply with exactly op_count entries in ops. Keep every original op, order, "
                 "target and object_ref. Keep data identical, except the rejected field_index or requested missing "
                 "binding_ids. Do not split or omit cards, repeat the error or claim success.";
+            if(reply.contains("data_required"))reply["next"]="Nothing installed. Return the entire canvas_web_apply batch "
+                "unchanged except to add data arrays for ALL zero-based op_index entries in data_required, "
+                "using only those exact [kind,id] bindings. No other records or edits.";
             if(issue=="invalid_record_source")reply["next"]="Nothing installed. Keep the same operations and targets. "
                 "Supply the missing object_ref from the current results and bind its fields. Do not create new data.";
         }
@@ -1727,6 +1888,11 @@ bool Conversation::settleSettings(){
 }
 
 bool Conversation::tick(){
+    if(!terminalPackets.empty()){
+        if(drainUntil){
+            if(ms()>=drainUntil||!flushPackets()||terminalPackets.empty())closePeer();
+        }else if(active()&&!flushPackets())stop();
+    }
     if(expires&&ms()>=expires){
         expires=0;wipe(upload);uploadSize=0;wipe(saveData);saveName.clear();
     }
@@ -1738,6 +1904,19 @@ bool Conversation::tick(){
         ui.connected=up;
     }
     if(!ui.working)return (approvedRoot&&settleApproval(ms()))||change;
+    if(media.running)return mediaTick()||change;
+    if(toolOp.waiting&&toolOp.tool=="canvas_arrange"){
+        if(!active()||!ui.enabled||!context.covered()){finish(interrupted());return true;}
+        const bool verified=ui.organizer&&boardReady()&&ui.organizer->verified();
+        if(!verified&&ms()<toolOp.arrangementUntil)return change;
+        auto reply=toolOp.receipt;
+        reply["verified"]=verified;
+        reply["status"]=verified?"committed":"unconfirmed";
+        if(!verified)reply["error"]="frame_unconfirmed";
+        if(auto error=toolReceipt(std::move(reply)))finish(error);
+        else if(!launch())finish(cancel?interrupted():"AI error: worker");
+        return true;
+    }
     if(toolOp.waiting&&toolOp.tool=="system_settings_show")return settleSettings()||change;
     if(toolOp.waiting&&(toolOp.tool=="linux_app"||toolOp.tool=="dock_card")){
         if(!active()||!ui.enabled||!context.covered()){finish(interrupted());return true;}
@@ -1789,6 +1968,13 @@ bool Conversation::tick(){
     if(complete){
         pthread_join(worker,nullptr);
         workerRunning=false;
+        if(!probing&&!cancel&&result.error.empty()){
+            if(!request.history.empty())context.observePrompt(result.prompt,ms());
+            // A larger live tool chain may have displaced older pairs. Never
+            // bring those back in the middle of the same chain.
+            if(result.prompt.pairs<request.history.size())
+                request.history.erase(request.history.begin(),request.history.end()-result.prompt.pairs);
+        }
         // An explicit draft/plan is a promise to draw, an empty read is not.
         // Require the same display proof as a tool transaction even when
         // the provider jumps straight from a preflight to a success claim.
@@ -1931,9 +2117,10 @@ bool Conversation::tick(){
             return true;
         }
         if(recoverContent())return true;
-        if(!verification.action()&&!request.jsonMode&&!calls&&!reviewed&&!recovery.resumed&&ui.answer.size()<=2048){
+        if(!media.attachment&&!verification.action()&&!request.jsonMode&&!calls&&!reviewed&&!recovery.resumed&&
+           !ui.localReceipt&&result.message.contains("content")&&result.message.at("content").is_string()){
             // Tool-derived replies are never carried over to a later permission scope.
-            context.remember(current,ui.answer,ms());
+            context.remember(current,result.message.at("content").get_ref<const string&>(),ms());
         }
         finish("AI done. tools="+std::to_string(calls));
     }

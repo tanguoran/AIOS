@@ -35,4 +35,13 @@ inline bool valid_text(std::string_view text) {
     return true;
 }
 
+inline bool valid_multiline(std::string_view text) {
+    for (;;) {
+        const auto end = text.find_first_of("\t\r\n");
+        if (!valid_text(text.substr(0, end))) return false;
+        if (end == std::string_view::npos) return true;
+        text.remove_prefix(end + 1);
+    }
+}
+
 } // namespace aios

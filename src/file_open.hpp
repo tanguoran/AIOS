@@ -1,5 +1,5 @@
 #pragma once
-#include "app_install.hpp"
+#include "app_info.hpp"
 #include "display.hpp"
 #include "folder_view.hpp"
 #include <memory>
@@ -34,6 +34,10 @@ public:
     bool input(const canvas::Input&,bool& redraw);
     bool tick(Entry);
     bool reading()const;
+    // A separate, single-use read. No preview conversion or installation.
+    bool prepare(const Entry&);
+    void abandon();
+    bool receive(string& bytes,string& error);
     unsigned takeLaunch();
 };
 }

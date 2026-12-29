@@ -16,7 +16,7 @@ using std::vector;
 
 // The compositor owns the order. A slot, a window title, a PID and a rectangle
 // can all be reused, so none of them alone identifies a target.
-enum class Kind {None, Board, Web, Orbit, Settings, Linux, Folder, Launcher};
+enum class Kind {None, Board, Web, Orbit, Settings, Linux, Folder, Launcher, Answer};
 enum class App:unsigned {None, Orbit, WeChat, Example, Terminal, User0, User1, User2, User3, User4, User5, Count};
 inline constexpr App apps[]={App::Orbit,App::WeChat,App::Example,App::Terminal,
                              App::User0,App::User1,App::User2,App::User3,App::User4,App::User5};
@@ -41,6 +41,12 @@ struct Key {
     string token()const{
         return std::to_string(int(kind))+"."+std::to_string(id)+"."+std::to_string(generation);
     }
+};
+// State owned by the frame host. Restoring a placement never replays input,
+// content, navigation or an application's maximize/activate commands.
+struct Placement {
+    cp::Box box{},normal{};
+    bool full=false;
 };
 struct Window {
     Key key;
@@ -193,27 +199,22 @@ struct Dock {
         if(selected>=entries())return;
         page=selected<primary()?0:(primary()?1:0)+(selected-primary())/pageSize;
     }
-    static constexpr int cardWidth=86,cardHeight=53,railSpace=10;
+    static constexpr int cardWidth=87,cardHeight=54,railSpace=12;
     void place(cp::Box area){
-        box.w=menu==Menu::Group?52:cardWidth;
-        box.h=menu==Menu::Group?56:cardHeight;
+        box.w=menu==Menu::Group?54:cardWidth;
+        box.h=menu==Menu::Group?57:cardHeight;
         if(!manual){
             box.x=(area.w-box.w)/2;
             box.y=area.h-13-box.h;
         }
-        box.x=std::clamp(box.x,0,area.w-box.w);
-        box.y=std::clamp(box.y,workspace::top,area.h-railSpace-box.h);
+        auto space=workspace::usable(area);
+        space.h-=railSpace;
+        box=workspace::frame(box,space);
     }
     void moveTo(cp::Box area,int x,int y){
         // Mouse and model placement share grid phase, edge and rail rules.
-        auto snap=[](int n,int phase,int lo,int hi){
-            if(n<=lo||n>=hi)return std::clamp(n,lo,hi);
-            return phase+workspace::gridStep*int(std::lround(double(n-phase)/workspace::gridStep));
-        };
         manual=true;
-        place(area);
-        box.x=snap(x,workspace::gridX,0,area.w-box.w);
-        box.y=snap(y,workspace::top,workspace::top,area.h-railSpace-box.h);
+        box.x=x;box.y=y;
         place(area);
     }
     static string slotKey(const Button& b){return b.app==App::None?b.id:code(b.app);}

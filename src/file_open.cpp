@@ -1,8 +1,10 @@
-// File opening belongs to the trusted local desktop. A worker reads the
-// selected version through Core. No path, content or command enters a prompt.
+// Local preview and installation stay on the desktop. Only an explicit
+// attachment submission may forward a separate Core-verified byte snapshot.
 #include "file_open.hpp"
+#include "app_install.hpp"
 #include "canvas_core.hpp"
 #include "file_blocks.hpp"
+#include "cloud_media.hpp"
 #include "protocol_ui.hpp"
 #ifdef AIOS_ORBIT
 #include "linux_host.hpp"
@@ -63,7 +65,7 @@ string caption(const apps::Info& info){
 }
 struct Reader {
     Entry source;
-    bool package=false,recheck=false,started=false;
+    bool package=false,recheck=false,started=false,raw=false;
     std::atomic<bool> stop{false},finished{false};
     std::atomic<uint64_t> count{0};
     int fd=-1;
@@ -147,11 +149,11 @@ struct Reader {
         if(stop)return {};
         if(!current())return diagnostic(Error::Changed);
         if(fcntl(fd,F_ADD_SEALS,aios::files::frozen)<0)return "无法锁定所选文件版本。";
-        if(!package){
+        if(raw||!package){
             text.resize(source.bytes);
             if(pread(fd,text.data(),text.size(),0)!=source.bytes)return "文件读取中断。";
             close(fd);fd=-1;
-            return preview();
+            return raw?string{}:preview();
         }
         return {};
     }
@@ -170,7 +172,7 @@ struct Reader {
 struct Manager::Impl {
     UI& ui;
     View v;
-    std::unique_ptr<Reader> reader;
+    std::unique_ptr<Reader> reader,attachment;
     int channel=-1;
     unsigned serial=0,launchSlot=apps::capacity;
     bool online=false;
@@ -320,7 +322,29 @@ struct Manager::Impl {
 };
 Manager::Manager(UI& u):p(std::make_unique<Impl>(u)){}
 Manager::~Manager()=default;
-bool Manager::reading()const{return p->reader!=nullptr;}
+bool Manager::reading()const{return p->reader!=nullptr||p->attachment!=nullptr;}
+bool Manager::prepare(const Entry& e){
+    if(reading()||e.folder||e.id.empty()||e.bytes<=0)return false;
+    const auto kind=ai::mediaFormat(ai::extension(e.name));
+    if(kind==ai::FileType::Unsupported||uint64_t(e.bytes)>
+       (kind==ai::FileType::Image?ai::maxImageBytes:ai::maxDocumentBytes))return false;
+    auto job=std::make_unique<Reader>();
+    job->raw=true;
+    if(!job->start(e,false))return false;
+    p->attachment=std::move(job);
+    return true;
+}
+void Manager::abandon(){
+    if(p->attachment)p->attachment->stop=true;
+}
+bool Manager::receive(string& bytes,string& error){
+    if(!p->attachment||!p->attachment->finished)return false;
+    auto job=std::move(p->attachment);
+    if(job->stop)return false;
+    error=std::move(job->reason);
+    if(error.empty())bytes=std::move(job->text);
+    return true;
+}
 unsigned Manager::takeLaunch(){return std::exchange(p->launchSlot,apps::capacity);}
 int Manager::fd()const{return p->channel;}
 bool Manager::input(const Input& e,bool& redraw){return p->input(e,redraw);}

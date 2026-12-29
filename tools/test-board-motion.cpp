@@ -61,15 +61,15 @@ static void check(int w,int h,FILE* frames){
     draw(0);
     const auto blank=ui.pixels;
     cp::Node clock;
-    clock.id=1;clock.generation=1;clock.type="window";clock.bounds={65,39,30,18};
+    clock.id=1;clock.generation=1;clock.type="window";clock.bounds={66,39,30,18};
     auto label=[&](cp::Box bounds,const char* text,const char* style){
         auto& n=clock.children.emplace_back();
         n.id=clock.children.size()+1;n.type="text";n.bounds=bounds;n.text=text;n.style=style;
     };
-    label({68,41,24,4},"东京时间","heading");
-    label({68,45,24,6},"","value");
+    label({69,41,24,4},"东京时间","heading");
+    label({69,45,24,6},"","value");
     clock.children.back().bindings["text"]="timeA.hms";
-    label({68,51,24,4},"JST    /    UTC +09:00","note");
+    label({69,51,24,4},"JST    /    UTC +09:00","note");
     ui.model.view.root.children={clock};
     ui.model.adaptedRoots={clock.id};
     ui.draw();
@@ -78,6 +78,12 @@ static void check(int w,int h,FILE* frames){
     Motion::Item v{{1,1},clock.bounds,r,int(2*ui.unit)};
     const auto seed=Motion::pose(v,ui.unit,0);
     assert(seed.rect.cx()==r.x&&seed.rect.cy()==r.y);
+    auto legacy=v;
+    legacy.box.x-=1;
+    legacy.box.y+=1;
+    legacy.rect=ui.physical(legacy.box);
+    auto snapped=Motion::pose(legacy,ui.unit,0);
+    assert(snapped.rect.cx()==r.x&&snapped.rect.cy()==r.y);
     auto save=[&]{
         if(!frames)return;
         // 600 x 360 BGRA, cropped from the actual 1920 x 1200 software renderer.

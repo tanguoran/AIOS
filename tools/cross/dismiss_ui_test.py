@@ -10,6 +10,7 @@ import time
 import context_test as ctx
 import mcp_test as mcp
 from cloud_fixture import Fixture, require
+from dock_test import until
 from orbit_test_vm import frame, guest
 from smoke import inspect_canvas
 import vm
@@ -97,7 +98,7 @@ def exercise(console, monitor, fixture):
                 ((127, 11, 26, 5), (124, 29, 32, 48), (5, 18, 110, 6))]
 
     def expanded():
-        # Only an expanded sheet paints the blue Stop or Continue button here.
+        # Only the expanded answer card paints the blue Stop or Continue button here.
         button = ctx.window_pixels(monitor, frame(monitor), (96, 79, 18, 4))
         return sum(b > r + 100 for r, b in zip(button[::3], button[2::3])) > 2000
 
@@ -127,7 +128,13 @@ def exercise(console, monitor, fixture):
         monitor.click(94 * 8, 95 * 8)
         monitor.move(16, 16)
         run("ai status", "turn=active")
+        # Keep the reply blocked longer than a full card entrance. A single
+        # early frame with no button could also be an animation in progress.
         opened_early = expanded()
+        observe_until = time.monotonic() + .45
+        while not opened_early and time.monotonic() < observe_until:
+            time.sleep(.075)
+            opened_early = expanded()
     finally:
         fixture.clicked.set()
     deadline = time.monotonic() + 20
@@ -146,7 +153,10 @@ def exercise(console, monitor, fixture):
             <= set(status.split()),
             "Dismissal failed " + repr((opened_early, fixture.clock_role, fixture.events, fixture.errors, diagnostic)))
     require(fixture.clock_role == "clock", "JST time binding was not classified as a clock")
-    require(not opened_early and expanded(), "Expected preview expansion only after the reply finished")
+    require(not opened_early, "Answer card obscured the board before the reply finished")
+    # The turn is complete before the compositor finishes animating the card.
+    # Wait for its visible button, then verify the remaining board and input.
+    until(expanded, "Missing answer card after the reply finished", timeout=4)
     scene = inspect_canvas(run)
     require(scene["browser"] == initial["browser"]
             and ctx.scene_summary(scene)[1] == {tuple(mcp.PAIR[mcp.RECIPE])}

@@ -25,6 +25,9 @@ const char* runningVersion(){
 }
 constexpr char prompt[] = "AIOS > ";
 constexpr std::size_t max_line = 4 + 32 + 1 + 256; // put KEY VALUE
+// A canonical Linux tty can silently discard bytes beyond 4095. Reject a
+// saturated line instead of interpreting a truncated instruction.
+constexpr std::size_t max_console_line = 4094;
 constexpr int timeout_ms = 2000;
 bool guest_questions = false;
 
@@ -110,7 +113,7 @@ bool ask_canvas(std::string_view question) {
             if(reply[0]=='+'){
                 if(question=="@off"||question=="@forget"||question=="@share off"||
                    question.substr(0,9)=="@context ")break;
-                if(!streaming)deadline=now_ms()+130000;
+                if(!streaming)deadline=now_ms()+ai::turnTimeoutMs+10000;
                 streaming=true;
                 std::fwrite(reply+1,1,n-1,stdout);
                 std::fflush(stdout);
@@ -398,7 +401,7 @@ void Shell::dispatch(std::string_view line) {
 
 int Shell::run() {
     std::printf("Welcome to %s\n%s", runningVersion(), prompt);
-    char line[max_line];
+    char line[max_console_line];
     std::size_t length = 0;
     bool overflow = false;
     while (std::fflush(stdout) == 0) {
@@ -418,7 +421,10 @@ int Shell::run() {
         if (count <= 0) return count < 0 ? 1 : 0;
         for (ssize_t i = 0; i < count; ++i) {
             if (bytes[i] == '\n') {
-                if (overflow) std::puts("Command too long.");
+                const std::string_view command(line,length);
+                const bool question=guest_questions && (command.substr(0,4)=="ask " ||
+                    command.substr(0,8)=="ai json " || command.substr(0,19)=="ai verify-recovery ");
+                if (overflow || (length>max_line && !question)) std::puts("Command too long.");
                 else dispatch({line, length});
                 std::fputs(prompt, stdout);
                 length = 0;

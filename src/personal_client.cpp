@@ -315,6 +315,9 @@ string describeRecord(const Json& state){
             else if(kind=="document"||kind=="journal"){
                 if(kind=="journal")body=field(v,"date")+"\n";
                 body+=field(v,"body");
+            }else if(kind=="drawing"){
+                const auto& sheet=v.at("surface");
+                body=std::to_string(sheet.value("cursor",0)-sheet.value("base",0))+" 笔绘制和擦除操作";
             }else if(kind=="calculator"){
                 body=field(v,"expression");
                 if(!field(v,"result").empty())body+="  =  "+field(v,"result");
@@ -468,7 +471,7 @@ PersonalClient::string PersonalClient::requestDeletion(const ObjectRef& obj){
     detail("timers"," 个计时器");detail("counters"," 个计数器");
     detail("events"," 项日程");detail("reminders"," 条提醒");detail("alarms"," 个闹钟");
     detail("contacts"," 位联系人");detail("journals"," 篇日记");detail("documents"," 份文稿");
-    detail("stopwatches"," 个秒表");detail("calculators"," 个算式");
+    detail("stopwatches"," 个秒表");detail("calculators"," 个算式");detail("drawings"," 张画板");
     deletePresented=false;
     return "awaiting_confirmation";
 }
@@ -513,7 +516,7 @@ PersonalClient::Json PersonalClient::listObjects(uint64_t turn,const Json& args,
         // inference just because the local service grows a projection.
         Json visible={{"checks",state.at("checks")},{"check_order",state.at("check_order")},
                       {"timers",state.at("timers")},{"counters",state.at("counters")}};
-        for(const auto* group:{"memos","contacts","documents","calculators"}){
+        for(const auto* group:{"memos","contacts","documents","calculators","drawings"}){
             if(!state.contains(group))continue;
             visible[group]=Json::array();
             for(const auto& item:state.at(group).items())visible[group].push_back(item.key());
@@ -690,7 +693,7 @@ PersonalClient::string PersonalClient::control(demo::UI& ui,const string& comman
         string result="rev="+std::to_string(rev(state));
         for(const auto* name:{"memos","checks","timers","counters"})
             result+=" "+string(name)+"="+std::to_string(state.at(name).size());
-        for(const auto* name:{"events","reminders","alarms","contacts","journals","documents","stopwatches","calculators"})
+        for(const auto* name:{"events","reminders","alarms","contacts","journals","documents","stopwatches","calculators","drawings"})
             if(state.contains(name))result+=" "+string(name)+"="+std::to_string(state.at(name).size());
         const auto& timers=state.at("timers");
         if(timers.contains(id.empty()?"main":id)){

@@ -9,7 +9,7 @@ all: $(OUT)/aios-core $(OUT)/aios-shell
 .PHONY: guest
 guest: all $(OUT)/aios-canvas $(OUT)/aios-protocol $(OUT)/aios-files
 
-$(OUT)/aios-protocol: protocol_main.cpp local_key.cpp inference.cpp ai_tools.cpp conversation.cpp conversation_context.cpp conversation_mcp.cpp protocol.cpp protocol_scenes.cpp protocol_ui.cpp folder_cards.cpp folder_jobs.cpp file_open.cpp personal_client.cpp raster.cpp display.cpp $(headers) Makefile
+$(OUT)/aios-protocol: protocol_main.cpp arrange_service.cpp local_key.cpp voice.cpp inference.cpp ai_tools.cpp conversation.cpp conversation_context.cpp conversation_mcp.cpp protocol.cpp protocol_scenes.cpp protocol_ui.cpp folder_cards.cpp folder_jobs.cpp file_open.cpp personal_client.cpp raster.cpp display.cpp $(headers) Makefile
 	mkdir -p "$(@D)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(flags) -O3 $(filter %.cpp,$^) $(LDFLAGS) $(LDLIBS) -lcurl -lssl -lcrypto -lz -pthread -o "$@"
 

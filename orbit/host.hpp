@@ -27,7 +27,7 @@ class Host {
     bool restart();
     void collapse(const demo::UI& ui, bool startup=false);
     bool expand(const demo::UI& ui);
-    cp::Box bounds{2,12,117,72}, original{}, normal{};
+    cp::Box bounds{3,12,117,72}, original{}, normal{};
     struct Layout {
         cp::Box vu{};
         Rect window{}, content{}, grip{}, hide{}, fit{}, close{}, restore{};
@@ -59,6 +59,12 @@ public:
     Window window() const;
     std::vector<std::string> windowActions() const;
     cp::Box minimumSize(const demo::UI& ui) const;
+    cp::Box normalBounds() const {return normal;}
+    void arrangeFrame(const demo::UI& ui,cp::Box box,cp::Box restore,bool full){
+        const auto old=bounds;
+        bounds=box;normal=restore;maximized=full;
+        finishPlacement(ui,old);
+    }
     // Actions apply to the trusted frame only. Close ends a live session,
     // while minimize preserves it for restore.
     std::string manageWindow(demo::UI& ui, const std::string& action, cp::Box target = {});

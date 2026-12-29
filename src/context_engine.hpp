@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ai_limits.hpp"
+#include "dialogue.hpp"
 #include "text.hpp"
 
 #include <nlohmann/json.hpp>
@@ -24,7 +26,7 @@ class ContextEngine {
     using Text = std::string;
     using Preferences = std::map<Text, Text>;
     static constexpr Time retention = 30 * 60 * 1000;
-    static constexpr std::size_t maxTasks = 16;
+    static constexpr std::size_t maxTasks = 64, maxEvents = 64;
 
     struct Event {
         Time time;
@@ -43,8 +45,7 @@ class ContextEngine {
         bool ended() const { return state == "cancelled" || state == "done"; }
     };
     struct Pair {
-        Time time;
-        Text question, answer;
+        std::shared_ptr<const DialogueTurn> text;
         Id task; // Nonzero when a response depends on an expanded grant.
         Id policy;
     };
@@ -52,6 +53,8 @@ class ContextEngine {
 
     std::map<Id, Task> tasks;
     std::deque<Pair> pairs;
+    std::size_t historyBytes = 0;
+    DialogueWindow window;
     Preferences userPrefs, projectPrefs, nextPrefs, turnPrefs;
     Id counter = 0, policy = 1, turnPolicy = 0, taskId = 0, turn = 0;
     Id selection = 0, focus = 0, resumeId = 0, sessionTask = 0;
@@ -93,7 +96,16 @@ class ContextEngine {
             while (!events.empty() && now-events.front().time>=retention) events.pop_front();
             if (now-entry.second.shownAt>=retention) entry.second.shownQuestion.clear();
         }
-        while (!pairs.empty() && now-pairs.front().time>=retention) pairs.pop_front();
+    }
+    bool eligible(const Pair& pair) const {
+        return !pair.task || (shared() && pair.task==taskId && pair.policy==policy);
+    }
+    void retireSharedHistory() {
+        pairs.erase(std::remove_if(pairs.begin(),pairs.end(),[&](const Pair& pair){
+            if (!pair.task) return false;
+            historyBytes-=pair.text->wire().size();
+            return true;
+        }),pairs.end());
     }
     void resetGrant(bool block) {
         ++policy;
@@ -104,6 +116,8 @@ class ContextEngine {
         aliases.clear();
         published=Json();
         pairs.clear();
+        historyBytes=0;
+        window={};
         service={};
         if (block) {
             // Drop all derived associations, not just the wire projection.
@@ -115,7 +129,7 @@ class ContextEngine {
         }
     }
     bool current(Time now) const {
-        return covered() && now>=started && now-started<120000;
+        return covered() && now>=started && now-started<turnTimeoutMs;
     }
     static Json projectBoard(const Json& board) {
         // Count the JSON member itself, including its leading comma. Never
@@ -164,7 +178,7 @@ class ContextEngine {
 public:
     enum class Destination { Remote, Local };
     enum class Validity { Current, Remeasure, Stale };
-    static constexpr std::size_t maxQuestion=256, budget=1200, boardBudget=8192;
+    static constexpr std::size_t maxQuestion=maxQuestionBytes, budget=4096, boardBudget=32768;
     explicit ContextEngine(Destination d=Destination::Remote): destination(d) {}
     ContextEngine(const ContextEngine&)=delete;
     ContextEngine& operator=(const ContextEngine&)=delete;
@@ -280,7 +294,10 @@ public:
         if (!taskId) {
             if (tasks.size()>=maxTasks) {
                 auto oldest=tasks.begin();
-                if (oldest->first==sessionTask) sessionTask=0;
+                if (oldest->first==sessionTask) {
+                    sessionTask=0;
+                    retireSharedHistory();
+                }
                 tasks.erase(oldest);
             }
             taskId=++counter;
@@ -360,7 +377,8 @@ public:
                 " share="+access()+" task="+(taskId ? tasks.at(taskId).state : "none")+
                 " purpose="+lastPurpose+" fields="+categories+" bytes="+std::to_string(bytes)+
                 " peak_bytes="+std::to_string(peak)+" requests="+std::to_string(projections)+
-                " event_peak="+std::to_string(eventPeak)+" selected="+std::to_string(selection);
+                " event_peak="+std::to_string(eventPeak)+" selected="+std::to_string(selection)+
+                " turns="+std::to_string(pairs.size());
         }
         if (turn && cmd!="pause" && cmd!="cancel") return "Busy. Cancel the active turn first.";
         if (cmd=="default") {
@@ -370,7 +388,10 @@ public:
         if (oneOf(cmd,{"share once","share next","share session"})) {
             const auto scope=selection ? ownerOf(selection) : taskId;
             if (cmd=="share session" && scope && !tasks.at(scope).ended()) {
-                if (sessionTask && scope!=sessionTask) ++policy;
+                if (sessionTask && scope!=sessionTask) {
+                    ++policy;
+                    retireSharedHistory();
+                }
                 pending=Grant::None;
                 sessionTask=scope;
                 return selection ? "Context shared with this destination for the selected task." :
@@ -379,6 +400,7 @@ public:
             if (sessionTask) {
                 sessionTask=0;
                 ++policy;
+                retireSharedHistory();
             }
             pending=cmd=="share session" ? Grant::Session : Grant::Once;
             return "Context shared with this destination for the next "+
@@ -399,7 +421,10 @@ public:
             discard();
             if (cmd=="resume") resumeId=t.id;
             if (t.ended()) {
-                if (sessionTask==taskId) sessionTask=0;
+                if (sessionTask==taskId) {
+                    sessionTask=0;
+                    retireSharedHistory();
+                }
                 t.prefs.clear();
                 t.shownQuestion.clear();
                 t.events.clear();
@@ -443,7 +468,7 @@ public:
         if (oneOf(status,{"blocked","unavailable","failed","not_submitted"})) t.state="blocked";
         if (status=="committed" || status=="presented" || status=="shown") t.state="active";
         expire(now);
-        if (t.events.size()==32) t.events.pop_front();
+        if (t.events.size()==maxEvents) t.events.pop_front();
         t.events.push_back({now,status,applies,commits});
         eventPeak=std::max(eventPeak,t.events.size());
     }
@@ -461,41 +486,54 @@ public:
         ++t.revision;
         t.state=outcome=="shown"?"active":"blocked";
         expire(now);
-        if(t.events.size()==32)t.events.pop_front();
+        if(t.events.size()==maxEvents)t.events.pop_front();
         t.events.push_back({now,outcome,1,root?1u:0u});
         eventPeak=std::max(eventPeak,t.events.size());
         return true;
     }
     std::size_t historySize() const {return pairs.size();}
+    const DialogueWindow& historyWindow() const {return window;}
+    void observePrompt(const PromptSize& size,Time now) {
+        if(current(now) && !restricted()) window.observe(size);
+    }
+    void limitPrompt(const PromptSize& size,bool transport,Time now) {
+        if(current(now) && !restricted()) window.rejected(size,transport);
+    }
     void remember(const Text& question,const Text& answer,Time now) {
-        if (!current(now) || restricted() || submitted!=question || answer.empty() || answer.size()>2048) return;
+        if (!current(now) || restricted() || submitted!=question || answer.empty() ||
+            answer.size()>maxAnswerBytes || !aios::valid_multiline(answer)) return;
         // A reply derived from a one-turn projection loses its forwarding
         // authority at turn end. Never downgrade it into ordinary history.
         if (shared() && sessionTask!=taskId) return;
-        if (pairs.size()==3) pairs.pop_front();
-        pairs.push_back({now,question,answer,shared()?taskId:0,policy});
-    }
-    Json history(Time now) {
-        expire(now);
-        Json out=Json::array();
-        if (!current(now) || restricted()) return out;
-        for (const auto& pair : pairs) {
-            if (pair.task && (!shared() || pair.task!=taskId || pair.policy!=policy)) continue;
-            out.push_back({{"role","user"},{"content",pair.question}});
-            out.push_back({{"role","assistant"},{"content",pair.answer}});
+        auto pair=std::make_shared<const DialogueTurn>(question,answer);
+        historyBytes+=pair->wire().size();
+        pairs.push_back({std::move(pair),shared()?taskId:0,policy});
+        while(historyBytes>maxDialogueBytes){
+            historyBytes-=pairs.front().text->wire().size();
+            pairs.pop_front();
         }
+    }
+    Dialogue history(Time now) const {
+        Dialogue out;
+        if (!current(now) || restricted()) return out;
+        out.reserve(pairs.size());
+        for (const auto& pair : pairs) if (eligible(pair)) out.push_back(pair.text);
         return out;
     }
 
     // The caller keeps the original protocol records. Validate them as a
     // whole before *every* send. Never salvage an orphan call or rewrite an ID.
-    bool allowMessages(const Json& list,Time now) {
+    bool allowMessages(const Json& list,Time now,const Dialogue& prior={}) {
         if (!current(now) || !list.is_array() || list.size()<2 ||
             !list[0].contains("role") || list[0]["role"]!="system") return false;
-        auto approved=history(now);
+        // The only allowed reduction is a suffix of complete approved pairs.
+        // Compare identity, including for identical questions in different turns.
+        if (!prior.empty() && restricted()) return false;
+        auto cursor=prior.size();
+        for (auto p=pairs.rbegin();cursor && p!=pairs.rend();++p)
+            if (eligible(*p) && prior[--cursor]!=p->text) return false;
+        if (cursor) return false;
         std::size_t i=1;
-        if (!approved.empty() && list.size()>=2+approved.size() &&
-            std::equal(approved.begin(),approved.end(),list.begin()+1)) i+=approved.size();
         if (list[i]!=Json{{"role","user"},{"content",submitted}}) return false;
         // Even if the user repeats a question verbatim, a new turn can never
         // start with a previous turn's tool arguments, results or review.
@@ -672,7 +710,7 @@ public:
         if(!current(now)||!shared()||sentRevision!=tasks.at(taskId).revision||sentSource!=sourceEpoch)
             return result;
         const auto& task=tasks.at(taskId);
-        for(auto it=task.events.rbegin();it!=task.events.rend()&&result.size()<4;++it)
+        for(auto it=task.events.rbegin();it!=task.events.rend()&&result.size()<8;++it)
             result.push_back({{"status",it->status},{"applies",it->applies},{"commits",it->commits},
                               {"task_revision",task.revision}});
         return result;

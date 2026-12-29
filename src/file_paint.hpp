@@ -7,8 +7,8 @@ void UI::paintFile(){
     const bool preview=v.stage==Stage::Image||v.stage==Stage::Text;
     const bool installing=v.stage==Stage::Install,confirm=v.stage==Stage::Confirm,done=v.stage==Stage::Installed;
     const auto area=model.runtime.discover().area;
-    int h=preview?78:58;
-    auto b=physical({(area.w-88)/2,(area.h-h)/2,88,h});
+    int h=preview?78:60;
+    auto b=physical(work::frame({(area.w-90)/2,(area.h-h)/2,90,h},work::usable(area)));
     auto X=[&](double x){return b.x+px(x);};
     auto Y=[&](double y){return b.y+px(y);};
     auto r=[&](double x,double y,double w,double ht){return Rect{X(x),Y(y),X(x+w)-X(x),Y(y+ht)-Y(y)};};

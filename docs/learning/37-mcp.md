@@ -19,7 +19,7 @@
 | `system.canvas` | `canvas_apply` | 创建原生窗口，更新已选择窗口中的文字、样式、图形与交互 | 检查后可用。核对三个版本、根归属、布局和试绘。原子提交后复核显示帧 |
 | `system.canvas` | `canvas_dismiss` | 选择一个或多个可关闭的普通窗口 | 只接受最新窗口引用。关闭视图保留已存对象。现行 [Orbit 关闭操作](40-board-motion.md)单独提交并直接结束会话 |
 | `system.canvas` | `canvas_layout` | 选用预制件或声明应用内部场景 | 仅有可用布局提供方时开放。外框、应用数据、导航和权限保持独立 |
-| `system.runtime` | `system_time`、`system_status`、`aios_retrieve` | 读 JST、单次获准的存储状态、检索当前能力说明和获准记录 | 存储状态经 Core。检索按当前权限重新排名，每题至多两次 |
+| `system.runtime` | `system_time`、`system_status`、`aios_retrieve` | 读 JST、单次获准的存储状态、检索当前能力说明和获准记录 | 存储状态经 Core。检索按当前权限重新排名，每题至多四次，每次最多十条、合计 8 KiB |
 | `app.orbit` | `orbit_status`、`orbit_controls` | 查布局、视口、控件是否显示和可用绑定 | 只读。A/WA 公开端口，B/WB 提供预绑定组件 |
 | `app.orbit` | `orbit_open` | 为用户请求的地址或具名主页申请导航 | 限定本轮目标，进入独立的 JSON 计划，Core 另行授权。查询与控件布局不能触发它 |
 
@@ -82,7 +82,7 @@ A/WA 还能自行组合节点并绑定到公开端口，B/WB 只能借预绑定�
 2. [discoverTools](../../src/conversation_mcp.cpp) 把内建提供方挂到[统一目录](../../src/capability_registry.hpp)。[MCP Host](../../src/mcp.hpp) 为每个提供方创建 Client，执行 `initialize`、`notifications/initialized` 与 `tools/list`。按工具名建立唯一归属，重名整组拒绝。
 3. 模型端的 `tools[].function` 保留 `name`、`description`，把 `inputSchema` 映射为 `parameters`。DeepSeek 通过 HTTPS 返回 `tool_calls`。本地校验整批后，通过 `tools/call` 进入原生处理函数，取 `structuredContent`，按原调用 ID 追加 `role=tool`。同一题可以多次读不同服务。旧的强制分类入口仅在显式指定 `aios.canvas_policy=staged` 时使用。
 4. [会话调度](../../src/conversation.cpp) 在写入前复查实时状态。同种并行创建、互不冲突的补丁或批量关闭可合并为单次事务，每个工具 ID 都有回执。含未知工具、混合读写或多种写入的批次在派发前拒绝。成功写入后只做显示验证和收尾，不能重放。独立网页计划单独结束。
-5. 对未提交且允许修复的错误，模型收到诊断、剩余次数和受限工具，最多改稿三次。传输中断、授权失效和版本变化不提供新的写权限。单个传输完整但参数 JSON 损坏的 `canvas_inspect` 可以单独补发一次。损坏的内容不会作为工具结果加入历史。正常检查后恢复发现。单题期限 120 秒，三次调用和结果完全相同会停止。
+5. 对未提交且允许修复的错误，模型收到诊断、剩余次数和受限工具，最多改稿三次。传输中断、授权失效和版本变化不提供新的写权限。单个传输完整但参数 JSON 损坏的 `canvas_inspect` 可以单独补发一次。损坏的内容不会作为工具结果加入历史。正常检查后恢复发现。单题期限 600 秒，三次调用和结果完全相同会停止。
 
 协议固定采用 [MCP 2025-11-25 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) 和[工具接口](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)的同步子集。产品通过进程内传输交换实际序列化的 JSON-RPC 2.0 消息。独立 stdio 对端只用于协议测试。工具调用不会启动宿主程序，也没有新增监听端口。当前只支持一个活动的原生应用布局提供方，尚未提供外部 MCP 安装、远程接入、资源订阅和跨服务写入事务。
 

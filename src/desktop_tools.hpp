@@ -94,7 +94,7 @@ inline Json tools(bool linuxAvailable){
     out.push_back(CapabilityRegistry::descriptor("dock_card",
         "Show, redesign, hide or reset the actual app launcher on the Canvas. Use show to edit. "
         "Show view apps (default) or windows (live overview). Optional position is the absolute x,y "
-        "top left in VU, snapped to grid. Fit the 86x53 card above the bottom 10 VU of board.area_vu. "
+        "top left in VU, snapped to grid. Fit the 87x54 card above the bottom 12 VU of board.area_vu. "
         "Apps only: choose grid or compact to replace layout, or draw a custom first page using slots in a local "
         "80 x 36 VU area. Integer rectangles must not overlap. Tile min 12x13, row min 19x7. "
         "Unplaced entries remain on subsequent pages. Accent alone retains geometry. "

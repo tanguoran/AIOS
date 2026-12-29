@@ -10,6 +10,9 @@ if ! test -s export/web.img || [[ project/orbit/disk.sh -nt export/web.img || pr
     bash project/orbit/disk.sh
 fi
 python3 project/tools/sqlite_source.py sqlite
+# Reuse the pinned binaries, voice allowlist and license notices from the
+# Windows cross builds. Keep the audio software out of the browser volume.
+python3 -B project/tools/cross/voice.py --arch aarch64 --overlay export/voice
 make -j6 -f project/orbit/Build.mk
 g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -DAIOS_ORBIT_TEST -Iproject/src -Iproject/orbit \
     project/orbit/{surface,test-surface}.cpp -o test-surface
@@ -32,9 +35,10 @@ trap 'rm -rf "$root"' EXIT
     find usr etc -print0 | LC_ALL=C sort -z | cpio --quiet --null -o -H newc --reproducible --owner=0:0 >overlay.cpio.tmp
     cat ../../export/rootfs.cpio.gz >../export/rootfs.cpio.gz
     gzip -nc -3 overlay.cpio.tmp >>../export/rootfs.cpio.gz
+    cat ../export/voice.cpio.gz >>../export/rootfs.cpio.gz
     cpio --quiet -it <overlay.cpio.tmp >../export/overlay.list
 )
 cd export
-cat ../../export/rootfs.list overlay.list | LC_ALL=C sort -u >rootfs.list
+cat ../../export/rootfs.list overlay.list voice.list | LC_ALL=C sort -u >rootfs.list
 sha256sum Image rootfs.cpio.gz web.img linux.config packages.lock rootfs.list >SHA256SUMS
 cat SHA256SUMS

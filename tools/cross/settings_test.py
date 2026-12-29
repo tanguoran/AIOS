@@ -7,7 +7,7 @@ from html_cards_test import make, write
 import web_cards_test as wc
 
 READ, SHOW = "system_settings_read", "system_settings_show"
-ALL = ["dark_mode", "show_grid", "reduce_motion", "wifi", "network"]
+ALL = ["dark_mode", "show_grid", "reduce_motion", "wifi", "network", "web_search", "read_aloud"]
 
 
 def exercise(ask, run, monitor, serial):
@@ -34,7 +34,7 @@ def exercise(ask, run, monitor, serial):
                 return READ, {}
             r, = replies
             require(r["status"]=="ok" and r["values"]==dict(dark_mode=dark, show_grid=grid,
-                    reduce_motion=reduced, wifi=False, network=True), "Unexpected guest settings or leaked hardware identity")
+                    reduce_motion=reduced, wifi=False, network=True, web_search=True, read_aloud=True), "Unexpected guest settings or leaked hardware identity")
         ask("Read local settings", check)
 
     def display(question, args, expected, full=False):
@@ -70,7 +70,7 @@ def exercise(ask, run, monitor, serial):
                          card("Fixed", "color:#ffffff;background:#db652f}"))
         require(replies[0]["verified"], "Test views not displayed")
         for card in cards.values():
-            require(card["bounds"][2:]==[34,14] and card["viewportVU"]==dict(w=34,h=14), "Unexpected inset")
+            require(card["bounds"][2:]==[36,15] and card["viewportVU"]==dict(w=36,h=15), "Unexpected inset")
     pair = ask("Show two test views", create)
     fixed, themed = (pair[name]["bounds"] for name in ("Fixed", "Follow"))
     def sample(guest, dark):
@@ -81,7 +81,7 @@ def exercise(ask, run, monitor, serial):
                     center(fixed)=="db652f" and center(themed)==("202d40" if dark else "ffffff"))
         pixels(guest, check, "dark" if dark else "light")
     sample(monitor, False)
-    x, y, w, h = (v*8 for v in fixed)
+    x, y, w, h = wc.Grid.of(monitor).rect(*fixed)
     image = wc.frame(monitor)
     for u in (x, x+w-1):
         for v in (y, y+h-1):
@@ -116,21 +116,20 @@ def exercise(ask, run, monitor, serial):
     sample(monitor, True)
     look(True)
     wc.capture(monitor,"settings-one")
-    require(display("Move the settings", dict(action="move",at=[2,15]), ["dark_mode"])[:2]==[2,15],
+    require(display("Move the settings", dict(action="move",at=[2,15]), ["dark_mode"])[:2]==[3,15],
             "Model could not move the settings")
     drag(monitor, 64, 146, 48, 48)
     time.sleep(.45)
     def moved(cards, board, names, replies):
         row, = [w for w in board["windows"] if w["role"]=="system_settings"]
-        require(row["bounds"][:2]==[8,21], "Settings did not snap on top of Orbit")
+        require(row["bounds"][:2]==[9,21], "Settings did not snap on top of Orbit")
     ask("Where is the setting", moved)
     run("ai orbit status", "actions=0", "document=0")
     x, y, w, _ = display("Open wifi", dict(items=["wifi"]), ["wifi","network"])
     # The guest must reflect carrier changes without needing another model
     # round-trip. Only the disposable VM's NAT device is disconnected.
     def detail(rgb, row):
-        end = (x+w)*8-32
-        top = (y+7*row)*8+20
+        end, top = wc.Grid.of(monitor).point(x+w-4, y+7*row+2.5)
         return b"".join(rgb[(j*monitor.width+end-144)*3:(j*monitor.width+end)*3]
                         for j in range(top, top+32))
     up_ink = bytes.fromhex("59d5ae")
@@ -152,7 +151,7 @@ def exercise(ask, run, monitor, serial):
     display("Close settings", dict(action="close"), [])
     order = ["reduce_motion", "show_grid"]
     x, y, w, h = display("Show the animation and grid switches", dict(items=order), order)
-    require(h == 16, "Two-item settings height")
+    require(h == 18, "Two-item settings height")
     for row in range(len(order)):
         monitor.click((x+w)*8-55, (y+7*row)*8+36)
         monitor.move(16,16)

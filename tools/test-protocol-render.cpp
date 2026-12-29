@@ -36,13 +36,17 @@ static void checkComponents(int k){
     assert(ui.model.runtime.apply(req).status=="committed");
     ui.model.view=ui.model.runtime.inspect();
     ui.draw();
-    auto pixel=[&](int x,int y){return ui.pixels[((y+17)*ui.W+x+10)*k];};
+    const auto outer=ui.model.view.root.children.front().bounds;
+    assert(outer.x==9&&outer.y==15&&outer.w==45&&outer.h==60);
+    const auto face=ui.physical(ui.model.view.root.children.front().children.front().bounds);
+    assert(face.w==40*k&&face.h==28*k);
+    auto pixel=[&](int x,int y){return ui.pixels[(y*k+face.y)*ui.W+x*k+face.x];};
     assert(!ui.liveSeconds&&pixel(13,9)==0xe04455&&pixel(9,13)==0xffffff);
     assert(pixel(0,9)==0x118073&&pixel(-1,9)==0xffffff);
     assert(pixel(23,8)==0xffffff&&pixel(26,8)==0x315eee);
     bool glyph=false;
     for(int y=13*k;y<19*k;++y)for(int x=27*k;x<33*k;++x)
-        if(ui.pixels[(y+17*k)*ui.W+x+10*k]!=0xffffff)glyph=true;
+        if(ui.pixels[(y+face.y)*ui.W+x+face.x]!=0xffffff)glyph=true;
     assert(glyph);
     const auto sw=ui.hit(15*k,50*k),drag=ui.hit(30*k,61*k),btn=ui.hit(40*k,50*k);
     assert(sw.target&&drag.target&&btn.target&&sw.owner==drag.owner&&drag.owner==btn.owner);
@@ -55,11 +59,11 @@ static void checkComponents(int k){
     assert(ui.activate(btn.target));
     ui.draw();
     assert(pixel(13,9)==0xe04455);
-    ui.previewSlider(drag.target,30*k);
+    ui.previewSlider(drag.target,face.x+20*k);
     assert(ui.slider.value==90&&ui.model.localValue("angle")==0);
     ui.slider={}; // cancel the pointer capture
     assert(ui.activate(drag.target,1)&&ui.slider.value==15&&ui.model.localValue("angle")==0);
-    ui.previewSlider(drag.target,30*k);
+    ui.previewSlider(drag.target,face.x+20*k);
     assert(ui.activate(drag.target));
     ui.draw();
     assert(ui.model.view.revision==1&&ui.model.localValue("angle")==90);
@@ -105,14 +109,16 @@ static void checkSnap(int width,int height) {
         assert(ui.model.view.revision==rev);
     };
     const int half=int(1.5*ui.unit);
-    expect(clock,half-1,-half,116,15);
-    expect(clock,int(std::ceil(1.5*ui.unit)),-half-1,119,12);
-    expect(clock,0,0,116,15);
-    expect(analysis,-width,-height,2,12);
-    expect(analysis,width,height,56,18);
-    expect(simulation,width,height,122,42);
-    expect(clock,width,height,122,66);
-    expect(clock,int(-8.75*ui.unit),int(2.5*ui.unit),107,18);
+    const int right=ui.model.runtime.discover().area.w;
+    const int x=right-45;
+    expect(clock,half-1,-half,x,15);
+    expect(clock,int(std::ceil(1.5*ui.unit)),-half-1,x+3,12);
+    expect(clock,0,0,x,15);
+    expect(analysis,-width,-height,0,12);
+    expect(analysis,width,height,right-102,15);
+    expect(simulation,width,height,right-36,39);
+    expect(clock,width,height,right-36,63);
+    expect(clock,int(-8.75*ui.unit),int(2.5*ui.unit),x-9,18);
     ui.now="09:41";
     ui.draw();
     auto card=ui.physical(ui.drag.target);
@@ -120,7 +126,7 @@ static void checkSnap(int width,int height) {
     assert(ui.pixels[card.y*width+card.x]==0x315eee);
     const auto preview=ui.pixels;
     ui.drag={};
-    assert(ui.model.move(clock,107,18));
+    assert(ui.model.move(clock,x-9,18));
     ui.draw();
     // Shared-edge rounding must be identical for the preview and final subtree.
     for(int y=card.y+card.h/5;y<card.y+card.h*4/5;++y){
@@ -133,7 +139,7 @@ static void checkSnap(int width,int height) {
         assert(!ui.drag.owner);
     }
     assert(ui.model.move(clock,101,25));
-    assert(ui.model.view.get(clock)->bounds.y==25);
+    assert(ui.model.view.get(clock)->bounds.y==24);
     std::printf("PASS %.2f px/VU grid preview, midpoint, clipping, pin and commit\n",ui.unit);
 }
 
@@ -149,50 +155,52 @@ static void checkOverlay(int w,int h) {
         return ui.hit(r.x,r.y);
     };
     ui.draw();
-    assert(at(81,3).action=="layout"&&at(100,3).action=="context");
-    assert(at(151,3).action=="help"&&at(157,3).action=="power");
+    assert(at(ui.model.runtime.discover().area.w-78,3).action=="layout"&&at(ui.model.runtime.discover().area.w-60,3).action=="context");
+    assert(at(ui.model.runtime.discover().area.w-9,3).action=="help"&&at(ui.model.runtime.discover().area.w-3,3).action=="power");
     assert(at(151,6).action.empty()&&at(12,95).action.empty());
     ui.layoutPending=false;
     ui.model.dismissed=true;
     ui.draw();
-    assert(at(81,3).action=="resume-visuals"&&at(56,92).action.empty());
+    assert(at(ui.model.runtime.discover().area.w-78,3).action=="resume-visuals"&&at(56,92).action.empty());
     // Put real canvas content under the orb, including its transparent corners.
     cp::Node root,graphic;
-    root.type="window";root.box={62,78,36,22};
+    root.type="window";root.box={ui.model.runtime.discover().area.w/2-18,ui.model.runtime.discover().area.h-22,36,22};
     graphic.type="graphic";graphic.box={1,1,34,20};
     cp::Mark fill;fill.type="rect";fill.w=34;fill.h=20;fill.fill="black";
     graphic.marks={fill};root.children={graphic};
     cp::Op op;op.kind="create";op.node=root;
     cp::Request req;req.version="0.2";req.request=ui.model.next++;req.ops={op};
-    const auto p=ui.physical({82,95,1,1});
+    const auto area=ui.model.runtime.discover().area;
+    const int ox=area.w/2,oy=area.h-5;
+    const auto p=ui.physical({ox+2,oy,1,1});
     const int index=p.y*w+p.x;
     const auto light=ui.pixels[index];
     assert(ui.model.runtime.apply(req).status=="committed");
     ui.model.view=ui.model.runtime.inspect();
     ui.draw();
-    const auto orb=at(ws::orbX,ws::orbY);
-    assert(orb.action=="prompt"&&at(77,92).action=="drag"&&at(80,99).action=="drag");
+    const auto orb=at(ox,oy);
+    assert(orb.action=="prompt"&&at(ox-3,oy-3).action=="drag"&&at(ox,oy+4).action=="drag");
     assert(!orb.overlaps({orb.rect.x,orb.rect.y,2,2})&&orb.overlaps(p));
     const auto dark=ui.pixels[index];
     assert((light&255)>(dark&255)+30&&(dark&255)>100);
     ui.typing=true;
     ui.draw();
-    assert(at(65,91).action=="drag"&&at(80,95).action=="edit");
-    assert(at(91,95).action=="close-chat");
+    assert(at(ox-15,oy-4).action=="drag"&&at(ox,oy).action=="edit");
+    assert(at(ox+11,oy).action=="close-chat");
     ui.prompt.reset("hello");
     ui.draw();
-    assert(at(91,95).action=="send");
+    assert(at(ox+11,oy).action=="send");
     ui.typing=false;ui.working=true;
     ui.draw();
-    // The preview avoids the card ending at 98 VU. Its former position
+    // The preview avoids the bottom card. Its former position
     // remains a drag target and the actual preview must own the read hit.
     const auto slot=ui.answerPreview();
-    assert(slot.x==98&&at(80,95).action=="stop"&&at(95,95).action=="drag");
+    assert(slot.x==ui.model.view.root.children[0].bounds.x+36&&at(ox,oy).action=="stop"&&at(ox+15,oy).action=="drag");
     assert(at(slot.x+slot.w/2,slot.y+slot.h/2).action=="read");
     ui.previewDrag(ui.model.view.root.children.front().id,0,-10000);
     assert(ui.drag.owner&&ui.drag.target.y==ws::top);
     ui.previewDrag(ui.drag.owner,0,10000);
-    assert(ui.drag.target.y+ui.drag.target.h==ws::bottom);
+    assert(ui.drag.target.y+ui.drag.target.h==area.h);
     std::printf("PASS %.2f px/VU toolbar, alpha, rounded input, pass-through and full height\n",ui.unit);
 }
 
@@ -283,7 +291,7 @@ static void checkPreferences(int width,int height) {
     ui.openPreferences({s::Wireless},false);
     ui.draw();
     assert(ui.pixels.front()==0x151f30&&ui.prefs.rows.size()==2&&
-           ui.prefs.rows[1]==s::Network&&ui.prefs.box.h==16);
+           ui.prefs.rows[1]==s::Network&&ui.prefs.box.h==18);
     auto countSwitches=[&]{
         return std::count_if(ui.hits.begin(),ui.hits.end(),[](const demo::Hit& h){
             return h.action.rfind("prefs-set-",0)==0;
@@ -292,7 +300,7 @@ static void checkPreferences(int width,int height) {
     assert(countSwitches()==0);
     ui.openPreferences();
     ui.draw();
-    assert(ui.prefs.full&&ui.prefs.rows.size()==s::Count&&countSwitches()==3);
+    assert(ui.prefs.full&&ui.prefs.rows.size()==s::Count&&countSwitches()==5);
     auto rect=ui.physical(ui.prefs.box);
     assert(rect.x>=0&&rect.x+rect.w<=width&&rect.y>=int(std::lround(ui.unit*6))&&rect.y+rect.h<=height);
     const auto withGrid=ui.pixels;
@@ -330,7 +338,7 @@ static void checkCloud(int scale) {
         ui.draw();
     }
     ui.previewDrag(id,4*scale,7*scale);
-    assert(ui.drag.owner==id&&ui.drag.target.x==11&&ui.drag.target.y==21);
+    assert(ui.drag.owner==id&&ui.drag.target.x==12&&ui.drag.target.y==21);
     ui.drag={};
     assert(ui.model.close("explorer"));
     ui.draw();
@@ -345,13 +353,18 @@ static void checkWorkspace(int width,int height) {
     const auto b=ui.model.runtime.discover().area;
     const auto usable=ui.physical(ws::usable(b));
     auto px=[&](int v){return int(std::lround(v*ui.unit));};
-    assert(b.w>=160&&b.h>=100&&std::abs(b.w*ui.unit-width)<=ui.unit/2+.01);
-    assert(std::abs(b.h*ui.unit-height)<=ui.unit/2+.01);
-    assert(usable.x==0&&usable.w==width&&usable.y==px(ws::top)&&usable.h+usable.y==height);
+    assert(b.w>=159&&b.h>=99&&ws::aligned(b)&&std::floor(ui.unit)==ui.unit);
+    assert(b.w*ui.unit<=width&&width-b.w*ui.unit<px(3));
+    assert(b.h*ui.unit<=height&&height-b.h*ui.unit<px(3));
+    const auto whole=ws::pixels(width,height);
+    assert(usable.x==whole.x&&usable.w==whole.w&&usable.y==whole.y+px(ws::top));
+    assert(usable.h+usable.y==whole.y+whole.h);
     ui.draw();
-    assert(ui.hit(width-1,1).action=="power");
-    assert(ui.hit(width-px(9),px(3)).action=="help");
-    assert(ui.hit(width-px(60),px(3)).action=="context");
+    assert(ui.pixels[width-1]==ui.pixels[0]);
+    const int right=whole.x+whole.w,cy=whole.y+px(3);
+    assert(ui.hit(right-1,cy).action=="power");
+    assert(ui.hit(right-px(9),cy).action=="help");
+    assert(ui.hit(right-px(60),cy).action=="context");
     assert(ui.hit(width/2,height-px(5)).action=="prompt");
     assert(ui.model.showClock());
     const auto id=ui.model.view.find("clock")->id;
@@ -364,21 +377,136 @@ static void checkWorkspace(int width,int height) {
     assert(ui.model.move(id,target.x,target.y));
     ui.draw();
     const auto bounds=ui.physical(target);
-    // A card can reach every screen edge. Its four transparent corner
-    // pixels pass through even when the bounding rectangle touches a wall.
-    for(int x:{bounds.x,width-1}){
+    // Last complete cell participates in hits, fractional gutters don't.
+    const int bottom=whole.y+whole.h;
+    for(int x:{bounds.x,right-1}){
         assert(ui.hit(x,bounds.cy()).owner==id);
-        for(int y:{bounds.y,height-1})assert(ui.hit(x,y).owner!=id);
+        for(int y:{bounds.y,bottom-1})assert(ui.hit(x,y).owner!=id);
     }
     assert(ui.hit(bounds.cx(),bounds.y).owner==id);
-    assert(ui.hit(bounds.cx(),height-1).owner==id);
+    assert(ui.hit(bounds.cx(),bottom-1).owner==id);
+    if(bottom<height)assert(ui.hit(bounds.cx(),bottom).owner!=id);
+    if(right<width)assert(ui.hit(right,bounds.cy()).owner!=id);
     ui.panel=demo::Panel::Power;
     ui.draw();
     assert(ui.hit(width/2+px(13),height/2+px(14)).action=="confirm");
     std::printf("PASS %dx%d whole board %dx%d VU and both edges\n",width,height,b.w,b.h);
 }
 
+static void checkAnswers(int w,int h){
+    using Card=demo::AnswerCard;
+    demo::UI ui(w,h);
+    assert(ui.openType("build/native-assets/type.bin"));
+    ui.cloud=ui.enabled=ui.dock.enabled=true;
+    auto& c=ui.transcript;
+    auto paint=[&](){
+        ui.draw();
+        ui.model.presentedRevision=ui.model.view.revision;
+        ui.model.presentedInteraction=ui.model.interactionSerial;
+        ui.model.frameReady=true;
+        ui.recordFrame(true);
+        ui.windows.publish(true);
+        assert(ui.frame().ready);
+    };
+    auto has=[&](const std::string& action){
+        for(const auto& hit:ui.hits)if(hit.action==action&&
+            ui.hit(hit.rect.cx(),hit.rect.cy()).action==action)return true;
+        return false;
+    };
+    for(int n=0;n<1000;++n){
+        c.begin("第 "+std::to_string(n+1)+" 个问题");
+        c.finish("中文 and English.\nA second line.",n%2?"":" · 操作已核实",false);
+    }
+    ui.answer="A second line.";
+    paint();
+    assert(!c.open&&c.autoHide&&has("read"));
+    ui.panel=demo::Panel::Context;paint();
+    assert(has("open-chat")&&has("cancel")&&has("forget-chat"));
+    ui.panel=demo::Panel::None;
+    ui.readAnswers();paint();
+    assert(ui.frame().sheet&&ui.windows.focused()==c.key()&&!has("read"));
+    assert(has("answer/prompt")&&has("answer/close")&&has("answer/resize"));
+    assert(has("answer/bar")&&has("answer/auto")&&c.earlier&&!c.later&&c.cache.size()<10);
+    auto r=ui.physical(c.box);
+    assert(ui.hit(r.x,r.y).window!=c.key()&&ui.hit(r.cx(),r.y+int(3*ui.unit)).action=="answer/move");
+    c.scroll(-3*c.row);paint();
+    assert(c.later&&has("answer/latest")&&c.earlier);
+    c.go(Card::Jump::First);paint();
+    assert(c.top==1&&!c.earlier&&c.later&&has("answer/copy/1"));
+    c.seek=.5;paint();
+    assert(c.top>450&&c.top<550&&c.cache.size()<10);
+    auto id=c.top;
+    c.box=ui.placeCard(c.box,-50000,-50000,true,c.minWidth,c.minHeight);
+    assert(c.box.w==canvas::workspace::up(c.minWidth)&&c.box.h==canvas::workspace::up(c.minHeight));
+    ui.darkChrome=true;paint();
+    assert(c.top==id&&has("answer/resize")&&has("answer/auto")&&has("answer/close")&&has("answer/prompt"));
+    c.box=ui.placeCard(c.box,-50000,-50000,false,c.minWidth,c.minHeight);
+    assert(c.box.x==0&&c.box.y==6);
+    c.box=ui.placeCard(c.box,50000,50000,true,c.minWidth,c.minHeight);
+    const auto area=ui.model.runtime.discover().area;
+    assert(c.box.w==area.w&&c.box.h==area.h-6);
+    c.box={10000,10000,400,400};c.fit(area);
+    assert(c.box.x+c.box.w==area.w&&c.box.y+c.box.h==area.h);
+    c.box={2,9,54,40};c.fit(area);
+    assert(c.box.x==3&&c.box.h==42);
+    c.begin("长回答");
+    std::string answer(256*1024,'a');
+    c.finish(answer,"",false);paint();
+    assert(c.earlier&&c.later&&c.selected("")==answer&&c.cache.size()<=2);
+    c.go(Card::Jump::End);paint();
+    assert(!c.later&&c.earlier&&c.selected("")==answer);
+    c.autoHide=false;ui.blurAnswers();paint();
+    assert(c.open&&!ui.reading&&has("answer/close"));
+    ui.blurAnswers(true);paint();
+    assert(!c.open&&c.cache.empty()&&has("read"));
+    const auto saved=c.box;
+    ui.readAnswers();
+    c.begin("search");
+    const auto idSearch=std::to_string(c.turns.back().id);
+    c.finish("A citation [1].",{},false,{{"https://example.org/path","A real lookup result"}});
+    c.go(Card::Jump::End);paint();
+    assert(has("answer/source/"+idSearch+"/0"));
+    assert(c.selected("")=="A citation [1].");
+    c.begin("waiting");
+    ui.clearConversation();
+    c.finish("late response","",false);paint();
+    assert(!has("read")&&!c.open&&!ui.reading&&c.turns.empty()&&c.cache.empty()&&
+           c.box.x==saved.x&&c.box.w==saved.w&&!c.autoHide&&ui.answer.empty());
+    std::printf("PASS %d x %d answer card, virtual scroll, placement, receipt and revoke\n",w,h);
+}
+static void checkTranscriptBudget(){
+    demo::AnswerCard card;
+    card.show({0,0,160,100});
+    card.begin("oldest");card.finish("old answer","old receipt",false);
+    card.top=card.copyId=card.turns.front().id;
+    card.cache[card.top].reply.push_back("old answer");
+    const std::string reply(256*1024,'a');
+    const auto count=card.budget/reply.size()+1;
+    for(size_t i=0;i<count;++i){
+        card.begin("question "+std::to_string(i));
+        card.finish(reply,"done "+std::to_string(i),false);
+    }
+    assert(!card.turns.empty()&&card.turns.size()<count);
+    assert(card.top==card.turns.front().id&&card.cache.empty());
+    assert(card.selected("fallback")=="fallback");
+    assert(card.turns.back().end()-card.turns.front().start<=card.budget);
+    auto index=count-card.turns.size();
+    for(const auto& turn:card.turns){
+        assert(turn.question=="question "+std::to_string(index)&&turn.reply==reply);
+        assert(turn.notice=="done "+std::to_string(index));
+        ++index;
+    }
+    const auto last=card.turns.back().id;
+    card.clear();
+    card.begin("new session");
+    assert(card.turns.size()==1&&card.turns.front().id>last&&card.turns.front().start==0);
+    std::puts("PASS transcript byte budget, intact turns and obsolete copy targets");
+}
 int main() {
+    checkTranscriptBudget();
+    checkAnswers(800,600);
+    checkAnswers(1366,768);
+    checkAnswers(2560,1440);
     checkOverlay(1280,800);
     checkOverlay(1360,850);
     checkOverlay(2560,1600);

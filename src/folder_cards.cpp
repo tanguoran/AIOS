@@ -30,9 +30,7 @@ int number(const string& cmd,std::string_view prefix,int limit){
 cp::Box fit(cp::Box r,cp::Box area){
     r.w=std::clamp(r.w,minWidth,area.w);
     r.h=std::clamp(r.h,minHeight,area.h-ws::top);
-    r.x=std::clamp(r.x,0,area.w-r.w);
-    r.y=std::clamp(r.y,ws::top,area.h-r.h);
-    return r;
+    return ws::frame(r,ws::usable(area));
 }
 string explain(const string& code){
     if(code=="name_conflict")return "这个位置已有同名项目";
@@ -291,8 +289,8 @@ void Controller::open(const Card* source,const string& dir,int x,int y){
     for(const auto& existing:board.views)if(!existing.minimized)taken.push_back(existing.box);
     auto free=ws::usable(area);
     if(x>=0){
-        v.box={ws::gridX+3*int(std::round((x/ui.unit-ws::gridX)/3)),
-               3*int(std::round(y/ui.unit/3)),normalWidth,normalHeight};
+        v.box={ws::gridX+3*int(std::round(((x-ui.left)/ui.unit-ws::gridX)/3)),
+               3*int(std::round((y-ui.top)/ui.unit/3)),normalWidth,normalHeight};
     }else{
         // Leave the startup address strip and the input ball usable.
         free.y+=9;free.h-=9;
@@ -353,6 +351,10 @@ void Controller::scroll(Card& v,int step){
         if(v.edit!=Edit::Search){v.at.anchor=v.anchor();dirty=true;}
         v.lastClick.clear();
     }
+}
+void Controller::arrangeFrame(Card& v,canvas::wm::Placement p){
+    v.box=p.box;v.normal=p.normal;v.maximized=p.full;
+    v.clamp();refresh(v);modified();
 }
 void Controller::resize(Card& v){
     if(!v.maximized){
@@ -541,6 +543,7 @@ void Controller::action(Card& v,const string& cmd,int mods){
         else if(cmd=="tag-filter")edit(v,Edit::TagFilter);
         else if(cmd=="favorite"&&item)change(v,Work::Favorite,{},!item->favorite);
         else if(cmd=="info"&&item)v.menu=Menu::Details;
+        else if(cmd=="attach"&&item&&!item->folder&&!ui.working)attachment=*item;
         else if(cmd=="locate"&&item)visit(v,item->parent,item->id);
         else if(cmd=="blank")v.at.selected.clear();
         else if(item&&cmd.rfind("untag/",0)==0){

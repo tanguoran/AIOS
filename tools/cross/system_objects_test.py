@@ -108,7 +108,7 @@ def exercise(ask, run, monitor, serial):
                                                field="a",value="Task ")
         require(replies[-1].get("verified") and replies[-1].get("projection_sent"),"Rename failed")
     ask("rename the checklist item to Task",rename)
-    x, y = note[0]*8, note[1]*8
+    x, y = wc.Grid.of(monitor).point(*note[:2])
     monitor.click(x+68, y+72)
     for k in "secretmemo":
         monitor.key(k)

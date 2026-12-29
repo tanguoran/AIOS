@@ -13,6 +13,7 @@ from files_test import Machine, check
 from input_test import Seat
 from orbit_test_vm import frame, guest
 
+SECOND = 78  # first 75 VU + one empty 3 VU column
 FOLDER = bytes.fromhex("61b9ff")
 DOC = bytes.fromhex("657edc")
 PDF = bytes.fromhex("e06758")
@@ -27,7 +28,7 @@ class Board(Desktop):
         super().__init__(m, s)
         self.seat = Seat(m)
         self.logdir = logdir
-        self.area = (round(m.width/self.u), round(m.height/self.u))
+        self.area = (self.lattice.width, self.lattice.height)
 
     def snap(self, name):
         self.m.move(10, 10)
@@ -48,7 +49,7 @@ class Board(Desktop):
 
     def drag(self, x, y, dx, dy):
         for i in range(6):
-            self.m.move(round(self.u*(x+i*dx/5)), round(self.u*(y+i*dy/5)))
+            self.m.move(*self.lattice.point(x+i*dx/5, y+i*dy/5))
             if not i:
                 self.m.button(True)
         self.m.button(False)
@@ -56,7 +57,7 @@ class Board(Desktop):
         time.sleep(.45)
 
     def crop(self, x, y, w, h, rgb=None):
-        return region(rgb or frame(self.m), self.m.width, round(x*self.u), round(y*self.u),
+        return region(rgb or frame(self.m), self.m.width, *self.lattice.point(x, y),
                       round(w*self.u), round(h*self.u))
 
     def icons(self, x, y, width, height, rgb=None):
@@ -152,20 +153,20 @@ def navigate(d):
 def mirrored(d):
     original = d.first()
     d.click(55, 19, .85)
-    d.rows("FPFDF", 80)
-    check(d.first(80) == original, "Second card has the wrong location")
+    d.rows("FPFDF", SECOND)
+    check(d.first(SECOND) == original, "Second card has the wrong location")
     d.click(98, 43)
     d.keys("ctrl+r")
     d.write("lens.md")
     d.keys("esc")
-    until(lambda: d.first() != original and d.first() == d.first(80), "Rename did not reach both cards")
+    until(lambda: d.first() != original and d.first() == d.first(SECOND), "Rename did not reach both cards")
     d.click(14, 31.6)
     d.write("xzz", submit=False, burst=True)
     d.rows("")
     d.keys("ctrl+a", wait=.02)
     d.write("lens", submit=False, burst=True)
     d.rows("F")
-    d.rows("FPFDF", 80)
+    d.rows("FPFDF", SECOND)
     d.keys("ret")
     d.snap("two")
     d.click(103, 43)
@@ -173,10 +174,10 @@ def mirrored(d):
     d.write("brief.md")
     d.keys("esc")
     d.rows("")
-    d.rows("FPFDF", 80)
+    d.rows("FPFDF", SECOND)
     d.click(37, 31.5, .55)
     d.rows("FPFDF")
-    check(d.first() == d.first(80) != original, "Clear did not recover renamed item")
+    check(d.first() == d.first(SECOND) != original, "Clear did not recover renamed item")
     d.keys("ctrl+f")
     d.write("zero", submit=False)
     d.rows("")
@@ -187,22 +188,22 @@ def mirrored(d):
     d.click(129, 48)
     d.write("blue")
     d.click(80+FAVORITE_X, 77.4, .75)
-    for x in (0, 80):
+    for x in (0, SECOND):
         until(lambda: bytes.fromhex("f6a629") in d.crop(x+3, 42, 6, 4), "Favorite failed to synchronize")
     d.keys("ctrl+shift+n")
     d.write("samples")
-    d.rows("FDPFD", 80)
+    d.rows("FDPFD", SECOND)
     d.rows("FDPFD")
     d.keys("ret", wait=.53)
-    d.rows("", 80)
+    d.rows("", SECOND)
     d.keys("ctrl+n")
     d.write("team.txt")
-    d.rows("F", 80)
+    d.rows("F", SECOND)
     d.keys("ctrl+n")
     d.write("team.txt")
     check(bytes.fromhex("c23949") in d.crop(93, 52, 26, 6), "Duplicate name not rejected on card")
     d.keys("esc", "alt+up", wait=.58)
-    d.rows("FDPFD", 80)
+    d.rows("FDPFD", SECOND)
     print("PASS independent live typing, cancel, two renames, favorite, tag, mkdir, text and collision", flush=True)
 
 
@@ -225,21 +226,21 @@ def filtered(d):
     # clearing one condition must not affect either the first card or the rest.
     d.click(96, 31.7)
     d.write("brief")
-    d.rows("F", 80)
-    d.filter(80, 26, 15)  # last day
-    d.rows("F", 80, facets=True)
-    d.filter(80, 37, 21)  # 1..10 MB
-    d.rows("", 80, facets=True)
-    d.filter(80, 26, 21)  # below 1 MB
-    d.rows("F", 80, facets=True)
-    d.filter(80, 8, 30)   # favorite
-    d.rows("F", 80, facets=True)
-    d.filter(80, 24, 30)  # tag
+    d.rows("F", SECOND)
+    d.filter(SECOND, 26, 15)  # last day
+    d.rows("F", SECOND, facets=True)
+    d.filter(SECOND, 37, 21)  # 1..10 MB
+    d.rows("", SECOND, facets=True)
+    d.filter(SECOND, 26, 21)  # below 1 MB
+    d.rows("F", SECOND, facets=True)
+    d.filter(SECOND, 8, 30)   # favorite
+    d.rows("F", SECOND, facets=True)
+    d.filter(SECOND, 24, 30)  # tag
     d.write("wrong")
-    d.rows("", 80, facets=True)
-    d.filter(80, 24, 30)
+    d.rows("", SECOND, facets=True)
+    d.filter(SECOND, 24, 30)
     d.write("blue")
-    d.rows("F", 80, facets=True)
+    d.rows("F", SECOND, facets=True)
     d.click(85, 44, .57)  # name descending
     d.click(151, 31.7, .55)
     check(d.icons(85, 42, 11, 8)[1] > 180, "Grid launch failed")
@@ -278,7 +279,7 @@ def hierarchy(d):
     d.rows("PPP", y=18, facets=True)
     # Minimize and reach this card via the independent window overview.
     d.click(67, 22, .65)
-    check(not d.window(0,18) and d.window(80,15), "Minimize changed a sibling")
+    check(not d.window(0,18) and d.window(SECOND,15), "Minimize changed a sibling")
     d.keys("f7", "right", "ret", wait=.52)
     d.keys("end", "up", "ret", wait=.8)
     d.rows("PPP", y=18, facets=True)
@@ -288,7 +289,7 @@ def hierarchy(d):
 def restored(d, same_scale=True):
     d.serial.wait("DESKTOP folders restored=2")
     d.rows("PPP", y=18, facets=True)
-    check(d.window(80,15) and d.icons(85, 42, 11, 8)[1] > d.u**2, "Filtered grid not restored")
+    check(d.window(SECOND,15) and d.icons(85, 42, 11, 8)[1] > d.u**2, "Filtered grid not restored")
     if same_scale:
         check(d.crop(9,85,10,1).count(bytes.fromhex("f6f9ff")) > 150, "Restored dimensions differ")
     d.snap("restored")
@@ -308,7 +309,7 @@ def unavailable(d):
     d.serial.wait("DESKTOP folders restored=2")
     time.sleep(.7)
     d.rows("", y=18, facets=True)
-    check(d.window(80,15) and not d.icons(85, 42, 11, 8)[1], "Unexpected fallback to a second volume")
+    check(d.window(SECOND,15) and not d.icons(85, 42, 11, 8)[1], "Unexpected fallback to a second volume")
     check(not d.icons(2, 48, 6, 22)[0], "Unusable location silently widened to root")
     d.snap("unavailable")
     return d.ink(16, 63, 43, 6)
@@ -335,13 +336,13 @@ def more_views(d):
     d.rows("DDDD")
     # Drop a directory into empty space. It remains at the original location.
     d.drag(16, 43, 64, -28)
-    d.rows("FFFFF", 80)
+    d.rows("FFFFF", SECOND)
     d.rows("DDDD")
     d.keys("pgdn", wait=.55)
-    d.rows("FFF", 80)
-    first = d.first(80)
+    d.rows("FFF", SECOND)
+    first = d.first(SECOND)
     d.click(67, 19, .6)  # minimize the original card before cold start
-    check(not d.window(0,15) and d.window(80,15), "Sibling minimize failed")
+    check(not d.window(0,15) and d.window(SECOND,15), "Sibling minimize failed")
     print("PASS Chinese and Japanese input, paste, cancel, drag to new view and paging", flush=True)
     return first
 
@@ -454,12 +455,12 @@ def test(arch, orbit=False, linux=False):
             d.click(23, 28.5, .57)  # explicit recovery from missing location
             d.rows("DDDD", y=18)
             d.click(71.4,22,.67)
-            check(d.window(80,15) and not d.window(0,18), "Close did not isolate sibling")
+            check(d.window(SECOND,15) and not d.window(0,18), "Close did not isolate sibling")
             d.click(151.4,19,.67)
-            check(not d.window(80,15), "Second card was not closed")
+            check(not d.window(SECOND,15), "Second card was not closed")
         disks.exercise("folders-empty")
         with boot("closed") as d:
-            check(not d.window(0,18) and not d.window(80,15), "Closed card reappeared")
+            check(not d.window(0,18) and not d.window(SECOND,15), "Closed card reappeared")
             d.keys("f7", "ret", "end", *["up"]*5, "ret", wait=.83)
             # The floating launcher can still occupy the first grid cell
             # while Files is placed. Find the actual title icon and drag the
@@ -477,13 +478,13 @@ def test(arch, orbit=False, linux=False):
             saved = more_views(d)
         with boot("paged") as d:
             d.serial.wait("DESKTOP folders restored=2")
-            d.rows("FFF", 80)
-            check(not d.window(0,15) and d.first(80) == saved,
+            d.rows("FFF", SECOND)
+            check(not d.window(0,15) and d.first(SECOND) == saved,
                   "Lost minimized sibling or page anchor over cold restart")
             d.keys("f7", "right", "ret", wait=.52)
             d.keys("end", "up", "ret", wait=.8)
             d.rows("DDDD")
-            d.rows("FFF", 80)
+            d.rows("FFF", SECOND)
             d.snap("page-restored")
             print("PASS cold restart retained minimized state and second-page anchor", flush=True)
             # Renaming a directory on the left has to update the right card's
@@ -495,14 +496,14 @@ def test(arch, orbit=False, linux=False):
             d.write("media")
             until(lambda: d.ink(88, 17, 22, 4) != old and d.ink(108, 23, 28, 5) != old_path,
                   "A sibling did not follow its directory by ID")
-            d.rows("FFF", 80)
-            check(d.first(80) == saved, "Renaming a directory lost the page anchor")
+            d.rows("FFF", SECOND)
+            check(d.first(SECOND) == saved, "Renaming a directory lost the page anchor")
             renamed = d.ink(88, 17, 22, 4)
         with boot("renamed") as d:
             d.serial.wait("DESKTOP folders restored=2")
             d.rows("DDDD")
-            d.rows("FFF", 80)
-            check(d.first(80) == saved and d.ink(88, 17, 22, 4) == renamed,
+            d.rows("FFF", SECOND)
+            check(d.first(SECOND) == saved and d.ink(88, 17, 22, 4) == renamed,
                   "A restart lost the renamed directory or its page")
             d.snap("synchronized")
             print("PASS linked parent rename, updated breadcrumb and same identity after reboot", flush=True)

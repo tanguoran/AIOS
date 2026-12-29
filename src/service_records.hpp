@@ -1,6 +1,7 @@
 #pragma once
 #include "calculator.hpp"
 #include "service_agenda.hpp"
+#include "service_drawing.hpp"
 
 namespace aios::personal::sql {
 inline bool birthdayValid(const string& date){
@@ -26,6 +27,10 @@ inline string saveContact(sqlite3* db,uid_t uid,const string& key,const string& 
 inline string insertRecord(sqlite3* db,uid_t uid,const string& key,const Field& f,Millis now){
     if(auto s=std::get_if<Schedule>(&f.value))return saveRule(db,uid,key,f.id,*s,now);
     if(auto p=std::get_if<Contact>(&f.value))return saveContact(db,uid,key,f.id,*p);
+    if(std::holds_alternative<Drawing>(f.value)){
+        Statement q(db,"INSERT INTO drawings(owner,oid,field) VALUES(?1,?2,?3)");
+        return q.object(uid,key).put(3,f.id).done()?"":"storage";
+    }
     if(auto p=std::get_if<Stopwatch>(&f.value)){
         Statement q(db,"INSERT INTO watches VALUES(?1,?2,?3,0,CASE WHEN ?4 THEN ?5 END)");
         return q.object(uid,key).put(3,f.id).put(4,p->running).put(5,now).done()?"":"storage";
@@ -71,6 +76,7 @@ inline string watchAction(sqlite3* db,uid_t uid,const string& key,const string& 
 }
 inline string editRecord(sqlite3* db,uid_t uid,const string& key,const string& id,const string& kind,
                          const string& action,const Json& op,Millis now){
+    if(kind=="drawing")return drawingAction(db,uid,key,id,action,op);
     if(kind=="stopwatch")return op.contains("value")?"invalid_value":watchAction(db,uid,key,id,action,now);
     if(!op.contains("value"))return "invalid_value";
     const auto& value=op.at("value");
@@ -109,6 +115,7 @@ inline string editRecord(sqlite3* db,uid_t uid,const string& key,const string& i
 inline bool projectRecords(sqlite3* db,uid_t uid,const string& key,Millis now,bool summary,Json& out){
     // Summary is a separate projection. Never send free text, contact
     // properties, diary bodies or typed expressions to model tools.
+    if(!projectDrawings(db,uid,key,summary,out))return false;
     int rc;
     Statement schedule(db,"SELECT kind,label,start_text,end_text,zone,recurrence,last_day,fold,lead,all_day,enabled,"
                           "done,field FROM schedules WHERE owner=?1 AND oid=?2");

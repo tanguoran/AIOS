@@ -64,7 +64,8 @@ inline Json personalDataSchema(){
             "Local YYYY-MM-DDTHH:MM[:SS] without offset. "
             "Dates including all_day use YYYY-MM-DD (1971..2099). "
             "stopwatch: boolean running. contact: {name?,phone?,email?,organization?,address?,birthday?}. "
-            "journal: {date,body}. document: plain string. Body max 4096 bytes. calculator: expression string or empty."}};
+            "journal: {date,body}. document: plain string. Body max 4096 bytes. calculator: expression string or empty. "
+            "drawing: empty string only. User strokes and undo history stay on device."}};
 }
 
 inline Json personalCapabilities(const Json& targets,bool hasViews){

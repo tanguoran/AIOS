@@ -10,7 +10,7 @@ class Controller {
     UI& ui;
     Board& board;
     Jobs jobs;
-    Entry opening;
+    Entry opening,attachment;
     canvas::DesktopSlot slot{"folders"};
     cp::Id nextId=0;
     Time nextProbe{},saveAfter{};
@@ -45,9 +45,11 @@ public:
     void start();
     void root();
     void revealFile(const string& root,const string& dir,const string& selected);
+    Entry takeAttachment(){return std::exchange(attachment,Entry{});}
     Entry takeOpen(){return std::exchange(opening,Entry{});}
     void filesChanged(){nextProbe={};}
     void presented();
+    void arrangeFrame(Card&,canvas::wm::Placement);
     bool activate(canvas::wm::Key);
     void blur();
     void cancel();

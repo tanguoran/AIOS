@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import time
 
+from grid import Grid, up
 from orbit_test_vm import guest, frame
 from orbit_public_test import orbit
 from smoke import inspect_canvas
@@ -13,16 +14,15 @@ import vm
 
 def check(arch, mode, resolution, scene=False, pictures=False):
     width, height = resolution
-    unit = min(width / 160, height / 100)
-    w, h = int(width / unit + .5), int(height / unit + .5)
+    grid = Grid.screen(width, height)
+    unit, w, h = grid.unit, grid.width, grid.height
     location = Path("build/logs") / f"workspace-{arch}-{mode}-{width}x{height}"
     with guest(arch, mode, expand=True, scene=scene, resolution=resolution, logs=location, host_cursor=True) as (_, m, serial):
         def shot(name):
             if pictures:
                 m.execute("screendump", filename=str(location.resolve() / (name + ".png")), format="png")
 
-        def pos(x, y):
-            return round(x*unit), round(y*unit)
+        pos = grid.point
 
         def click(x, y):
             m.click(*pos(x, y))
@@ -41,13 +41,13 @@ def check(arch, mode, resolution, scene=False, pictures=False):
                     return
             raise RuntimeError(f"Expected {state} {bounds}, got {browser}")
 
-        original = [2, 12, 117, 72]
+        original = [3, 12, 117, 72]
         expect("visible", original)
-        click(110.5, 14.5)
+        click(111.5, 14.5)
         expect("hidden")
         click(43, 3)
         expect("visible", original)
-        click(105.5, 14.5)
+        click(106.5, 14.5)
         expect("visible", [0, 6, w, h-6])
         time.sleep(.6)
         m.move(width-2, height-2)
@@ -60,9 +60,13 @@ def check(arch, mode, resolution, scene=False, pictures=False):
         shot("max")
         if any(pixel(x, 1) != 'fafcff' for x in (0, width-1)):
             raise RuntimeError("System bar is not full width")
-        if any(pixel(x, y) not in ('9dbaf9','b4c6dc') for x, y in
-               ((0, height//2), (width-1, height//2), (width//2, height-1))):
-            raise RuntimeError("Maximized app did not reach three screen edges")
+        left, top, span, high = grid.rect(*grid.usable())
+        for x, y, dx, dy in [(left, height//2, -1, 0), (left+span-1, height//2, 1, 0),
+                             (width//2, top+high-1, 0, 1)]:
+            edge = ('9dbaf9', 'b4c6dc')
+            if pixel(x, y) not in edge or (0 <= x+dx < width and 0 <= y+dy < height and
+                                           pixel(x+dx, y+dy) in edge):
+                raise RuntimeError(f"Maximized app at {(x, y)} disagrees with {grid}")
         if not scene and mode in ("A","B"):
             # A full application still leaves the system strip operable.
             # Probe the actual modal pixels before clicking a control. The
@@ -128,14 +132,16 @@ def check(arch, mode, resolution, scene=False, pictures=False):
             if b"Orbit submit" in serial.path.read_bytes()[start:]:
                 raise RuntimeError("A system panel click reached the browser")
             print("PASS",arch,mode,resolution,"calendar, month, day, library and settings over maximized Orbit",flush=True)
-        m.click(width-round(13.5*unit), round(8.5*unit))
+        click(w-13.5, 8.5)
         expect("visible", original)
         drag(36, 14, -6, -9)
         original = [0, 6, 117, 72]
         expect("visible", original)
         # A real card in space beyond the old viewport, including the right edge.
-        x = w-16
-        node = dict(type="text", x=x, y=12, w=16, h=9, text="Sample")
+        # Deliberately request a partial last cell. The right edge stays
+        # at the work area end after the frame expands to whole cells.
+        x = w-up(16)
+        node = dict(type="text", x=w-16, y=12, w=16, h=9, text="Sample")
         wire = json.dumps(dict(base_rev=0, viewport_rev=1, catalog_rev=1,
                                ops=[dict(kind="create", node=node)]), separators=(",", ":")).encode()
         serial.command(f"ai canvas begin {len(wire)}", "CP ready")
@@ -143,7 +149,7 @@ def check(arch, mode, resolution, scene=False, pictures=False):
             serial.command("ai canvas chunk "+wire[i:i+96].hex(), "CP chunk")
         serial.command("ai canvas apply", '"status":"committed"')
         created=inspect_canvas(serial.command,settle=5)
-        if len(created["ai_nodes"])!=1 or created["ai_nodes"][0]["bounds"]!=dict(x=x,y=12,w=16,h=9):
+        if len(created["ai_nodes"])!=1 or created["ai_nodes"][0]["bounds"]!=dict(x=x,y=12,w=18,h=9):
             raise RuntimeError("Missing right-edge card before drag")
         drag(x+4, 16, 0, 12)
         m.move(*pos(w-5, 28))
@@ -169,21 +175,21 @@ def check(arch, mode, resolution, scene=False, pictures=False):
             if time.monotonic()>=end:
                 raise RuntimeError("Dragged view did not close")
             time.sleep(.075)
-        bw = max(math.ceil(300/unit), min(42, math.ceil(480/unit)))
-        bh = max(math.ceil(44/unit), min(6, math.ceil(72/unit)))
+        bw = up(max(math.ceil(300/unit), min(42, math.ceil(480/unit))))
+        bh = up(max(math.ceil(44/unit), min(6, math.ceil(72/unit))))
 
         def close_window(x):
             start = serial.offset()
-            m.click(x, round(8.5*unit))
+            click(x, 8.5)
             serial.wait("remaining=0 rss_kib=0 fds=0", start, timeout=45)
             expect("collapsed", [0, 6, bw, bh])
             records = serial.path.read_bytes()[start:]
             if records.count(b"Orbit closed") != 1 or b"Orbit WPE started" in records or b"Orbit submit" in records:
                 raise RuntimeError("Expected one direct close without a restart or navigation")
 
-        close_window(round(113.5*unit))
+        close_window(113.5)
         drag(1, 6+bh/2, 11, 9)
-        expect("collapsed", [11, 15, bw, bh])
+        expect("collapsed", [12, 15, bw, bh])
         shot("launcher")
         start = serial.offset()
         click(23, 15+bh/2)
@@ -195,7 +201,7 @@ def check(arch, mode, resolution, scene=False, pictures=False):
                 m.key({".":"dot", "/":"slash"}.get(ch, ch))
         if b"Orbit WPE started" in serial.path.read_bytes()[start:]:
             raise RuntimeError("Typing alone restarted WebKit")
-        m.click(round((11+bw)*unit)-24, round((15+bh/2)*unit))
+        click(12+bw-24/unit, 15+bh/2)
         serial.wait("Orbit WPE started", start)
         serial.wait("Orbit submit id=1 op=navigate", start)
         serial.wait("result=ok document=1", start)
@@ -217,7 +223,7 @@ def check(arch, mode, resolution, scene=False, pictures=False):
         shot("page")
         if serial.path.read_bytes()[start:].count(b"Orbit submit") != 1:
             raise RuntimeError("Resize replayed the original navigation")
-        close_window(width-round(3.5*unit))
+        close_window(w-3.5)
         if not online and mode in ("A", "B"):
             # Reopen with a previously bound maximized layout. Only the
             # Core serial advances. The WebKit action and document reset.

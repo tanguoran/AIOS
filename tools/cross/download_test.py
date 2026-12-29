@@ -89,12 +89,15 @@ class Browser(Board):
     def toggle(self, enabled):
         # White knob on the right for "ask each time", left for direct.
         def knob():
-            return self.crop(114 if enabled else 110.7, 27, 1.5, 2).count(b"\xff\xff\xff")>100
+            x, y = (self.area[0]-84)//2, (self.area[1]-74)//2
+            return self.crop(x+(75.65 if enabled else 72.45), y+14, 1.5, 2).count(b"\xff\xff\xff")>100
         until(knob, "Wrong position of the ask-each-time switch", 6)
 
     def saved_dot(self, visible):
         def matches():
-            green=self.crop(100.7,12.3,2,1.7).count(bytes.fromhex("128375"))
+            # The grid-aligned 117 VU browser starts at (3,12), with
+            # the downloads indicator just right of the control center.
+            green=self.crop(102,12.65,2,1.7).count(bytes.fromhex("128375"))
             return green>8 if visible else green==0
         until(matches,"Saved marker was missing or reappeared without a new save",6)
 
@@ -149,7 +152,7 @@ def smoke(arch,mode,image):
             d.event("3 result=saved",d.link(1))
             off=d.link(0,1)
             d.event("4 receiving",off)
-            d.click(115.5,14.5)
+            d.click(116.5,14.5)
             d.serial.wait("Orbit closed",off)
             d.event("4 result=failed",off)
             check(b"4 result=saved" not in d.log()[off:],"A truncated download was committed")
@@ -172,7 +175,7 @@ def use_browser(d):
     d.event("3 result=saved",d.link(2))
     d.event("4 result=saved",d.link(1))
     d.saved_dot(True)
-    d.click(100.5,14.5)  # System frame, outside the WebView
+    d.click(101.5,14.5)  # System frame, outside the WebView
     d.toggle(False)
     d.snap("history")
     d.keys("esc")
@@ -222,7 +225,7 @@ def use_browser(d):
     d.event("10 result=saved",off)
     d.keys("ctrl+j","pgdn")
     d.click(110,49.4,.7)  # item #5 on the second page
-    d.rows("FD",44)
+    d.rows("FD",42)
     d.snap("location")
     off=d.link(0,2)
     d.event("11 picker",off)
@@ -238,8 +241,10 @@ def use_browser(d):
     # A slow response should keep running with no visible browser. The already
     # open folder must refresh without another click, and restoring the window
     # must neither replay the GET nor lose the completion indicator.
+    # This second folder cascades one grid cell from (42,15) to
+    # (45,18). Check the digit as well as the adjacent count label.
     def count_label():
-        return d.ink(49,79,3.1,3.2)
+        return d.ink(45+2.5,18+61,3.5,3.25)
     before=count_label()
     check(sum(before)>10,"Missing folder count before the background download")
     off=d.link(0,1)

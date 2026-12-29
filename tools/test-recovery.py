@@ -70,8 +70,8 @@ class RecoveryHandler(checks.ContextHandler):
             return
         self.headers_for(200, "text/event-stream")
         if action in ("read", "replay", "mixed", "large"):
-            # Padding makes a valid 32 KiB JSON object without drawing anything.
-            args = "{" + " " * 32766 + "}" if action == "large" else "{}"
+            # Padding makes a valid 64 KiB JSON object without drawing anything.
+            args = "{" + " " * 65534 + "}" if action == "large" else "{}"
             calls = []
             if action == "mixed":
                 # A valid prefix must not run before a replay in the same batch.
@@ -156,7 +156,7 @@ def exercise(serial, fixture):
             fixture.decisions != [(prompt, "inspect") for prompt in CASES] or
             len(fixture.snapshots) != len(expected) + len(CASES)):
         raise RuntimeError(f"Unexpected HTTPS trace {fixture.events!r}, errors {fixture.errors!r}")
-    print(f"PASS {len(CASES)} decisions, {len(expected)} execution requests, once-only recovery and 32 KiB read-only call")
+    print(f"PASS {len(CASES)} decisions, {len(expected)} execution requests, once-only recovery and 64 KiB read-only call")
 
 
 def main():

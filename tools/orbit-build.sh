@@ -9,7 +9,9 @@ fi
 orbit_builder() { limactl shell --workdir / aios-build -- bash -ec "$1"; }
 mkdir -p build/logs out/orbit
 COPYFILE_DISABLE=1 tar --no-xattrs --exclude='._*' --exclude=.DS_Store -cf - \
-    src/{*.cpp,*.hpp,*.h} tools/sqlite_source.py orbit/{*.cpp,*.hpp,*.sh,*.py,Build.mk,packages.lock} |
+    src/{*.cpp,*.hpp,*.h} tools/sqlite_source.py \
+    tools/cross/{voice.py,mandarin.py,voice_mandarin.cpp,voice-arm64.lock,compile_guest.py,orbit_web.py,orbit_deps.py,orbit_root.py,image.py} \
+    orbit/{*.cpp,*.hpp,*.sh,*.py,Build.mk,packages.lock} |
     orbit_builder 'cd ~/aios; mkdir -p orbit-build/project; cd orbit-build
         exec 8>.build.lock; flock -n 8
         tar xf - -C project

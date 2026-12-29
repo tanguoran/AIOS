@@ -2,6 +2,7 @@
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import socket
+import os
 import subprocess
 import tempfile
 import time
@@ -56,7 +57,8 @@ class Serial:
 def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
           logs=None, resolution=vm.DEFAULT_RESOLUTION, accelerate=False, resources=None,
           host_cursor=False, staged=False, scratch=None, expand=False, linux_image=None,
-          linux_online=False, files=None, apps_online=False, terminal_fixture=None):
+          linux_online=False, files=None, apps_online=False, terminal_fixture=None,
+          synthetic_audio=False):
     # None runs the actual base image, without a WPE volume or app process.
     root = vm.verify(arch, orbit=mode is not None)
     tag = f"orbit-{arch}-{mode}" + ("-scene" if scene else "") if mode else f"base-{arch}"
@@ -130,7 +132,12 @@ def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
         # to a production WA guest without a key port or test-site overlay.
         volumes = nullcontext()
         if files is not None:
-            if files == "mock-apps":
+            if files == "mock-media":
+                if (mode not in (None, "WA") or initrd is None or args.count("-netdev")!=1 or "-chardev" in args
+                        or args[args.index("-netdev")+1] != "user,id=nat,ipv6=off"
+                        or linux_online or apps_online or linux_image or terminal_fixture or expand):
+                    raise ValueError("Media tests require a temporary single-network base or WA fixture")
+            elif files == "mock-apps":
                 if terminal_fixture is None or args.count("-netdev") != 1:
                     raise ValueError("Expected a mock-only WA guest and offline Linux fixture")
             elif files == "public-apps":
@@ -157,8 +164,25 @@ def guest(arch, mode, *, initrd=None, audio_file=None, scene=False,
             elif files != "absent":
                 file_disk.verify(disk, arch, profile)
                 volumes = file_disk.attached(args, disk, arch, profile)
+        env = None
+        if synthetic_audio:
+            # Exercise the real virtio/ALSA path. SDL's disk driver never
+            # falls through to a physical microphone or host speakers.
+            if (mode not in (None, "WA") or initrd is None or audio_file or scratch is None
+                    or "-chardev" in args or args.count("-netdev") != 1 or linux_online or apps_online):
+                raise ValueError("Expected a private base or WA audio test")
+            audio = args.index("-audiodev")+1
+            if args[audio] != "none,id=sound":
+                raise ValueError("Unexpected test sound backend")
+            source = (Path(scratch.name)/"mic.raw").resolve()
+            output = (Path(scratch.name)/"speaker.raw").resolve()
+            env = dict(os.environ, SDL_AUDIODRIVER="disk", SDL_AUDIO_DRIVER="disk",
+                       SDL_DISKAUDIOFILEIN=str(source), SDL_DISKAUDIOFILE=str(output),
+                       SDL_AUDIO_DISK_INPUT_FILE=str(source), SDL_AUDIO_DISK_OUTPUT_FILE=str(output))
+            args[audio] = ("sdl,id=sound,in.voices=1,in.frequency=48000,in.format=s16,in.channels=2,"
+                           "out.frequency=48000,out.format=s16,out.channels=2")
         with volumes, path.open("wb") as log, subprocess.Popen(
-                args, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, bufsize=0) as process:
+                args, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, bufsize=0, env=env) as process:
             # The existing Canvas QMP/serial helpers share per-run output paths.
             old = canvas.LOGS, canvas.SERIAL
             canvas.LOGS, canvas.SERIAL = directory, path

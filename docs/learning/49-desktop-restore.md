@@ -11,6 +11,7 @@
 | 最大化的可调整卡片 | 铺满新分辨率下的工作区，保留恢复普通尺寸时使用的矩形 |
 | 已关闭的内容卡片 | 不自动打开。有持久对象的卡片仍可从资料库打开，F3 可重开最近收起的业务视图 |
 | 设置、资料库、到期列表、问答和确认弹窗 | 下次按需打开。设置值照常保存，F6 打开设置 |
+| [回答卡](../context-engine.md#在白板回看对话) | 只恢复窗口位置、大小和自动隐藏选择，缩小屏幕后限制在顶栏下方。开机不弹出，不恢复任何消息 |
 | Orbit 网页、历史、浏览器布局和未提交输入 | 丢弃临时会话。地址框固定从 (0, 6) VU 开始，不自动访问上次网页 |
 
 W、WA、WB 和基础版分别使用自己的对象盘。升级时已有的业务视图按原有的打开标记恢复。早期版本只在内存中保留的卡片无法从磁盘找回。当前运行的旧版本需要先正常关机，进入新镜像后产生的内容才开始按新规则保存。固定十卡演示和外置控件实验各自保留原有启动方式。
@@ -28,7 +29,7 @@ W、WA、WB 和基础版分别使用自己的对象盘。升级时已有的业�
 ## 数据所有权和调用链
 
 1. L6 在[画面成功提交](../../src/protocol_main.cpp)后保存变化。过渡帧、拖动预览和未提交的试绘不入库。每秒走时不会把显示时间写回场景。
-2. [DesktopSlot](../../src/desktop_client.hpp) 经过 [CoreClient](../../src/canvas_core.hpp) 调用仅允许受信运行时使用的 [`system.desktop`](../capabilities.md#systemdesktop-的所有子操作)。[PersonalStore](../../src/personal_store.cpp) 在 `/data/objects/personal.sqlite3` 中按 UID 和分区存放记录。原生场景和 WebView 每片最多 40 KiB，各分区最多 4 MiB。分片先暂存在内存，末片通过[版本和结构检查](../../src/desktop_format.hpp)后在 SQLite 内一次替换该分区。文件夹分区一次传输最多 32 KiB，[位置和已确认的查询](../../src/folder_format.hpp)同一事务保存。程序坞偏好另限 512 字节。未完成的写入不影响上一版。读取失败或版本过新时禁写对应分区。
+2. [DesktopSlot](../../src/desktop_client.hpp) 经过 [CoreClient](../../src/canvas_core.hpp) 调用仅允许受信运行时使用的 [`system.desktop`](../capabilities.md#systemdesktop-的所有子操作)。[PersonalStore](../../src/personal_store.cpp) 在 `/data/objects/personal.sqlite3` 中按 UID 和分区存放记录。原生场景和 WebView 每片最多 40 KiB，各分区最多 4 MiB。分片先暂存在内存，末片通过[版本和结构检查](../../src/desktop_format.hpp)后在 SQLite 内一次替换该分区。文件夹分区一次传输最多 32 KiB，[位置和已确认的查询](../../src/folder_format.hpp)同一事务保存。程序坞和回答卡的偏好各限 512 字节。回答卡只接受矩形和开关，按用户写入独立的 `answer_preferences` 表。未完成的写入不影响上一版。读取失败或版本过新时禁写对应分区。
 3. [原生场景](../../src/desktop_canvas.hpp)保存的是展开后的图元、布局和受限本地绑定。[Runtime](../../src/protocol.cpp) 在空场景内重新分配身份，检查节点、数据源、事件和布局。每个根单独验证，控制状态以新名称隔离。不会导入运行期授权、模型消息、任意业务调用或旧命中区。
 4. [WebView 清单](../../orbit/card_services.cpp)保存纯展示声明。业务卡片仅记录本机对象键和展示信息，业务视图的开关、几何与数据以 `system.objects` 为准。已关闭或已删除对象不会被旧清单重新创建。[CardsHost](../../orbit/card_manager.cpp) 通过原有受检事务分批重建，每批至多四张。重新核对声明、绑定、投影和可见帧。卡片加载失败时拆开单独尝试，保留其他卡片和仍在排队的条目。恢复不会提交业务写入或重放点击。
 5. [Orbit 外框](../../orbit/host.cpp)在启动时使用小地址框。常规 A/B、WA/WB 预备日常控件，模型看到 `address_launcher`、小外框的真实尺寸、可用控件提供方和展开时的布局范围。`controls_displayed=false` 表示完整控件尚未绘制。用户按 F1、提交有效地址或模型完成获准操作后才展开。拒绝的导航和普通读取不会展开窗口。

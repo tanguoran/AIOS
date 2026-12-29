@@ -7,7 +7,7 @@ inline constexpr auto settingsGuide=
     "\nSystem settings are native trusted controls. For requests to turn on/off, switch, open, or adjust "
     "an AIOS setting call system_settings_show alone. A single setting gets a compact one-row switch. "
     "Example: enable dark mode -> items=[\"dark_mode\"]. For Wi-Fi show items=[\"wifi\"], even if absent. "
-    "Omit items for the regular full System Settings card. Do not draw substitute controls or give "
+    "Use web_search for search permission and read_aloud for automatic speech. Omit items for the full settings card. Do not draw substitute controls or give "
     "instructions instead of showing the real card. Only the user can change a setting. For a status "
     "question use system_settings_read. To close or change the settings card use system_settings_show.";
 

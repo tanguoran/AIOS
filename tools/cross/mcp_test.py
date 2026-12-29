@@ -38,8 +38,8 @@ STOP_RETRY = "Remove this recipe only if you can identify it."
 REMOVE_LAST = "Close the remaining clock."
 CLOCK, RECIPE = "JST", "开水白菜做法"
 STEPS = ("选白菜心", "准备鸡汤", "肉泥吸附杂质", "过滤清汤", "菜心焯水", "淋汤入味", "装盘")
-PAIR = {CLOCK: [125, 9, 30, 15], RECIPE: [122, 27, 36, 54]}
-BOUNDS = [2, 12, 117, 72]
+PAIR = {CLOCK: [126, 9, 30, 15], RECIPE: [123, 27, 36, 54]}
+BOUNDS = [3, 12, 117, 72]
 TITLES = ("Clock", "JST Clock")
 
 
@@ -123,9 +123,9 @@ class MCPHandler(Handler):
             call = None
         else:
             board = projection["board"]
-            require(board.get("floating_controls_vu") == {"launcher": [69, 92, 6, 6], "prompt": [77, 92, 6, 6]},
+            require(board.get("floating_controls_vu") == {"launcher": [68, 91, 6, 6], "prompt": [76, 91, 6, 6]},
                     "Missing resting Dock and prompt geometry")
-            require(board["frame_ready"] and board["complete"] and board["area_vu"] == [0, 6, 160, 94],
+            require(board["frame_ready"] and board["complete"] and board["area_vu"] == [0, 6, 159, 93],
                     "Missing displayed workspace")
             require(all("protected" not in w and "position_locked" not in w for w in board["windows"]),
                     "Direct MCP advertised a blanket protection flag")
@@ -191,7 +191,7 @@ class MCPHandler(Handler):
             inspection = replies[1]
             fit = inspection["draft_fit"]
             require(inspection["status"] == "ok" and inspection["scene_rev"] == 0 and fit["fits"]
-                    and fit["available_vu"] == [38, 56], "Wrong draft measurement next to Orbit")
+                    and fit["available_vu"] == [36, 57], f"Wrong draft measurement next to Orbit {fit}")
             if step == 3:
                 ctx.ContentHandler.check_feedback(replies[2], 1, "size_limit", fit["available_vu"])
             if step in (2, 3):
@@ -369,7 +369,7 @@ def check_access(prompt, names, replies, board, test):
             require(set(rows) == {"Orbit"} and board["dismissed_count"] == 2
                     and board["dismissal"] == "verified", "Incomplete dismissal of pinned and covered cards")
         elif prompt == UNCOVER:
-            require(rows["Home"]["bounds"] == [125, 18, 27, 18] and not rows["Home"].get("obscured")
+            require(rows["Home"]["bounds"] == [126, 18, 27, 18] and not rows["Home"].get("obscured")
                     and rows["Work"].get("pinned") and rows["Work"]["bounds"] == test.pinned_box,
                     "Explicit move left the card covered or moved its neighbor")
         else:
@@ -564,7 +564,7 @@ def exercise(console, monitor, fixture, case):
                 require(time.monotonic() < deadline, "Orbit did not cover a raised native window")
                 time.sleep(.12)
         cover_with_browser(21)
-        work = re.search(rb" (\d+)@125,51\b", run("ai layout list", "Local root IDs:"))
+        work = re.search(rb" (\d+)@126,51\b", run("ai layout list", "Local root IDs:"))
         require(work, "Missing Work view")
         run("ai layout pin " + work[1].decode(), "View pinned.")
         hidden = inspect_canvas(run)
@@ -686,6 +686,11 @@ def flow(console, monitor, fixture, ask, initial):
 
 
 def check(arch, mode, case):
+    if case == "answers" or (case == "all" and mode == "WA"):
+        from answer_test import check_answers
+        check_answers(arch, mode)
+        if case == "answers":
+            return
     with tempfile.TemporaryDirectory(dir="build") as tmp, Fixture(Path(tmp)) as fixture:
         fixture.http.RequestHandlerClass = MCPHandler
         fixture.prefab = mode == "WB"
@@ -695,7 +700,7 @@ def check(arch, mode, case):
         image = vm.verify(arch, orbit=True)
         cloud.canvas.ROOTFS = image / "rootfs.cpio.gz"
         initrd = cloud.test_initrd(Path(tmp), fixture.ca)
-        with guest(arch, mode, expand=case not in ("all","launcher","visit"),
+        with guest(arch, mode, expand=case not in ("all","launcher","visit","capacity"),
                    initrd=initrd, logs=tmp, accelerate=True) as (_, monitor, serial):
             console = ctx.Console(serial, fixture)
             console.wait(0, b"AIOS: eth0 ready ip=", cloud.PROMPT, timeout=40)
@@ -706,7 +711,14 @@ def check(arch, mode, case):
             run("ai on", "Cloud on:")
             run("ai context default", "Default context policy restored.")
             monitor.move(16, 16)
-            exercise(console, monitor, fixture, case)
+            if case == "dialogue" or (case == "all" and mode == "WA"):
+                from dialogue_test import exercise_dialogue
+                exercise_dialogue(console, monitor, fixture)
+            if case == "capacity":
+                from dialogue_test import exercise_capacity
+                exercise_capacity(console, monitor, fixture)
+            elif case != "dialogue":
+                exercise(console, monitor, fixture, case)
             run("ai off", "Key and history cleared.")
             run("ai status", "cloud=off key=missing")
             require(not fixture.errors, "Unexpected HTTPS request")
@@ -717,9 +729,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arch", choices=(*vm.ARCHES, "all"), nargs="?", default="all")
     parser.add_argument("--mode", choices=("WA", "WB", "all"), default="all")
-    parser.add_argument("--case", choices=("malformed", "navigation", "flow", "batch", "selective",
+    parser.add_argument("--case", choices=("answers", "dialogue", "capacity", "malformed", "navigation", "flow", "batch", "selective",
                                             "guard", "windows", "launcher", "visit", "all"), default="all",
-                        help="visit issues one real HTTPS navigation to example.org. all excludes visit.")
+                        help="visit navigates to example.org. capacity sends up to 16 MiB per loopback POST. all excludes both.")
     args = parser.parse_args()
     openssl = vm.PROJECT / ".cache/win/debug/mingw64/bin"
     if (openssl / "openssl.exe").is_file():

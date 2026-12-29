@@ -12,10 +12,11 @@ const std::array<string,3> stageNames{"采集","处理","等待显示"};
 const std::array<string,3> stageKeys{"capture","process","display_wait"};
 
 namespace {
-Catalog catalog(Box area) {
+Catalog catalog(Box area,bool gridFrames) {
     Catalog c;
     c.area=area;
     c.composition=true;
+    c.gridFrames=gridFrames;
     c.styles={"paper","sky","label","caption","clock","headline","heading","badge","rule",
               "left","center","strong","note","value","result","subtle","sunken","primary",
               "delta","icon","stage","chip","small","title","toggle","glass","bar"};
@@ -99,7 +100,7 @@ Node simulation() {
 }
 } // namespace
 
-Workbench::Workbench(Box area):runtime(catalog(area)),view(runtime.inspect()) {}
+Workbench::Workbench(Box area,bool gridFrames):runtime(catalog(area,gridFrames)),view(runtime.inspect()) {}
 static const Local* findLocal(const Node& n,const string& key){
     auto it=n.state.find(key);
     if(it!=n.state.end())return &it->second;

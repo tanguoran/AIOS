@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from orbit_test_vm import Serial, canvas
 from portable_test import QEMU, check_cloud, shutdown
 import portable_release as dist
+import vm
 
 
 def test(arch):
@@ -35,7 +36,12 @@ def test(arch):
                 raise ValueError("Bad release contents")
         cmd = (root/"Start-AIOS.cmd").read_text(encoding="ascii")
         cmd = cmd.replace("-serial null -display gtk,zoom-to-fit=on", "-serial stdio -display none")
-        cmd = cmd.replace("dsound,id=sound","none,id=sound").replace("pause\n","")
+        # Accept the previous release and the current playback-only launcher.
+        for backend in ("dsound", vm.WINDOWS_AUDIO, vm.VOICE_AUDIO):
+            cmd = cmd.replace(f'"{backend},id=sound"', '"none,id=sound"')
+        if cmd.count('-audiodev "none,id=sound"') != 1:
+            raise ValueError("Expected one muted test audio device")
+        cmd = cmd.replace("pause\n","")
         (root/"test.cmd").write_text(cmd, encoding="ascii")
         env = dict(os.environ, AIOS_QEMU_DIR=str(QEMU.resolve()))
         with log.open("wb") as f, subprocess.Popen(

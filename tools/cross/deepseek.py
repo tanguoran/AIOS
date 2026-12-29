@@ -96,10 +96,17 @@ def settings(project, argv):
     return 1
 
 
+class GuestClosed(RuntimeError):
+    """The private port closed before the guest made an offer."""
+
+
 async def activate(reader, writer, path):
     try:
-        if await asyncio.wait_for(reader.readline(), 60) != b"AIOS-READY deepseek-flash\n":
-            raise RuntimeError("来宾未就绪，请确认旧窗口已关机、镜像已更新。未发送密钥。")
+        offer = await asyncio.wait_for(reader.readline(), 60)
+        if not offer:
+            raise GuestClosed("虚拟机就绪前专用通道已关闭。未发送密钥。")
+        if offer != b"AIOS-READY deepseek-flash\n":
+            raise RuntimeError("虚拟机的 DeepSeek 握手与预期不符，请核对镜像版本。未发送密钥。")
     except (OSError, ValueError, asyncio.TimeoutError):
         raise RuntimeError("等待来宾就绪失败，请检查网络和镜像。未发送密钥。") from None
     try:
@@ -123,21 +130,48 @@ async def activate(reader, writer, path):
         raise RuntimeError("密钥通道或配置不可用，请检查来宾网络及本机设置。不会自动重试。") from None
 
 
+async def _qemu_diagnostic(stream):
+    # Drain stderr even after startup so a full pipe can never stall the VM.
+    # Only report fixed messages. Never print raw device, disk or channel data.
+    causes = (
+        (b"sdl failed to initialize audio subsystem",
+         "QEMU 无法初始化 SDL 音频。请检查 Windows 音频服务、默认设备和 SDL 音频驱动设置。"),
+        (b"directsoundcapture", "QEMU 无法初始化录音设备，请改用只播放的 SDL 音频。"),
+        (b"could not initialize directsound", "QEMU 无法初始化 Windows 音频设备。"),
+        (b"not a valid audio driver", "QEMU 缺少所选音频驱动，请检查安装。"),
+        (b"gtk initialization failed", "QEMU 无法打开 GTK 图形窗口。"),
+        (b"failed to get \"write\" lock", "虚拟磁盘写入被锁定，请检查是否已有虚拟机在运行。"),
+        (b"cannot allocate memory", "QEMU 无法分配内存，请检查主机可用内存。"),
+    )
+    hint, tail = "", b""
+    while chunk := await stream.read(4096):
+        if not hint:
+            message = tail + chunk.lower()
+            hint = next((text for marker, text in causes if marker in message), "")
+            tail = message[-48:]
+    return hint
+
+
 async def launch(path, args):
     guest = await asyncio.create_subprocess_exec(
         *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL, limit=256, env=vm.guest_environment(args))
-    failed = False
+        stderr=asyncio.subprocess.PIPE, limit=256, env=vm.guest_environment(args))
+    diagnostic = asyncio.create_task(_qemu_diagnostic(guest.stderr))
+    failed = closed = False
     try:
         await activate(guest.stdout, guest.stdin, path)
         print("AIOS 已启用 DeepSeek Flash。点击画布底部小球即可提问。", flush=True)
     except RuntimeError as error:
         failed = True
+        closed = isinstance(error, GuestClosed)
         print(error, file=sys.stderr, flush=True)
-        if guest.returncode is None:
+        if guest.returncode is None and not closed:
             print("若虚拟机窗口仍在运行，请先正常关机。", file=sys.stderr, flush=True)
     # A failed handshake must never forcibly stop a guest writing its object disk.
     result = await guest.wait()
+    hint = await diagnostic
+    if closed:
+        print(f"QEMU 已退出（退出码 {result}）。{hint}", file=sys.stderr, flush=True)
     return result or int(failed)
 
 

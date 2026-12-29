@@ -95,17 +95,50 @@ static void requested_selection(struct wl_listener *l,void *data) {
 struct paste_offer {
     struct wlr_data_source base;
     uint32_t owner,start;
-    size_t size;
+    size_t size, sent;
+    struct wl_event_source *writer;
+    int fd;
     char data[GUI_TEXT_LIMIT];
 };
+static bool paste_current(const struct paste_offer *o) {
+    return server.active && server.active->id==o->owner && now_ms()-o->start<1600 &&
+           server.seat->selection_source==&o->base;
+}
+static void paste_close(struct paste_offer *o) {
+    if (o->writer) wl_event_source_remove(o->writer);
+    o->writer=NULL;
+    if (o->fd>=0) close(o->fd);
+    o->fd=-1;
+}
+// A 16 KiB selection can exceed the receiving pipe's capacity. Continue
+// partial writes only for this live offer, without blocking the compositor.
+static int write_paste(int fd,uint32_t mask,void *ctx) {
+    struct paste_offer *o=ctx;
+    if (!(mask&(WL_EVENT_HANGUP|WL_EVENT_ERROR)) && paste_current(o)) {
+        while (o->sent<o->size) {
+            ssize_t n=write(fd,o->data+o->sent,o->size-o->sent);
+            if (n>0) {o->sent+=(size_t)n;continue;}
+            if (n<0 && errno==EINTR) continue;
+            if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) {
+                if (!o->writer)
+                    o->writer=wl_event_loop_add_fd(server.loop,fd,WL_EVENT_WRITABLE,write_paste,o);
+                if (o->writer) return 0;
+            }
+            break;
+        }
+    }
+    paste_close(o);
+    return 0;
+}
 static void paste_send(struct wlr_data_source *src,const char *mime,int fd) {
     struct paste_offer *o=wl_container_of(src,o,base);
-    if (server.active && server.active->id==o->owner && now_ms()-o->start<1600 &&
-        server.seat->selection_source==src) {
+    if (o->fd<0 && paste_current(o)) {
         for (int i=0;formats[i];++i) if (!strcmp(mime,formats[i])) {
-            if (fcntl(fd,F_SETFL,O_NONBLOCK)!=-1) {
-                ssize_t n;
-                do {n=write(fd,o->data,o->size);} while (n<0 && errno==EINTR);
+            const int flags=fcntl(fd,F_GETFL);
+            if (flags>=0 && fcntl(fd,F_SETFL,flags|O_NONBLOCK)!=-1) {
+                o->fd=fd;o->sent=0;
+                write_paste(fd,WL_EVENT_WRITABLE,o);
+                return;
             }
             break;
         }
@@ -114,6 +147,7 @@ static void paste_send(struct wlr_data_source *src,const char *mime,int fd) {
 }
 static void paste_destroy(struct wlr_data_source *src) {
     struct paste_offer *o=wl_container_of(src,o,base);
+    paste_close(o);
     memset(o->data,0,sizeof(o->data));
     free(o);
 }
@@ -215,6 +249,7 @@ static void input_event(struct view *v,struct gui_packet p,const char *text) {
     if (server.input_blurring) return;
     struct paste_offer *o=calloc(1,sizeof(*o));
     if (!o) return;
+    o->fd=-1;
     wlr_data_source_init(&o->base,&offer_impl);
     o->owner=v->id;o->start=now_ms();o->size=(size_t)p.code;
     memcpy(o->data,text,o->size);

@@ -30,6 +30,18 @@ inline Json decode(std::string_view data,bool web){
        doc.at("items").size()>(web?10u:512u))return nullptr;
     return doc;
 }
+// The conversation is never part of a desktop checkpoint. Reject unknown
+// fields on read as well as write, even when loading an older object disk.
+inline constexpr int answerMinWidth=48,answerMinHeight=34;
+inline bool answerValid(const Json& doc){
+    if(!doc.is_object()||!doc.contains("items")||!doc.at("items").is_array()||
+       doc.at("items").size()!=1)return false;
+    const auto& item=doc.at("items")[0];
+    if(!item.is_object()||item.size()!=5||!item.contains("auto")||!item.at("auto").is_boolean())return false;
+    for(const auto* k:{"x","y","w","h"})
+        if(!item.contains(k)||!item.at(k).is_number_integer()||item.at(k)<0||item.at(k)>16384)return false;
+    return item.at("y")>=6&&item.at("w")>=answerMinWidth&&item.at("h")>=answerMinHeight;
+}
 // Dock preferences are data only. Never persist arbitrary executable names,
 // window handles, account names, titles or activation requests.
 inline bool dockValid(const Json& doc){

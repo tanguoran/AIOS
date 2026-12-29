@@ -20,6 +20,8 @@ public:
     bool syncFocus(demo::UI&,Key previous);
     bool captured() const;
     bool placing() const;
+    bool arrangementFrame(Key,Placement&) const;
+    void arrangeFrame(demo::UI&,Key,Placement);
     bool takePlacementChange();
     std::string inputFocus() const;
     bool terminalFocused() const;

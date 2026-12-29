@@ -1,18 +1,21 @@
 // Included once by protocol_ui.cpp in namespace demo. All captions and
 // results stay in the local renderer. Hits carry commands and row offsets.
 void UI::previewFolder(folder::Card& v,cp::Box origin,int dx,int dy,bool resize){
+    if(!v.maximized)v.box=placeCard(origin,dx,dy,resize,folder::minWidth,folder::minHeight);
+}
+cp::Box UI::placeCard(cp::Box origin,int dx,int dy,bool resize,int minW,int minH)const{
     const auto a=model.runtime.discover().area;
-    if(v.maximized||unit<=0)return;
+    if(unit<=0)return origin;
     if(resize){
         int x=origin.x+origin.w,y=origin.y+origin.h;
-        if(dx)snapAxis(x,dx,unit,gridX,origin.x+folder::minWidth,a.w,true);
-        if(dy)snapAxis(y,dy,unit,gridY,origin.y+folder::minHeight,a.h,true);
+        if(dx)snapAxis(x,dx,unit,gridX,origin.x+minW,a.w,true);
+        if(dy)snapAxis(y,dy,unit,gridY,origin.y+minH,a.h,true);
         origin.w=x-origin.x;origin.h=y-origin.y;
     }else{
         if(dx)snapAxis(origin.x,dx,unit,gridX,0,a.w-origin.w,true);
         if(dy)snapAxis(origin.y,dy,unit,gridY,work::top,a.h-origin.h,true);
     }
-    v.box=origin;
+    return origin;
 }
 namespace folder {
 static string fileSize(int64_t n){
@@ -27,7 +30,11 @@ static string localStamp(int64_t ms){
     std::time_t seconds=ms/1000+9*3600;
     std::tm time{};
     char text[64]{};
+#ifdef _WIN32
+    if(!ms||gmtime_s(&time,&seconds))return "—";
+#else
     if(!ms||!gmtime_r(&seconds,&time))return "—";
+#endif
     std::strftime(text,sizeof(text),"%Y/%m/%d %H:%M",&time);
     return text;
 }
@@ -140,7 +147,9 @@ void UI::paintFolder(folder::Card& v){
     const int bar=side+2;
     fileIcon(4.55,3.9,4.8,true);
     const string title=!v.path.empty()?v.path.back().name:v.at.dir.empty()?"我的文件":"文件夹";
-    fit(v.home&&!v.readOnly&&v.path.size()==1?title+"  ·  ~":title,8.55,3.9,w-45,2.55,c.ink,true);
+    const bool attachable=cloud&&item&&!item->folder;
+    fit(v.home&&!v.readOnly&&v.path.size()==1?title+"  ·  ~":title,8.55,3.9,w-(attachable?56:45),2.55,c.ink,true);
+    if(attachable)tile(w-47,1.4,10,5,"attach","问 AI",false,canRead&&!working);
     tile(w-36,1.4,10,5,"new","+ 新建",true,canWrite);
     tile(w-25,1.4,10,5,"copy","另开",false,canRead);
     tile(w-15,1.4,4.6,5,"size","");

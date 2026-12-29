@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ai_limits.hpp"
 #include "agent_knowledge.hpp"
 #include "board_dismissal.hpp"
 #include "presentation_plan.hpp"
@@ -13,7 +14,6 @@ struct AgentTurn {
     Text navigation,action,repair,hostname;
     unsigned rounds=0;
     size_t maxBatch=0;
-    static constexpr size_t maxLookups=2;
     std::vector<Text> queries;
     Json knowledge;
     std::map<Text,ViewIdentity> candidates,previous;
@@ -209,7 +209,7 @@ struct AgentTurn {
             if(queries.size()>=maxLookups||choice.size()!=2||!choice.contains("query")||
                !choice.at("query").is_string())return false;
             const auto& query=choice.at("query").get_ref<const Text&>();
-            if(query.size()>160||query.find_first_not_of(' ')==Text::npos||!aios::valid_text(query)||
+            if(query.size()>maxLookupQuery||query.find_first_not_of(' ')==Text::npos||!aios::valid_text(query)||
                std::find(queries.begin(),queries.end(),query)!=queries.end())return false;
             queries.push_back(query);
         }else if(name=="dismiss"){

@@ -42,7 +42,10 @@ struct Packet {
     uint32_t kind = 0, slot = 0, format = xrgb, stride = 0;
     int32_t w = 0, h = 0, type = 0, x = 0, y = 0, value = 0, mods = 0;
     uint32_t reserved = 0;
-    char bytes[surfaceMaxMessage]{};
+    char bytes[std::max<size_t>(surfaceMaxMessage,canvas::input::maxText)]{};
+    size_t limit() const {
+        return kind==Event || kind==Selection ? canvas::input::maxText : surfaceMaxMessage;
+    }
     explicit Packet(Kind k = Hello) : kind(k) {}
 };
 constexpr size_t prefix = offsetof(Packet, bytes);
@@ -169,7 +172,7 @@ struct Transport {
     ~Transport() { reset(); }
 
     bool write(Packet& p, const int* descriptors = nullptr) {
-        if (socket < 0 || !epoch || p.size > surfaceMaxMessage) return false;
+        if (socket < 0 || !epoch || p.size > p.limit()) return false;
         p.epoch = epoch;
         p.sequence = tx + 1;
         iovec iov{&p, prefix + p.size};
@@ -206,7 +209,7 @@ struct Transport {
         do { n = recvmsg(socket, &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC); } while (n < 0 && errno == EINTR);
         if (n < 0) return (errno == EWOULDBLOCK || errno == EAGAIN) ? 0 : -1;
         if (!rights.extract(msg) || n < ssize_t(prefix) || p.version != protocol ||
-            p.size > surfaceMaxMessage || size_t(n) != prefix + p.size ||
+            p.size > p.limit() || size_t(n) != prefix + p.size ||
             (p.kind != Data && p.kind != Event && p.kind != Selection && p.size && (p.kind != Frame || p.size > 253)) ||
             !p.epoch || p.format != xrgb ||
             (epoch && epoch != p.epoch) || p.sequence != rx + 1 || p.reserved) return -1;

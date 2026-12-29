@@ -121,12 +121,13 @@ void rendered(){
     present(ui,true);
     check(800);
     assert(result.outcome=="shown"&&result.frameRevision==5&&result.revision==4);
-    ui.reading=true;
-    ui.answer="A longer answer";
+    ui.transcript.begin("Question");
+    ui.transcript.finish("A longer answer",{},false);
+    ui.readAnswers();
     present(ui,true);
     check(850);
     assert(result.outcome=="unconfirmed"&&result.reason=="obscured");
-    ui.reading=false;
+    ui.blurAnswers(true);
     auto& live=s.view.root.children.front();
     ++live.generation;
     present(ui,true);
@@ -474,7 +475,8 @@ void manualContent(){
     assert(s.runtime.applyLayout(edit,{}).error=="id_conflict");
     s.view=s.runtime.inspect();
     assert(s.view.revision==before.revision+1&&s.view.get(hi)->text=="OK");
-    assert(s.view.get(children[0].id)->bounds.w==22);
+    assert(s.view.get(clock)->bounds.w==27); // 26 requested VU, nine grid cells
+    assert(s.view.get(children[0].id)->bounds.w==23); // full width, less padding
     for(auto id:allow){
         auto a=before.get(id),b=s.view.get(id);
         assert(s.runtime.manual(id)&&a->generation==b->generation&&b->contentRevision==s.view.revision);

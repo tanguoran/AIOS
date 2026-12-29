@@ -180,6 +180,34 @@ class ActivationTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(reply=reply):
                 await self.exchange(READY, reply)
 
+    async def test_sdl_initialization_error_only_reports_a_fixed_hint(self):
+        stream = Mock(read=AsyncMock(side_effect=[
+            b"QEMU: SDL failed to initialize audio su", b"bsystem " + fake_key(), b""]))
+        self.assertEqual(await deepseek._qemu_diagnostic(stream),
+                         "QEMU 无法初始化 SDL 音频。请检查 Windows 音频服务、默认设备和 SDL 音频驱动设置。")
+
+    async def test_qemu_exits_before_offer_without_reading_key_or_printing_stderr(self):
+        private = fake_key()
+        guest = Mock(returncode=None, wait=AsyncMock(return_value=1))
+        guest.stdout.readline = AsyncMock(return_value=b"")
+        guest.stderr.read = AsyncMock(side_effect=[
+            b"QEMU: Could not initialize Direct", b"SoundCapture: " + private, b""])
+        with patch.object(deepseek.asyncio, "create_subprocess_exec", return_value=guest) as spawn, \
+                patch.object(deepseek.win_key, "load") as load, \
+                redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(await deepseek.launch(Path("unused"), ["qemu"]), 1)
+        load.assert_not_called()
+        guest.stdin.write.assert_not_called()
+        guest.terminate.assert_not_called()
+        guest.wait.assert_awaited_once()
+        spawn.assert_awaited_once()
+        text = output.getvalue()
+        self.assertIn("未发送密钥", text)
+        self.assertIn("录音设备", text)
+        self.assertIn("退出码 1", text)
+        self.assertNotIn(private.decode(), text)
+        self.assertNotIn("旧窗口", text)
+
 
 class LauncherTests(unittest.TestCase):
     def test_daily_boot_requires_enrollment_and_explicit_run_stays_offline(self):

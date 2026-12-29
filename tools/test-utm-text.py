@@ -19,23 +19,23 @@ class QuestionTest(unittest.TestCase):
     def test_argument_byte_limit(self):
         # A non-ASCII sample distinguishes byte limits from character counts
         # and verifies that the transport does not inflate Unicode text.
-        text = "问" * 10920
+        text = "问" * 21842 + "??"
         packet = relay.encode_arguments({"q": text})
-        self.assertEqual(len(packet), 32768)
+        self.assertEqual(len(packet), 65536)
         self.assertEqual(packet, ('{"q":"' + text + '"}').encode("utf-8"))
         with self.assertRaises(SystemExit):
             relay.encode_arguments({"q": text + "?"})
 
     def test_timeout_bounds(self):
-        for value in (500, 90000, 120000):
+        for value in (500, 90000, 120000, 180000, 300000):
             self.assertEqual(relay.timeout_line(value), f"ai timeout {value}")
-        for value in (-1, 499, 120001):
+        for value in (-1, 499, 300001):
             with self.assertRaises(SystemExit):
                 relay.timeout_line(value)
 
     def test_utf8_byte_limit(self):
-        question = "问" * 85 + "?"
-        self.assertEqual(len(question.encode("utf-8")), 256)
+        question = "问" * 1363 + "?"
+        self.assertEqual(len(question.encode("utf-8")), 4090)
         self.assertEqual(relay.question_line(question), "ask " + question)
         with self.assertRaises(SystemExit):
             relay.question_line(question + "?")
@@ -46,7 +46,7 @@ class QuestionTest(unittest.TestCase):
                 relay.question_line(value)
 
     def test_recovery_command_is_explicit(self):
-        text = "问" * 80
+        text = "问" * 1358 + "?"
         command = "ai verify-recovery " + text
         self.assertEqual(relay.question_line(text, verify_recovery=True), command)
         for invalid in ("", text + "?", "问\nai off"):
@@ -62,7 +62,7 @@ class RelayTest(unittest.TestCase):
         self.addCleanup(self.guest.close)
         self.line = relay.question_line("今天  为什么下雨？")
         self.expected = "ask 今天  为什么下雨？\n".encode("utf-8")
-        # Poll the real sockets without waiting for the production 135 s deadline.
+        # Poll the real sockets without waiting for the production deadline.
         poll = select.select
         fast = patch.object(relay.select, "select", lambda r, w, x, timeout: poll(r, w, x, 0))
         fast.start()
@@ -94,9 +94,9 @@ class RelayTest(unittest.TestCase):
     def test_recovery_timeout_without_replay(self):
         line = relay.question_line("test", verify_recovery=True)
         self.guest.sendall(b"[canvas_apply committed]")
-        with patch.object(relay.time, "monotonic", side_effect=(0, 9, 136)), self.assertRaises(SystemExit):
+        with patch.object(relay.time, "monotonic", side_effect=(0, 136, 616)), self.assertRaises(SystemExit):
             relay.shell_line(self.host.fileno(), line)
-        # A tool receipt at t=9 is consumed before the 135 s question deadline.
+        # The receipt is consumed after the old deadline, before the new one.
         self.assertFalse(select.select([self.host], [], [], 0)[0])
         self.check_wire(b"ai verify-recovery test\n")
 

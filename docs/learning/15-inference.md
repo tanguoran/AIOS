@@ -35,8 +35,8 @@ Linux 6.18.7 可对照 `fs/proc/base.c` 的 `proc_exe_link`、`task_dump_owner` 
 
 - `probe` 使用独立的 GET `/models`，不发送凭据、模型名、对话和工具。HTTP 2xx 或 401 且 TLS 验证通过时，保留状态码并返回成功。401 只能证明到达了已验证的 HTTPS 对端，无法验证账号、额度或模型调用。
 - 基础地址需要 HTTPS，可含端口和普通路径。拒绝 URL 用户信息、查询、片段和目录回退。地址格式检查无法判断服务是否值得信任。只应由用户配置端点，运行时凭据只放在生成请求头。禁用代理和重定向，保留证书链和主机名验证。隔离实验可用 `Config::caFile` 指定测试 CA，不能关闭验证。
-- 请求正文最多 256 KiB，模型调用 HTTP 200 时的流式响应正文累计最多 8 MiB，探测与 HTTP 错误正文仍限 2 MiB，单个事件最多 64 KiB。可见文字和工具往返所需的内部字段各限 64 KiB。一次最多接收 8 个工具调用，当前每个参数串最多 32 KiB，同一响应合计最多 64 KiB。[第 24 章](24-stream-recovery.md)说明协议细分码和续问条件。解析前限制 JSON 嵌套深度，使用 `Json::parse(..., nullptr, false)` 并检查类型。关闭 C++ 异常后，错误类型的直接转换可能终止整个进程。
-- 总超时默认 45 秒。取消标志由调用方持有，至少存活到调用返回。传输进度回调和数据回调协作检查它。空闲时进度回调间隔可能接近 1 秒，见 [libcurl 进度回调](https://curl.se/libcurl/c/CURLOPT_XFERINFOFUNCTION.html)。多线程下开启 [NOSIGNAL](https://curl.se/libcurl/c/CURLOPT_NOSIGNAL.html)，DNS 超时支持依赖异步解析器。Buildroot 对带线程且未选 c-ares 的工具链启用线程解析。
+- 请求正文最多 16 MiB，模型调用 HTTP 200 时的流式响应正文累计最多 64 MiB，探测与 HTTP 错误正文仍限 2 MiB，单个事件最多 512 KiB。可见文字最多 256 KiB，工具往返所需的内部推理字段最多 512 KiB。一次最多接收 8 个工具调用，每个参数串最多 64 KiB，同一响应合计最多 128 KiB。[第 24 章](24-stream-recovery.md)说明协议细分码和续问条件。解析前限制 JSON 嵌套深度，使用 `Json::parse(..., nullptr, false)` 并检查类型。关闭 C++ 异常后，错误类型的直接转换可能终止整个进程。
+- 单个请求超时默认 180 秒。取消标志由调用方持有，至少存活到调用返回。传输进度回调和数据回调协作检查它。空闲时进度回调间隔可能接近 1 秒，见 [libcurl 进度回调](https://curl.se/libcurl/c/CURLOPT_XFERINFOFUNCTION.html)。多线程下开启 [NOSIGNAL](https://curl.se/libcurl/c/CURLOPT_NOSIGNAL.html)，DNS 超时支持依赖异步解析器。Buildroot 对带线程且未选 c-ares 的工具链启用线程解析。
 - 错误只返回固定标识和可用的 HTTP 状态。`invalid_config`、`invalid_request` 检查本地配置和请求。`network`、`tls`、`http` 分别排查网络、证书和服务响应。`protocol` 涵盖无效事件、不完整流和字段越界，`limit` 表示正文超限。`cancelled` 或 `timeout` 之后丢弃未确认结果，不自动重放请求。远端仍可能已经处理或计费。
 
 ## Linux 6.18.7 调试入口

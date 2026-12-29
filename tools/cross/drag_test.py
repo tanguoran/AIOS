@@ -17,16 +17,17 @@ from system_objects_test import wait
 def sweep(desk, x, y, dx, dy, count=400):
     # The regular Monitor has an intentional 50 ms sleep per command. At 20
     # Hz it cannot exercise SYN_DROPPED during a slow compositor repaint.
-    m, u = desk.m, desk.u
-    m.move(round(x*u), round(y*u))
+    m = desk.m
+    m.move(*desk.lattice.point(x,y))
     time.sleep(.25)
     m.button(True)
     start = time.monotonic()
     try:
         for i in range(1, count+1):
             time.sleep(max(0, start+i*.8/count-time.monotonic()))
-            events = [dict(type="abs", data=dict(axis=axis, value=round(32767*round(pos*u)/(span-1))))
-                      for axis, pos, span in (("x", x+dx*i/count, m.width), ("y", y+dy*i/count, m.height))]
+            mx, my = desk.lattice.point(x+dx*i/count,y+dy*i/count)
+            events = [dict(type="abs", data=dict(axis=axis, value=round(32767*pos/(span-1))))
+                      for axis, pos, span in (("x", mx, m.width), ("y", my, m.height))]
             m.execute("input-send-event", events=events)
     finally:
         m.button(False)
@@ -69,32 +70,33 @@ def exercise(arch, boot, disk, accelerated, online=False):
             # other windows. Track the folder tile and the moved close button.
             def folder(x, y):
                 u = desk.u
-                rgb = region(frame(m), m.width, round((x-4)*u), round((y-4)*u), round(8*u), round(8*u))
+                rgb = region(frame(m), m.width, *desk.lattice.point(x-4,y-4), round(8*u), round(8*u))
                 return rgb.count(bytes.fromhex("268bef")) > 10*u*u
+            require(desk.lattice.usable() == [0,6,180,96], "Unexpected 2560×1440 grid")
             desk.grid()
-            until(lambda: folder(desk.x-30, 67), "Missing launcher tile at full resolution")
-            sweep(desk, desk.x, 38, -24, -15)
-            until(lambda: folder(desk.x-54, 52), "Launcher lost its pointer capture")
+            until(lambda: folder(desk.x-32, 69), "Missing launcher tile at full resolution")
+            sweep(desk, desk.x, 40, -24, -15)
+            until(lambda: folder(desk.x-56, 54), "Launcher lost its pointer capture")
             desk.click(desk.x+14, 23.5)
-            until(lambda: not desk.dock_visible() and not folder(desk.x-54, 52),
+            until(lambda: not desk.dock_visible() and not folder(desk.x-56, 54),
                   "Moved launcher did not withdraw after closing")
             print("PASS fast drag Dock, relocated hit and dismissal", flush=True)
             # The compact Orbit launcher has a fixed-pixel grip on the left.
             initial = run("ai orbit status", "window=collapsed bounds=0,6,")
             size = re.search(rb"bounds=0,6,(\d+,\d+)", initial)[1].decode()
             sweep(desk, 16/desk.u, 9, 20, 6, 100)
-            check_orbit(desk, "20,12," + size, strip=True)
+            check_orbit(desk, "21,12," + size, strip=True)
             print("PASS fast drag Orbit address strip", flush=True)
             # One real Wayland client remains running throughout the other gestures.
             view, (x, y, w, h) = desk.wechat()
             start = serial.offset()
             sweep(desk, tab_x(x, w, "drag", fixed=True), y+1.5, 122-x, 36-y)
-            serial.wait(f"LINUX geometry app=wechat view={view} box=122,36,{w},{h}", start, timeout=12)
+            serial.wait(f"LINUX geometry app=wechat view={view} box=123,36,{w},{h}", start, timeout=12)
             print("PASS fast drag WeChat", flush=True)
             key(m, "f1")
             status = run("ai orbit status", "window=visible")
             x, y, w, h = map(int, re.search(rb"bounds=([0-9,]+)", status)[1].split(b","))
-            for a, b, count in ((38, 24, 100), (20, 18, 200), (2, 12, 400)):
+            for a, b, count in ((39, 24, 100), (21, 18, 200), (3, 12, 400)):
                 sweep(desk, x+32, y+2.5, a-x, b-y, count)
                 check_orbit(desk, f"{a},{b},{w},{h}")
                 x, y = a, b
@@ -107,7 +109,7 @@ def exercise(arch, boot, disk, accelerated, online=False):
             sweep(desk, 126, 12, 12, 12)
             serial.wait("CP move view-", start, timeout=8)
             scene = inspect_canvas(serial.command, settle=4)
-            require(any(t["bounds"] == dict(x=134, y=21, w=27, h=12) for t in scene["occupied"]),
+            require(any(t["bounds"] == dict(x=135, y=21, w=27, h=12) for t in scene["occupied"]),
                     "Native card landed at the wrong point")
             print("PASS fast drag native Canvas", flush=True)
 
@@ -116,15 +118,15 @@ def exercise(arch, boot, disk, accelerated, online=False):
                         "No WebView")["cards"][0][3]
             x, y, w, h = card
             time.sleep(.8)
-            # The flush left edge has x=0. Interior grid points start at 2 VU.
+            # The flush left edge has x=0. Interior grid points have the same phase.
             sweep(desk, x+w/2, y+.8, 38-x, 24-y)
-            wait(run, m, lambda d: any(c[3] == [38, 24, w, h] and c[4] for c in d["cards"]),
+            wait(run, m, lambda d: any(c[3] == [39, 24, w, h] and c[4] for c in d["cards"]),
                  "WebView grip did not move the card", timeout=7)
             print("PASS fast drag WebView", flush=True)
             key(m, "f6")
             a, b = until(lambda: settings_icon(m), "Missing settings card")
             delta = -27 if a > m.width/2 else 27
-            sweep(desk, a/desk.u+5, b/desk.u-9, delta, 0)
+            sweep(desk, (a-desk.lattice.left)/desk.u+5, (b-desk.lattice.top)/desk.u-9, delta, 0)
             def moved():
                 now = settings_icon(m)
                 return now and abs(now[0]-a-delta*desk.u) < 2 and now[1] == b

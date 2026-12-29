@@ -4,6 +4,10 @@
 
 ## 打开虚拟机
 
+**整理白板**　点顶栏「整理」或按 `F8`，点旁边的箭头或按 `Ctrl+F8` 选择方式，按 `Shift+F8` 撤销。测试脚本 `.\AIOS.cmd test-arrange all` 使用独立临时盘，须先构建两套 Linux 应用环境。见[按需整理与验收](60-arrange.md)。
+
+**语音、搜索与附件**　当前开发镜像支持[长按输入球、自动朗读与单文件提问](59-grid-and-media.md)。声音程序随两套架构的镜像打包，无需在 Windows 安装朗读服务。云端开启后，`F6` 的“个人 AI”分组可以关闭搜索或朗读。`.\AIOS.cmd test-media all` 用私有测试声轨和模拟端点，`.\AIOS.cmd test-grid all` 检查不同分辨率的卡片外框。
+
 **独立文件卷**　[初始化、调用链和故障验证](../file-service.md)说明每个架构和配置如何配对。`.\AIOS.cmd test-files all` 只用断网临时机。启动器不会自动改变已有对象盘。F5 → [我的文件](53-folder-cards.md) 打开用户根。`.\AIOS.cmd test-folders all` 核对导航、多卡筛选与重启。模型文件工具尚未开放。
 
 **键盘与输入法**　开机为英文。顶栏 EN 或 Ctrl+Space 轮换中文全拼、日语罗马字和英文。Ctrl+C、Ctrl+X、Ctrl+V 在来宾内跨应用共享纯文本，宿主剪贴板独立。首次构建会缓存按[清单](../../tools/ime-data.lock)锁定的词典数据。离线输入、切换窗口、快捷键与回归命令见[学习记录 52](52-input.md)。
@@ -108,6 +112,12 @@ W 和 C 都由独立 Orbit 客户端提供手动界面。WA、WB 和对应的本
 排查时先查 `build/cross/<架构>/orbit/web-assemble.log`，再看 `build/logs/orbit-<架构>-C/orbit-serial.log`。Linux 6.18 的 `fs/namespace.c` 处理 mount，`kernel/nsproxy.c` 中的 unshare_nsproxy_namespaces 建立独立命名空间，`sound/virtio/virtio_card.c` 中的 virtsnd_probe 注册声卡。来宾 `orbit/launch.cpp` 挂载浏览卷并降权，`orbit/engine.cpp` 接收共享内存帧，再由 `orbit/host.cpp` 合成。先看 `Orbit WPE started`，点击后确认 `document` 前进并核对实际画面。第一帧可能仍是白色。遇到播放错误，结合媒体测试中的真实帧变化、暂停、恢复及 guest-output.wav 检查。
 
 Windows Orbit 将已启用的 VirtIO 磁盘、随机数、音频、网络和密钥串口设备设置为 `ioeventfd=off`，以降低 QEMU 在快速关机时遇到无效句柄的风险。定位异常时同时核对 `Requesting system poweroff`、`reboot: Power down` 和 QEMU 退出码。若反复遇到错误，先用临时盘复测，不要格式化原盘。
+
+**提示“QEMU 无法初始化 SDL 音频”**　这表示虚拟机进程在准备音频时已退出。先检查 Windows 音频服务和默认设备。如果设置过 SDL_AUDIODRIVER 或 SDL_AUDIO_DRIVER，请在当前终端取消无效的驱动覆盖，再从同一终端正常启动。该报错可以通过给不挂盘的测试机指定不存在的音频驱动复现。仅缺少物理麦克风时，不一定会出现同样的错误。
+
+**Windows 没有麦克风时窗口一闪即退**　旧版 QEMU 参数 `dsound,id=sound` 会初始化 DirectSoundCapture。本机仅有播放设备时，QEMU 在内核启动前就退出，一键入口随后报告未收到 DeepSeek 就绪信号。当前 Windows 入口使用 SDL。带语音的开发配置和新生成的联网镜像启动脚本使用 `sdl,in.voices=1,id=sound`，虚拟声卡为 `streams=3`。只有用户长按输入球才开始录音。离线浏览配置保留 `sdl,in.voices=0,id=sound` 一路播放。用 `qemu-system-x86_64.exe -audiodev help` 可检查本机 QEMU 是否包含 SDL。旧下载包遇到同样的问题时，可在解压后的 `Start-AIOS.cmd` 副本里把旧的 `dsound,id=sound` 换成 `sdl,in.voices=0,id=sound` 来恢复播放。旧镜像不包含语音服务。无需更换密钥或重建数据盘。
+
+**Linux 运行环境过期**　`Stale Linux guest` 表示 Linux 应用启动文件或只读卷与当前构建不匹配。普通 WA 会跳过这套应用环境，仍可单独启动白板。正常关机后运行 `.\AIOS.cmd linux-build x86_64`，再打开 `AIOS.cmd`。ARM64 对应 `aarch64`。看到 `Linux | Ctrl+Alt+T` 说明已复用 Linux 运行环境。
 
 ### 输入响应和硬件加速
 

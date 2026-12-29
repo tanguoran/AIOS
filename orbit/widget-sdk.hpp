@@ -2,6 +2,7 @@
 // Model strings enter only as typed WebKit arguments. Both formats share
 // one trusted runtime, activation channel and compositor paint stamp.
 #include "widget-markup.hpp"
+#include "widget-drawing.hpp"
 namespace orbit::widget {
 inline std::string page(const std::string& nonce){
     const std::string source=R"WEB(<!doctype html>
@@ -92,10 +93,10 @@ const WidgetSDK=(()=>{
   window.addEventListener('pointerup',ev=>{
     if(ev.isTrusted)setTimeout(()=>window.webkit.messageHandlers.widget.postMessage('pointer-ready'),0);
   },true);
-)WEB"+markupRuntime+R"WEB(
+)WEB"+markupRuntime+drawingRuntime+R"WEB(
   function observe(){
     queued=false;
-    if(!version)return;
+    if(!version||loadingDrawings())return;
     const checked=[];
     let rect=[];
     for(const [id,e] of elements){
@@ -132,8 +133,9 @@ const WidgetSDK=(()=>{
     const serial=++sequence;
     if(action==='memo.set'||action==='check.rename'||recordEditors.has(ev.target.spec?.read))editing.set(id,serial);
     notify('command',{action,id,serial,value});
+    return serial;
   }
-  function project(next,serial=0){
+  function project(next,serial=0,ok=true){
     state=ports&&next?next:{};
     for(const [id,e] of elements){
       if(e.kind==='check'){
@@ -162,7 +164,8 @@ const WidgetSDK=(()=>{
           if(e.value!==text)e.value=text;
           editing.delete(field);
         }
-      }else if(e.kind==='button')e.disabled=!ports;
+      }else if(e.kind==='drawing')projectDrawing(e,stored(state.drawings,e.spec.target)?.surface,serial,ok);
+      else if(e.kind==='button')e.disabled=!ports;
     }
     refresh();
   }
@@ -190,7 +193,7 @@ const WidgetSDK=(()=>{
       else if(e.kind==='clock')label=duration((utc+(n.offset??540)*60+86400)%86400,true);
       else if(e.kind==='countdown')label=timerState(e)?duration(remaining(e),false):'–:–';
       else if(e.kind==='counter')label=ports?String(stored(state.counters,n.id)??'–'):'–';
-      else if(e.kind==='button'&&!n.text){
+      else if(e.kind==='button'&&!n.text&&!n.bind?.startsWith('drawing.')){
         if(n.bind==='progress.save')continue;
         const t=elements.get(n.target);
         label=n.press??({'timer.toggle':timerState(t)?.state==='running'?'Pause':'Start',
@@ -199,11 +202,12 @@ const WidgetSDK=(()=>{
       }
       if(label!==undefined&&e.textContent!==label)e.textContent=label;
     }
-    if(markup)refreshDerived();
+    if(markup){refreshDerived();refreshDrawingButtons()}
   }
   function activate(e,ev){
     if(!ev.isTrusted||!version)return;
     const {bind,target}=e.spec;
+    if(bind.startsWith('drawing.'))return drawingButton(e,ev);
     if(bind==='progress.save'){
       if(e!==save||e.disabled)return;
       observe();
@@ -314,6 +318,7 @@ const WidgetSDK=(()=>{
     stampFrame();
   }
   function stampFrame(){
+    if(loadingDrawings())return;
     // A compositor frame must contain this exact paint stamp. The WPE
     // producer strips its two pixels before exporting the ARGB snapshot.
     seal.style.backgroundColor='rgb('+(version>>16&255)+','+(version>>8&255)+','+(version&255)+')';
@@ -336,6 +341,7 @@ const WidgetSDK=(()=>{
           stampFrame();
           return;
         }
+        if(data.type==='drawing.page'){drawingPage(data);return}
         if(data.type==='theme'){theme(data.dark);return}
         if(data.type==='commit')undo=null;
         if(data.type==='time'){
@@ -350,7 +356,7 @@ const WidgetSDK=(()=>{
           refresh();
         }
         if(data.type==='state'){
-          project(data.state,data.serial);
+          project(data.state,data.serial,data.ok);
           if(save&&ports)save.textContent=data.ok?'进度已保存':'未能保存';
           observe();
         }

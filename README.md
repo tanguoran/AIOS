@@ -70,6 +70,21 @@ Press **K** to review sharing. A request can include your prompt, recent convers
 
 </details>
 
+### New on the development branch
+
+Build from the current source to try these controls. The preview downloads above still contain the original release.
+
+| Goal | What to do |
+| --- | --- |
+| Arrange the desktop | Click **整理** or press `F8` to balance the board. Use `Ctrl+F8` to pick columns, rows or a main window. Turn off **自适应大小** to keep current sizes for that arrangement. Undo with `Shift+F8`. [How it works](docs/learning/60-arrange.md) (Chinese). |
+| Give a window more room | Try “Arrange the desktop with Orbit on the right at 60%.” Expand Orbit first. Its compact address bar stays where you left it. |
+| Ask by voice | Hold the orb for about half a second and release when listening starts. Pause for a second after speaking. AIOS sends the recording to DeepSeek, then submits the transcript. Press Esc to cancel. |
+| Check a source | With cloud access enabled, try “Find the official Python downloads page and cite the source.” Open the answer card and select a source to copy its link. |
+| Ask about a file | Choose `+` in the composer, or select a file in My Files and choose Ask AI. Check its name before submitting. This sends the entire attachment to the cloud. |
+| Listen to the answer | Ekho reads Mandarin and eSpeak NG reads English and Japanese inside the guest. Stop the current reading at any time. Use `F6` to turn web search and read-aloud on or off independently. |
+
+All four card edges snap to the grid. The number of whole cells varies by resolution. See [geometry, file types and privacy](docs/learning/59-grid-and-media.md) (Chinese).
+
 ## 14 live demos
 
 Watch a request being typed, sent to DeepSeek and put to use on the full AIOS desktop. Captions summarize the prompts. Long waits are cut and some actions are sped up. Select a GIF for full size or open the bilingual gallery for the original prompts.

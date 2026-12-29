@@ -330,10 +330,10 @@ class ContentHandler(checks.ContextHandler):
         require(prompt == CONTENT and projection["board"]["revision"] == 0,
                 "Unexpected recipe prompt or starting scene")
         fit = projection["board"]["fit"]
-        # Orbit leaves a 38 VU wide stationary slot to the right. Width
+        # Orbit leaves a 36 VU wide stationary slot to the right. Width
         # and height must describe the same usable rectangle.
-        require(fit["stationary_vu"] == [38, 56] and fit["nodes_left"] == 24 and fit["marks_left"] == 1024
-                and fit["area_left"] >= 38*56 and fit["text_bytes"] == 160 and fit["body_rows"] > 0
+        require(fit["stationary_vu"] == [36, 54] and fit["nodes_left"] == 24 and fit["marks_left"] == 1024
+                and fit["area_left"] >= 36*54 and fit["text_bytes"] == 160 and fit["body_rows"] > 0
                 and 0 < fit["title_cjk"] <= fit["body_cjk_per_row"] < len(CARD_LINES[0]),
                 "Decision missing measured space or Chinese line budgets")
         self.server.fixture.content_fit = fit
@@ -983,10 +983,10 @@ class BoardHandler(checks.ContextHandler):
                 browsers[0]["viewport_vu"] == [116, 66] and
                 all("title" not in w for w in board["windows"] if w["role"] != "browser"),
                 "Wrong toolbar target or unrelated window names")
-        expected = {"left": "bottom", "reject": "left"}.get(case)
+        expected = {"left": "bottom", "reject": "left"}.get(case, "daily")
         if tools and case != "reject":
             expected = case
-        require(browsers[0].get("scene") == (orbit_ui_plan(expected) if expected else None),
+        require(browsers[0].get("scene") == orbit_ui_plan(expected),
                 "Wrong control geometry or a rejected layout replaced the previous frame")
         if tools:
             require(case != "clarify" and len(tools) == 1 and
@@ -1411,7 +1411,8 @@ def check_recipe(console, monitor, fixture):
 
 
 def window_pixels(monitor, rgb, bounds):
-    x, y, w, h = (v*8 for v in bounds)
+    from grid import Grid
+    x, y, w, h = Grid.of(monitor).rect(*bounds)
     return b"".join(rgb[(row*monitor.width + x)*3:(row*monitor.width + x+w)*3] for row in range(y, y+h))
 
 
@@ -1655,9 +1656,10 @@ def board(console, monitor, fixture):
     fixture.windows = {"Orbit"}
     fixture.orbit_bounds = [2, 12, 117, 72]
     fixture.shared = fixture.execute = False
-    for _ in range(2):
+    for previous in range(2):
         run("ask " + INVENTORY, "Provider sees Orbit.", "AI done. tools=0")
-    # Browser without a toolbar, then moved, hidden and restored. Merely
+        run("ai status", f"turns={previous+1} ", f"history_sent={previous} ")
+    # Browser with its daily toolbar, then moved, hidden and restored. Merely
     # mentioning Orbit must not start the browser's JSON control planner.
     run("ask " + ORBIT, "Provider reports Orbit visible.")
     monitor.move(57*8, 12*8+20)

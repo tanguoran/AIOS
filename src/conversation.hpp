@@ -11,8 +11,11 @@
 #include "native_provider.hpp"
 #include "capability_registry.hpp"
 #include "desktop_tools.hpp"
+#include "arrange_service.hpp"
 #include "contact_inputs.hpp"
 
+#include <deque>
+#include <set>
 #include <mutex>
 #include <pthread.h>
 
@@ -44,13 +47,17 @@ public:
     cp::Id selectedView()const{return selection;}
     void surfaceChanged();
     bool previewAvailable() const {return bool(layouts.preview);}
+    bool auxiliaryUndoAvailable() const {return bool(layouts.undo);}
     std::string preview() const {return layoutPreview(layouts);}
     void showPreview(){
         ui.layoutInfo=preview();
         previewGeometry(layouts,ui.previewMoves,ui.previewAdds);
     }
     std::string destination() const;
-    std::string command(const std::string&,demo::Questions* terminal=nullptr);
+    std::string command(const std::string&,demo::Questions* terminal=nullptr,MediaInput input={});
+    bool mediaAvailable()const;
+    bool mediaInFlight()const{return media.running||bool(media.attachment);}
+    bool transcribe(std::string wav);
     bool tick();
     void stop();
 
@@ -80,6 +87,9 @@ private:
         unsigned styleSerial=0;
         long long styleUntil=0;
         desktop::Operation desktop;
+        canvas::arrange::State arrangement;
+        std::map<std::string,int> arrangeRefs;
+        long long arrangementUntil=0;
         ContactInputs inputs;
         Json scope,receipt,webData,isolatedWrite;
         std::string tool,issues,attachRef;
@@ -90,6 +100,7 @@ private:
         bool closing=false;
         Json receipt;
     } settingsOp;
+    Json arrangeTool(const Json&);
     Json settingsTool(const std::string&,const Json&);
     bool settleSettings();
     const char* toolReceipt(Json);
@@ -154,6 +165,22 @@ private:
     std::mutex lock;
     pthread_t worker{};
     bool workerRunning=false;
+    struct MediaTurn {
+        std::shared_ptr<Attachment> attachment;
+        std::set<std::string> queries;
+        std::deque<std::pair<size_t,std::string>> searches;
+        std::vector<Evidence> sources;
+        std::string finishing;
+        unsigned mixed=0;
+        bool running=false,removing=false,cleanupUnknown=false;
+        MediaInput task;
+        Result reply;
+    } media;
+    bool searchAllowed()const;
+    bool startWorker();
+    bool startMedia(MediaInput);
+    bool mediaTick();
+    std::string citations()const;
     long long awaitFrameUntil=0;
     std::atomic_bool done{false},cancel{false};
     bool probing=false,share=false,granted=false,wipeAfterJoin=false;
@@ -170,7 +197,7 @@ private:
     bool reviewPending=false,reviewed=false;
     Assistance assistance;
     cp::Id startRevision=0;
-    unsigned rounds=0,calls=0,repetitions=0;
+    unsigned rounds=0,calls=0,repetitions=0,historyRetries=0;
     TurnRecovery recovery;
     ResultVerification verification;
     std::string waitingForFrame;
@@ -185,10 +212,17 @@ private:
     std::string lastBatch;
     cp::Id turn=0;
     int peer=-1;
+    // A slow serial console may still be reading the last answer after
+    // inference has finished. Never block the compositor on that reader.
+    std::deque<std::string> terminalPackets;
+    long long drainUntil=0;
     long long deadline=0,update=0;
     void forget();
     bool sendPacket(const std::string&);
+    bool flushPackets();
+    void closePeer();
     void publish(std::string text);
+    void terminalText(std::string& text);
     bool active();
     const char* interrupted() const;
     bool launch();

@@ -13,16 +13,9 @@ namespace canvas::input {
 // Clipboard values never enter a scene, the Core object store, a tool, a
 // screenshot label or a saved template. Only the compositor owns this value.
 // A client can reply once to a particular keyboard copy, never poll for data.
-constexpr size_t maxText = 4096;
+constexpr size_t maxText = 16 * 1024;
 inline bool cleanText(std::string_view s) {
-    if (s.empty() || s.size()>maxText) return false;
-    while (!s.empty()) {
-        size_t p=s.find_first_of("\r\n\t");
-        if (!aios::valid_text(s.substr(0,p))) return false;
-        if (p==s.npos) break;
-        s.remove_prefix(p+1);
-    }
-    return true;
+    return !s.empty() && s.size()<=maxText && aios::valid_multiline(s);
 }
 inline std::string normalize(std::string_view s,bool multiline) {
     std::string result;
